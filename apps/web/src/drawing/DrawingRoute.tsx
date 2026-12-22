@@ -473,7 +473,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           hover={ui.hover}
           pending={ui.pending}
           cursor={ui.tool === 'select' ? 'default' : 'crosshair'}
-          begin={readOnly ? () => null : (p) => withSheetDrop(c, p, beginInteraction(c, p))}
+          begin={readOnly ? () => null : (p) => withSheetDrop(c, beginInteraction(c, p))}
           onHover={(p) => {
             if (hoverRef.current) cancelAnimationFrame(hoverRef.current);
             hoverRef.current = requestAnimationFrame(() => {

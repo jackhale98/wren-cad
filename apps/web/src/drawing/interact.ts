@@ -265,6 +265,10 @@ function moveTable(c: DrawingController, id: Id, start: Vec2): SheetDrag {
   });
 }
 
+const viewMoves = new WeakMap<SheetDrag, Id>();
+/** The view a drag moves, if it is one that moves a view (not a handle, a grip or an annotation). */
+export const viewMovedBy = (drag: SheetDrag): Id | undefined => viewMoves.get(drag);
+
 function moveView(c: DrawingController, id: Id, start: Vec2): SheetDrag {
   const view = c.view(id);
   const sv = solvedView(c, id);
@@ -890,7 +894,11 @@ export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDr
   selectHit(c, hit);
   const s = hit.source;
   if (s.kind === 'placement') return movePlacement(c, s.placementId, p, hit.itemKind === 'text');
-  if (s.kind === 'view') return moveView(c, s.viewId, p.at);
+  if (s.kind === 'view') {
+    const drag = moveView(c, s.viewId, p.at);
+    viewMoves.set(drag, s.viewId);
+    return drag;
+  }
   if (s.kind === 'table') return moveTable(c, s.tableId, p.at);
   if (s.kind === 'titleBlock' && s.slot) {
     const slot = s.slot;
