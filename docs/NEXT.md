@@ -8,6 +8,17 @@ This file is the single state file: update it at every merge; a new session star
 
 ## 0. Status
 
+- Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
+  whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
+  Open:
+  - The ISO 286 classes `c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm are still refused; the published tables
+    have them (ADR-107). Owner decides.
+  - A trap inside a kernel thread is not tested, only one on the main kernel thread.
+  - Cloudflare answers a missing precached script with the app shell. The service worker rejects that for
+    kernel files only.
+  - View scale and rotation expressions, and import and sector picking, still use the drawing's
+    configuration and not the view's.
+
 - Phase 0: done. Open: read the first real nightly Soak result (the fix `8889ecc` is on main;
   nine releases went out with no soak, so expect findings). CI runs
   `scripts/check-workflow-permissions.mjs` (a caller that does not grant what a reusable workflow

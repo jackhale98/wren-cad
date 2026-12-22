@@ -1403,7 +1403,8 @@ contracts don't spell out. The regen engine (kernel-client) depends on these.
    (the engine fills them from the tables): `/diameter` (clearance or tap drill), `/end/depth`,
    `/tipAngle`, `/counterbore/diameter|depth`, `/countersink/diameter|angle`. Blind depth runs from
    the face to the end of the full-diameter wall; the drill point is extra. The tool starts
-   `max(1, 2r)` above the face so the cut leaves no coincident skin.
+   `max(1, 2r)` above the face so the cut leaves no coincident skin. (Changed by ADR-104: on a flat
+   face it starts at the face.)
 3. **Tool solids for copies** are what a feature returns with `op: "new"`. `HoleFeature` has no
    `op`: a hole without `inputs.target` (as ADR-036 proposes), or with an extra `"op": "new"`,
    returns its drill solids; through-all tools are sized by the target when there is one, else
@@ -2651,12 +2652,12 @@ Owner decision: nobody uses the app yet, so there is no backwards compatibility.
 
 ### ADR-090 amendment: document workstream choices (2026-11-11)
 
-- **ISO 286 from the ISO 286-1 formulas, provisional (secondary sources).** `iso286.ts` computes IT grades (`i = 0.45 cbrt(D) + 0.001 D`, grade multipliers) and fundamental deviations from their closed formulas; no table is copied. Results carry `provisional: true`. The printed tables round some cells by rules that are not published as formulas, so a few cells differ by one step (Ø20 d9 is -64/-116 here against -65/-117 printed; Ø10 H7 is +14 against +15). The goldens say so, and the owner re-verifies when the standards are bought. Letters without a closed formula (`c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm) are reported as unsupported and the formatter shows the symbol without deviations; nothing is guessed. Sizes above 500 mm are unsupported.
+- **ISO 286 from the ISO 286-1 formulas, provisional (secondary sources).** `iso286.ts` computes IT grades (`i = 0.45 cbrt(D) + 0.001 D`, grade multipliers) and fundamental deviations from their closed formulas; no table is copied (superseded by ADR-107: the standard's own values). Results carry `provisional: true`. The printed tables round some cells by rules that are not published as formulas, so a few cells differ by one step (Ø20 d9 is -64/-116 here against -65/-117 printed; Ø10 H7 is +14 against +15). The goldens say so, and the owner re-verifies when the standards are bought. Letters without a closed formula (`c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm) are reported as unsupported and the formatter shows the symbol without deviations; nothing is guessed. Sizes above 500 mm are unsupported.
 - **GD&T and datum rules are data** in `annotation-rules.ts`: characteristic and modifier refusals per standard, no MMC/LMC on surface controls, form frames take no datum, orientation and runout frames need one, datum letters never use I, O or Q (one to three capitals), unique per part. All marked provisional. The datum-count and MMC rules use the contract's `refsDoNotFit` kind because `AnnotationIssue` has no better one; a dedicated kind is a contract proposal.
 - **`DocumentStore.load` returns `notes`** (what loading repaired, from `normalizeDrawings`) as an extra field next to `ApplyResult`, and `MigrateResult` carries `notes`. `ApplyResult` itself is lead-owned and unchanged.
 - **Validation: `style` numbers are positive except `hatch.angle`**, which is any finite number (0 and -45 are normal angles). Precisions are integers 0 to 6.
 - **`normalizeDrawings` repairs a little more than the proposal lists.** Tables, notes and markup whose sheet is missing move to the first sheet, like views. A markup anchor to a missing placement or view is cleared and the markup stays. Sheet numbers are rounded to 0.001 mm there too, so a text-merged drawing normalises to the same bytes. Notes are structured (`kind`, `drawingId`, `message`).
-- **Command rules.** `addAnnotation` refuses an origin drawing that does not exist. `updateDrawing` refuses to change the subject part while the drawing has placements (the placements would be dropped on the next load). `addDrawing` refuses a drawing that `normalizeDrawings` would repair, instead of repairing it silently. `duplicateDrawing` inserts the copy right after its source. `setTitleBlockFields` stores `''` as a deliberate blank and `null` clears the slot; an empty `fields` object is removed. `applyTemplate` checks the version against `LATEST_TEMPLATE_VERSION` in `drawings.ts`, which the drawing package raises when it ships a new layout. `removeSheet` removes the sheet's own views, tables, notes and markup, and the placements, marks and hole tables hanging on those views; a view on another sheet that was derived from a removed view stays and needs attention (missing parent). `removeAnnotation` with a drawing-origin annotation does not touch other annotations. `removeViews` clears markup anchors that pointed at removed placements or views.
+- **Command rules.** `addAnnotation` refuses an origin drawing that does not exist. `updateDrawing` refuses to change the subject part while the drawing has placements (the placements would be dropped on the next load). `addDrawing` refuses a drawing that `normalizeDrawings` would repair, instead of repairing it silently. `duplicateDrawing` inserts the copy right after its source. `setTitleBlockFields` stores `''` as a deliberate blank and `null` clears the slot; an empty `fields` object is removed. `applyTemplate` checks the version against `LATEST_TEMPLATE_VERSION` in `drawings.ts`, which the drawing package raises when it ships a new layout. `removeSheet` removes the sheet's own views, tables, notes and markup, and the placements, marks and hole tables hanging on those views; a view on another sheet that was derived from a removed view stays and needs attention (missing parent; changed by ADR-106: it goes in the same step). `removeAnnotation` with a drawing-origin annotation does not touch other annotations. `removeViews` clears markup anchors that pointed at removed placements or views.
 - **`removeViews { dependents: 'detach' }` only detaches projected and iso children.** A section or detail view cannot be a base view (it would show the whole part, not the cut or the clip), so the command refuses and names it; the user removes it too. A detached child gets its resolved orientation (a standard view name when it is exactly one, else a matrix), its resolved sheet position, and any inherited scale and display baked in. The frame maths (`view-frames.ts`: Z-up, front = n -Y, projected views, iso from a corner of the parent, rotation CCW) is pure and exported; the drawing package should reuse it or replace it by one shared implementation. Section frames are not resolved (they follow the cut line), so a projected view of a section cannot be detached either.
 - **Param usage** lists annotation expressions in the Params tab as `kind: 'feature'` entries without a `featureId` (labelled "Part: diameter dimension"), so the UI type did not change.
 - **Sheet quantities are rounded to 0.001 mm by the commands** (`roundSheet`): positions, offsets, distances, strokes and style numbers. Part-mm fields (cut points, detail centre and radius, anchored offsets) and unit vectors are left alone.
@@ -3781,3 +3782,88 @@ The ADR-092 "Tolerance field" (one free-text input) told users nothing about whi
 - **Merge.** The sync merge already treats unknown scalar fields of an annotation by key; a test pins it (both sides setting different values is `bothAdded`, setting the same is clean).
 - **STEP.** AP242 has inspection concepts, but the PMI item contract has no field for one and the mapping is not extended without a contract change. An inspection dimension exports as a plain dimension with the note "The inspection frame is a drawing mark and is not written to the STEP file".
 
+
+## ADR-104: Audit round: what the model, the view and the sketcher now promise (2026-12-22, lead)
+
+An audit of the whole repo found about 60 defects. The fixes that changed a rule are recorded here and in
+ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
+
+- **Names.** A parameter or density may not be called after a unit or a built-in name. This is refused when
+  the name is given, never on load: an older document with a parameter `m` opens and works. The evaluator
+  and rename share one rule for "is this word a unit here" (straight after a number, or inside a compound
+  unit), so a rename can never change a unit.
+- **Kernel crashes.** A trap or a stack overflow leaves a Wasm instance in an unknown state, so it is
+  dropped. The engine restarts, forgets every handle and regenerates. The input that crashed is noted by its
+  content key, tried once more, then refused for the session, so a bad file cannot loop. The app treats a
+  second `ready` as a restart and sends the attachments again. Only the kernel's own answer for an input is
+  cached, never a failure of the machinery around it.
+- **GLB up axis.** glTF is Y-up. New imports store `upAxis: 'y'` and are turned to +Z; absent means "as in
+  the file", so older documents keep their geometry.
+- **Holes.** On a flat face square to the drill the tool starts exactly at the face. Elsewhere it starts up to
+  `max(1, 2r)` above it, but never more than half the way to the next material, so a slot's ceiling or a boss
+  beside the hole is not cut. The tool that a mirror or pattern repeats keeps that extension, because the
+  copy's face may be higher.
+- **Extrude "up to"** is measured from the profile, not from the sketch's origin; regions in different planes
+  each get their own distance. A target behind the whole profile is an error.
+- **Self-crossing regions** (a looped spline) are refused. A boolean whose volume is impossible for its inputs
+  is an error and is never stored: OCCT can report success for a body turned inside out.
+- **Seams** of closed faces are neither drawn nor picked: they are not edges of the part.
+- **Exports** (STL, 3MF, GLB) are meshed by the kernel at the chosen quality, never taken from the display
+  mesh. So they need the kernel to be ready, and say so.
+- **Sketch edits** that are still being solved when the sketch closes land in the document after the exit.
+- **Camera.** camera-controls reports rest while it is still easing by up to 0.01. A wheel or 3D-mouse
+  gesture lands the camera first (`landCamera`); before, the first notch after a view change was lost.
+- **Wheel echoes** of a 3D mouse (ADR-096 item 3) are compared by when the events happened, not by when they
+  were handled: below about 10 frames a second an echo arrived too late to be recognised and zoomed twice.
+- **Sheet drop** follows the drag that moved the view (`viewMovedBy`), not where the pointer is.
+- **Page zoom stays off** in the app shell, as decided before; the audit listed it, the decision stands.
+
+## ADR-105: Library saves have revisions; two tabs and sync cannot overwrite each other (2026-12-22, lead)
+
+- **Revisions.** Each save writes the document under a new blob key, and that key is the revision. One
+  IndexedDB transaction checks that the entry still has the expected revision and switches it. The old blob
+  is dropped afterwards; blobs nothing refers to are cleared after a day. An entry from an older version has
+  no key and uses its id and save time.
+- **Two tabs.** Web Locks only reduce retries: a tab waits 3 s and then goes ahead, because the check above
+  is what makes it safe. Changes that merge cleanly are adopted as one undo step. A clash becomes a new
+  entry, "Name (conflicting edits)", and the tab that saved second goes on there; its undo history starts
+  again and it has no sync link. During a sketch or a drag the screen catches up afterwards.
+- **Deleted elsewhere.** Unsaved edits bring the entry back; a save with nothing to save does not.
+- **Sync deletions** are pushed only from a copy that still has its manifest and its link. In a merge, "ours"
+  is the project as it is now, unsaved edits included. A hosted git project refuses to switch, branch or
+  pull over edits that no version holds.
+- **Kernel files.** The service worker checks the first bytes before it caches a kernel file, so an HTML
+  error page is never kept as Wasm. The SPA fallback stays.
+- **Limit.** A tab still running the previous version cannot open an entry the new one saved until it is
+  reloaded.
+- `fake-indexeddb` is a dev dependency for these tests; it does not ship.
+
+## ADR-106: A drawing states what the model says, or says that it cannot (2026-12-22, lead)
+
+- **Precision.** The style's decimals are the least a tolerance, limit or zone gets; it is printed with all
+  it needs. The two values of a pair have the same number of decimals, and a zero is a plain `0`. A value
+  that never ends stops at four decimals, or later if it would read as 0.
+- **Unknown values** print `?` and need attention. A table value or THRU is never put in their place. "Up
+  to" holes therefore print `↧?`: their depth is not a number the feature states.
+- **Angles.** The value chooses which of the four sectors, or the reflex arc, is drawn; `measure` decides
+  between equals. A new angle takes the sector between the picks.
+- **Mismatch.** A stated or driving value more than 1e-4 mm or 1e-5 rad from the measured one needs
+  attention. Hole callouts and chamfers are exempt: they are their feature's own numbers.
+- **Configurations.** A view uses its own configuration's values, checks and box; one that cannot be built
+  stays empty and blocks export. Views aligned with a parent share its centring box.
+- **Deleting a sheet** also deletes the views on other sheets derived from its views, in the same step. They
+  used to stay and could not be drawn.
+- **Text** the font lacks is replaced by the closest characters in every renderer; what has none is listed
+  before export. Inspector texts are stored on Enter or on leaving the field.
+- **Fit.** The sheet fits clear of the zoom control and follows its box until the user pans or zooms.
+
+## ADR-107: ISO 286 values are the standard's, step by step (2026-12-22, lead)
+
+- Deviations use the standard's size steps, and the cells its rounding rules do not give are listed.
+  Supersedes "no table is copied" in ADR-090: a formula alone was one step off in a number of cells.
+- Every IT grade and every deviation offered was compared with tables 1, 2, 3 and 5 of IS 919 (Part
+  1):1993, the openly published edition identical to ISO 286-1:1988. The notes on small sizes are applied
+  too: `ef` and `fg` end at 10 mm; `a`, `b`, IT14 to IT18 and hole `N` above IT8 start above 1 mm.
+- Results stay `provisional` (D9): the current edition is ISO 286-1:2010, which has not been checked.
+- Still not offered: `c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm. The same tables give them, so this is now
+  a choice and not a lack of a source.
