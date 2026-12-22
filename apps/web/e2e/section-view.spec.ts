@@ -82,11 +82,19 @@ async function typeTilt(page: Page, which: 'u' | 'v', text: string) {
 /** No overlap between two boxes. */
 async function apart(a: Locator, b: Locator, what: string) {
   if ((await b.count()) === 0) return; // not in this shell
-  const [x, y] = [await a.boundingBox(), await b.boundingBox()];
-  if (!(x && y)) return;
-  const overlap =
-    x.x < y.x + y.width && x.x + x.width > y.x && x.y < y.y + y.height && x.y + x.height > y.y;
-  expect(overlap, `chip overlaps ${what}`).toBe(false);
+  // Polled: the sheet slides to its place, and the chip follows it.
+  await expect
+    .poll(
+      async () => {
+        const [x, y] = [await a.boundingBox(), await b.boundingBox()];
+        if (!(x && y)) return false;
+        return (
+          x.x < y.x + y.width && x.x + x.width > y.x && x.y < y.y + y.height && x.y + x.height > y.y
+        );
+      },
+      { message: `chip overlaps ${what}` },
+    )
+    .toBe(false);
 }
 
 /** The chip clears the view cube, the top bar and the sheet (when there is one). */

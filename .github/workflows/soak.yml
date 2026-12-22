@@ -98,13 +98,15 @@ jobs:
       - name: Run Playwright
         # Firefox runs headed under Xvfb: headless Firefox on GPU-less runners has no GL context at
         # all, while Xvfb + Mesa (llvmpipe) gives it a working software WebGL2 (ADR-005 section 7).
+        # The screen is taller than any window a test asks for (an upright iPad is 1180 px): a window
+        # that does not fit never reports its new size, and the test hangs.
         # WebKit also runs the installed-PWA chrome checks on the iPad Pro 11 device (webkit-ipad).
         shell: bash
         run: |
           set -o pipefail
           case "${{ matrix.browser }}" in
             firefox)
-              WREN_HEADED=1 xvfb-run -a pnpm --filter @wren-cad/web exec playwright test --trace retain-on-failure --project=firefox --shard=${{ matrix.shard }}/3 2>&1 | tee apps/web/browser.log ;;
+              WREN_HEADED=1 xvfb-run -a -s '-screen 0 1920x1600x24' pnpm --filter @wren-cad/web exec playwright test --trace retain-on-failure --project=firefox --shard=${{ matrix.shard }}/3 2>&1 | tee apps/web/browser.log ;;
             webkit)
               pnpm --filter @wren-cad/web exec playwright test --trace retain-on-failure --project=webkit --project=webkit-ipad --shard=${{ matrix.shard }}/3 2>&1 | tee apps/web/browser.log ;;
           esac

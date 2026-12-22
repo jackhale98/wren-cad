@@ -1,5 +1,6 @@
-import { type CDPSession, expect, type Page, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 import type { WrenTestHooks } from '@wren-cad/contracts';
+import { touch } from './helpers';
 
 /**
  * Touch navigation on phone/tablet emulation (PLAN §9.3). Regression for: one-finger drags
@@ -53,7 +54,7 @@ function azimuthDeg(c: CameraState): number {
 
 async function touchGesture(
   page: Page,
-  cdp: CDPSession,
+  t: Awaited<ReturnType<typeof touch>>,
   from: Array<[number, number]>,
   to: Array<[number, number]>,
   steps = 20,
@@ -61,12 +62,11 @@ async function touchGesture(
   const at = (k: number) =>
     from.map(([x, y], i) => {
       const [tx, ty] = to[i] ?? [x, y];
-      return { x: x + ((tx - x) * k) / steps, y: y + ((ty - y) * k) / steps, id: i + 1 };
+      return { x: x + ((tx - x) * k) / steps, y: y + ((ty - y) * k) / steps };
     });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(0) });
-  for (let k = 1; k <= steps; k++)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(k) });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await t.down(at(0));
+  for (let k = 1; k <= steps; k++) await t.move(at(k));
+  await t.up();
   await settled(page); // damping settles
 }
 
@@ -91,13 +91,13 @@ async function settled(page: Page): Promise<void> {
 test('one-finger drag over the part orbits the camera substantially', async ({ page }) => {
   test.slow(); // software GL at 3× device pixels on CI
   await ready(page);
-  const cdp = await page.context().newCDPSession(page);
+  const t = await touch(page);
   const box = await page.getByTestId('viewport-canvas').boundingBox();
   if (!box) throw new Error('no canvas');
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
   const before = await camera(page);
-  await touchGesture(page, cdp, [[cx - 60, cy]], [[cx + 90, cy]]);
+  await touchGesture(page, t, [[cx - 60, cy]], [[cx + 90, cy]]);
   const after = await camera(page);
   const turned = Math.abs(((azimuthDeg(after) - azimuthDeg(before) + 540) % 360) - 180);
   expect(turned).toBeGreaterThan(45); // 150 px drag on a 664 px tall view ≈ 80°
@@ -107,7 +107,7 @@ test('one-finger drag over the part orbits the camera substantially', async ({ p
 test('two-finger pinch zooms and two-finger drag pans', async ({ page }) => {
   test.slow(); // software GL at 3× device pixels on CI
   await ready(page);
-  const cdp = await page.context().newCDPSession(page);
+  const t = await touch(page);
   const box = await page.getByTestId('viewport-canvas').boundingBox();
   if (!box) throw new Error('no canvas');
   const cx = box.x + box.width / 2;
@@ -116,7 +116,7 @@ test('two-finger pinch zooms and two-finger drag pans', async ({ page }) => {
   const before = await camera(page);
   await touchGesture(
     page,
-    cdp,
+    t,
     [
       [cx - 40, cy],
       [cx + 40, cy],
@@ -131,7 +131,7 @@ test('two-finger pinch zooms and two-finger drag pans', async ({ page }) => {
 
   await touchGesture(
     page,
-    cdp,
+    t,
     [
       [cx - 40, cy],
       [cx + 40, cy],

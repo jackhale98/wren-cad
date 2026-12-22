@@ -189,8 +189,73 @@ export interface AppHooks {
 
 type W = { __wren: WrenTestHooks; __wrenApp: AppHooks };
 
+const safariLike = new WeakSet<Page>();
+/**
+ * `WREN_E2E_LIKE_SAFARI=1`: Chromium behaves like Playwright's WebKit in the two ways most specs
+ * depend on, so such failures show up locally: the page says it is a Mac, and the mouse lands on
+ * whole pixels.
+ */
+async function likeSafari(page: Page): Promise<void> {
+  if (safariLike.has(page)) return;
+  safariLike.add(page);
+  await page.addInitScript(() =>
+    Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' }),
+  );
+  const { move, click } = page.mouse;
+  page.mouse.move = (x, y, o) => move.call(page.mouse, Math.round(x), Math.round(y), o);
+  page.mouse.click = (x, y, o) => click.call(page.mouse, Math.round(x), Math.round(y), o);
+}
+
+/**
+ * How far (mm) sketch geometry drawn with the mouse may be from where a test aimed, at the zoom a
+ * new sketch opens with: Firefox and WebKit put the mouse on whole pixels.
+ */
+export const PIXEL_MM = 0.2;
+
+/** PLAN §10 budgets are for a GPU; on CI only Chromium's software GL is fast enough to hold them. */
+export const budget = (ms: number): number =>
+  test.info().project.name.startsWith('chromium') ? ms : ms * 4;
+
+/**
+ * Right-clicks at `p` and flicks by (`dx`, `dy`) as soon as the radial menu is up. The moves come
+ * from the page itself: the menu takes a flick for 250 ms, which a slow runner spends on the round
+ * trips of `page.mouse.move`.
+ */
+export async function flick(page: Page, p: { x: number; y: number }, dx: number, dy: number) {
+  const flicked = page.evaluate(
+    ({ p, dx, dy }) =>
+      new Promise<void>((resolve, reject) => {
+        const menu = () => document.querySelector('[data-testid="radial-menu"]');
+        const t0 = performance.now();
+        let k = 0;
+        const tick = () => {
+          if (k > 0 && !menu()) return resolve();
+          if (performance.now() - t0 > 10_000) return reject(new Error('the flick did nothing'));
+          if (menu()) {
+            k++;
+            document.body.dispatchEvent(
+              new PointerEvent('pointermove', {
+                bubbles: true,
+                pointerId: 1,
+                pointerType: 'mouse',
+                clientX: p.x + dx * Math.min(1, k / 4),
+                clientY: p.y + dy * Math.min(1, k / 4),
+              }),
+            );
+          }
+          setTimeout(tick, 4);
+        };
+        tick();
+      }),
+    { p, dx, dy },
+  );
+  await page.mouse.click(p.x, p.y, { button: 'right' });
+  await flicked;
+}
+
 /** Opens the app (real regen engine unless `query` says `engine=fake`) and waits for the first regen to render. */
 export async function boot(page: Page, query = ''): Promise<void> {
+  if (process.env.WREN_E2E_LIKE_SAFARI) await likeSafari(page);
   await page.goto(`./?${query}`);
   // The first visit reloads once for isolation: wait for the isolated document's own hooks.
   await page.waitForFunction(
@@ -456,11 +521,43 @@ export async function openPanel(
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle[how]();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(panel(page, side)).not.toHaveAttribute('inert', '');
+  await panelsStill(page);
+}
+
+/**
+ * Waits until both side panels are where they belong: an open one inside the shell, a closed one
+ * out of it. Their slide starts some frames after the state changes, so a camera at rest does not
+ * mean the panels are.
+ */
+export async function panelsStill(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const body = document.querySelector('[data-testid="shell-body"]')?.getBoundingClientRect();
+    if (!body) return true;
+    return (['left', 'right'] as const).every((side) => {
+      const el = document.querySelector(`[data-testid="${side}-panel"]`);
+      if (!el) return true;
+      const r = el.getBoundingClientRect();
+      if (el.hasAttribute('inert'))
+        return (
+          r.width < 1 || (side === 'left' ? r.right <= body.left + 1 : r.left >= body.right - 1)
+        );
+      return r.width > 1 && r.left >= body.left - 1 && r.right <= body.right + 1;
+    });
+  });
+}
+
+/**
+ * A shortcut with the platform's modifier: Cmd where the page says it is a Mac (Playwright's WebKit
+ * does, on any host), else Ctrl. Playwright's own `ControlOrMeta` follows the host instead.
+ */
+export async function pressMod(page: Page, key: string): Promise<void> {
+  const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+  await page.keyboard.press(`${mac ? 'Meta' : 'Control'}+${key}`);
 }
 
 /** Runs a ⌘K palette command by its label. */
 export async function palette(page: Page, label: string): Promise<void> {
-  await page.keyboard.press('ControlOrMeta+k');
+  await pressMod(page, 'k');
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
   await page.keyboard.type(label);

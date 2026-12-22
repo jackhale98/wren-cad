@@ -189,7 +189,10 @@ test.describe('OAuth full-page redirects', () => {
     await visitUntilIsolated(page);
     const navigations = countNavigations(page);
     const back = `${baseURL}?code=abc123&state=s-1#/sync`;
-    await page.goto(`${providerOrigin}/authorize?redirect_uri=${encodeURIComponent(back)}`);
+    // `commit`: Firefox never reports the load of a navigation that was redirected on the way.
+    await page.goto(`${providerOrigin}/authorize?redirect_uri=${encodeURIComponent(back)}`, {
+      waitUntil: 'commit',
+    });
     await expect(page.getByTestId('app-shell')).toBeVisible();
     await page.waitForFunction(() => window.crossOriginIsolated === true);
     expect(await page.evaluate(() => location.search)).toBe('?code=abc123&state=s-1');

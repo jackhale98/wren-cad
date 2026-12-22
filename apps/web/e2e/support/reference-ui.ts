@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { Feature, SketchEntity, SketchFeature } from '@wren-cad/contracts';
-import { app, cameraStill } from '../helpers';
+import { app, cameraStill, pressMod } from '../helpers';
 
 export type V3 = [number, number, number];
 type V2 = [number, number];
@@ -799,7 +799,7 @@ export class PartDriver {
   }
 
   private async boolean(s: StepSpec): Promise<void> {
-    await this.page.keyboard.press('ControlOrMeta+k');
+    await pressMod(this.page, 'k');
     await this.page.getByRole('dialog').waitFor();
     await this.page.keyboard.type('Boolean');
     await this.page
@@ -1240,7 +1240,7 @@ class SketchDriver {
       await this.noTool();
       // Undo only an offset that was made (a refused one is no undo step).
       if (lines.length) {
-        await this.page.keyboard.press('ControlOrMeta+z');
+        await pressMod(this.page, 'z');
         await this.settled();
       }
       lines = await inward('Right');
@@ -1416,7 +1416,7 @@ class SketchDriver {
       );
       await editor.press('Escape');
       await this.settled();
-      await page.keyboard.press('ControlOrMeta+z');
+      await pressMod(page, 'z');
       await this.settled();
       await expect.poll(async () => (await this.sketchFeature()).constraints.length).toBe(count);
       return;

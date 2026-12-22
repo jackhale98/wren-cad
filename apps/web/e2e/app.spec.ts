@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { RuntimeDiagnostics, WrenTestHooks } from '@wren-cad/contracts';
-import { addBox } from './helpers';
+import { addBox, budget } from './helpers';
 
 /**
  * M0 acceptance, on the M1 document flow: "a deployed URL shows a shaded box with edges in under
@@ -21,10 +21,13 @@ const hooks = (page: Page) => ({
     page.evaluate(() =>
       (window as unknown as { __wren: WrenTestHooks }).__wren.diagnostics(),
     ) as Promise<RuntimeDiagnostics>,
-  firstBody: () =>
-    page.evaluate(() =>
+  firstBody: async () => {
+    // The app's hooks exist once its module has run (Firefox can report the load before that).
+    await page.waitForFunction(() => !!(window as unknown as { __wren?: unknown }).__wren);
+    return page.evaluate(() =>
       (window as unknown as { __wren: WrenTestHooks }).__wren.firstBodyRendered(),
-    ) as Promise<Timings>,
+    ) as Promise<Timings>;
+  },
 });
 
 /** Pixel statistics of the viewport canvas, decoded from a real screenshot (not readPixels). */
@@ -125,8 +128,8 @@ test.describe('box on screen (M0)', () => {
     await page.reload();
     const t = await hooks(page).firstBody();
     console.log(`warm visit: ${JSON.stringify(t)}`);
-    expect(t.firstBodyMs).toBeLessThan(2000);
-    expect(t.kernelReadyMs).toBeLessThan(1000 + t.shellInteractiveMs); // PLAN §10 warm kernel ≤ 1 s
+    expect(t.firstBodyMs).toBeLessThan(budget(2000));
+    expect(t.kernelReadyMs).toBeLessThan(budget(1000) + t.shellInteractiveMs); // PLAN §10 warm kernel ≤ 1 s
     const s = await canvasStats(page);
     expect(s.centreFraction).toBeGreaterThan(0.6);
   });

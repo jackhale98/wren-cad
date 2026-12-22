@@ -1,5 +1,15 @@
 import { expect, type Page, test } from '@playwright/test';
-import { addBox, app, boot, cameraStill, palette, toPage, topCenter, touchStats } from './helpers';
+import {
+  addBox,
+  app,
+  boot,
+  cameraStill,
+  palette,
+  pressMod,
+  toPage,
+  topCenter,
+  touchStats,
+} from './helpers';
 
 /**
  * M2 on the desktop shell (mouse + keyboard): push/pull with the arrow handle, its same-frame
@@ -72,8 +82,15 @@ test('push/pull: arrow on the face, same-frame preview, chip, release records th
   const during = await touchStats(page);
   expect(during.prismBuilds).toBe(before.prismBuilds + 1); // distance updates never rebuild
   expect(during.lastPreviewPresentedAt).toBeGreaterThan(before.lastPreviewPresentedAt);
-  const pulled = (await a.ui()).pushPull?.distance ?? 0;
-  expect(pulled).toBeGreaterThan(2);
+  // The last move is in once two readings agree (a slow frame can still be working on it).
+  let pulled = 0;
+  await expect
+    .poll(async () => {
+      const last = pulled;
+      pulled = (await a.ui()).pushPull?.distance ?? 0;
+      return pulled > 2 && pulled === last;
+    })
+    .toBe(true);
   await expect(page.getByTestId('value-chip')).toContainText('mm');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/desktop-push-pull-drag.png` });
   await page.mouse.up();
@@ -100,10 +117,10 @@ test('push/pull: arrow on the face, same-frame preview, chip, release records th
   expect((await a.ui()).pushPull).toBeNull();
 
   // Undo removes it, redo brings it back.
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   expect(await volume(page)).toBeCloseTo(24_000, 0);
-  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await pressMod(page, 'Shift+z');
   await a.idle();
   expect((await a.doc()).parts[0]?.features.at(-1)?.type).toBe('pushPull');
 
@@ -284,7 +301,7 @@ test('a deleted import’s attachment is never saved, but undo still finds its b
 
   // Undo brings the import back with its bytes: it rebuilds, and the next save carries it again.
   await page.keyboard.press('Escape');
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   expect((await a.regen())?.features.map((f) => f.state)).toEqual(['ok', 'ok']);
   await a.flushSave();
@@ -343,7 +360,7 @@ test('a selected vertex stays selected through a regen that does not move it (D6
 
   // Undo back to the 20 mm box: a regen in which the bottom corners stay put, so the vertex is
   // re-found (in the viewport's own vertex numbering), not dropped.
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   const after = await a.regen();
   expect(after?.bodies[0]?.bbox.max[2]).toBeCloseTo((b.min[2] ?? 0) + 20, 6);

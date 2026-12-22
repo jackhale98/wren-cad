@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { Id, SketchConstraint, SketchFeature } from '@wren-cad/contracts';
-import { app, boot, clickAt, sketchOn, toPage } from './helpers';
+import { app, boot, clickAt, pressMod, sketchOn, toPage } from './helpers';
 
 /**
  * Owner, 2026-11-23 (ADR-087 amendment): inferred constraints between separate shapes are kept,
@@ -109,7 +109,7 @@ test('links to another shape are announced with Remove, shown at both shapes, hi
   await d.release();
   expect(points(await sketchOf(page), rect)).not.toEqual(rectBefore);
   await expect(page.locator('[data-testid="constraint-glyph"][data-carrying]')).toHaveCount(0);
-  await page.keyboard.press('Control+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => points(await sketchOf(page), rect)).toEqual(rectBefore);
 
   // Remove every link from its glyph: select it, then its "Remove constraint" chip.

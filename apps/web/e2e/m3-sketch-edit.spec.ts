@@ -1,6 +1,16 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { Id, SketchEntity, SketchFeature } from '@wren-cad/contracts';
-import { addBox, app, boot, cameraStill, clickAt, sketchOn, toPage } from './helpers';
+import {
+  addBox,
+  app,
+  boot,
+  cameraStill,
+  clickAt,
+  PIXEL_MM,
+  pressMod,
+  sketchOn,
+  toPage,
+} from './helpers';
 
 /**
  * M3 sketch editing through the real app (PLAN §12 M3, ADR-033…035; blocker B3): trim, extend,
@@ -59,9 +69,15 @@ const segs = (f: SketchFeature): Seg[] =>
       : [],
   );
 
-const near = (p: P, q: P, tol = 1e-3) => Math.hypot(p[0] - q[0], p[1] - q[1]) < tol;
-const lineBetween = (f: SketchFeature, p: P, q: P): Seg | undefined =>
-  segs(f).find((s) => (near(s.a, p) && near(s.b, q)) || (near(s.a, q) && near(s.b, p)));
+const near = (p: P, q: P, tol = PIXEL_MM) => Math.hypot(p[0] - q[0], p[1] - q[1]) < tol;
+/** Distance of `p` from the infinite line through `s`. */
+const offLine = (p: P, s: Seg) =>
+  Math.abs((s.b[0] - s.a[0]) * (p[1] - s.a[1]) - (s.b[1] - s.a[1]) * (p[0] - s.a[0])) /
+  Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+const lineBetween = (f: SketchFeature, p: P, q: P, tol = PIXEL_MM): Seg | undefined =>
+  segs(f).find(
+    (s) => (near(s.a, p, tol) && near(s.b, q, tol)) || (near(s.a, q, tol) && near(s.b, p, tol)),
+  );
 
 /** Page point of a sketch-plane point (the sketches here are on Top, z = 0). */
 const at = (page: Page, [x, y]: P) => toPage(page, [x, y, 0]);
@@ -136,14 +152,14 @@ async function oneStep(
   expect(strip(after)).not.toEqual(before);
 
   await leaveTool(page);
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.settled();
   await a.idle();
   expect(strip(await sketchOf(page)), 'undo restores').toEqual(before);
   expect((await a.history()).past.length).toBe(steps);
   expect((await a.history()).future[0]?.label).toMatch(label);
 
-  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await pressMod(page, 'Shift+z');
   await a.settled();
   await a.idle();
   expect(strip(await sketchOf(page)), 'redo reapplies').toEqual(strip(after));
@@ -218,12 +234,13 @@ test('extend: a line grows to meet another; one undo step', async ({ page }) => 
   const c = segs(after).find((s) => s.id === cBefore?.id);
   const l = segs(after).find((s) => s.id === lBefore?.id);
   if (!c || !l) throw new Error('lines lost');
-  // The start is where it was; the end is now on L (x = 40 + 4 (y - 2) / 36) and on C's carrier.
-  expect(near(c.a, [5, 5], 1e-3)).toBe(true);
+  // The start is where it was; the end is now on L and on C's carrier.
+  if (!cBefore || !lBefore) throw new Error('lines lost');
+  expect(near(c.a, cBefore.a, 1e-3)).toBe(true);
   const [x1, y1] = c.b;
   expect(x1).toBeGreaterThan(20);
-  expect(x1).toBeCloseTo(40 + (4 * (y1 - 2)) / 36, 3);
-  expect((y1 - 5) / (x1 - 5)).toBeCloseTo(7 / 15, 4);
+  expect(offLine([x1, y1], lBefore)).toBeLessThan(1e-3);
+  expect(offLine([x1, y1], cBefore)).toBeLessThan(1e-3);
   expect(
     after.constraints.some((k) => k.kind === 'pointOn' && k.point === c.end && k.on === l.id),
     'extended end is on L',
@@ -258,9 +275,7 @@ test('sketch fillet: radius typed with units makes a tangent arc; one undo step'
   test.slow();
   await drawSketch(page, [CORNER]);
   const before = await sketchOf(page);
-  const corner = before.entities.find(
-    (e) => e.kind === 'point' && Math.abs(e.x - 12) < 1e-3 && Math.abs(e.y - 10) < 1e-3,
-  );
+  const corner = before.entities.find((e) => e.kind === 'point' && near([e.x, e.y], [12, 10]));
   if (!corner) throw new Error('no corner point');
 
   const after = await oneStep(page, /^Fillet .* \(R12 mm\)$/, async () => {
@@ -353,17 +368,19 @@ test('mirror: entities are copied across a construction line, kept symmetric', a
     await panel.getByRole('button', { name: /Apply/ }).click();
   });
   const reflect = (p: P): P => {
-    const u: P = [10 / Math.hypot(10, 40), 40 / Math.hypot(10, 40)];
-    const d: P = [p[0] - 50, p[1]];
+    const [ox, oy] = axis.a;
+    const len = Math.hypot(axis.b[0] - ox, axis.b[1] - oy);
+    const u: P = [(axis.b[0] - ox) / len, (axis.b[1] - oy) / len];
+    const d: P = [p[0] - ox, p[1] - oy];
     const k = d[0] * u[0] + d[1] * u[1];
-    return [50 + 2 * k * u[0] - d[0], 2 * k * u[1] - d[1]];
+    return [ox + 2 * k * u[0] - d[0], oy + 2 * k * u[1] - d[1]];
   };
-  const copy = lineBetween(after, reflect(L[0] as P), reflect(L[1] as P));
+  const copy = lineBetween(after, reflect(src.a), reflect(src.b), 1e-3);
   expect(copy, 'mirrored line').toBeTruthy();
   expect(copy?.construction).toBe(false);
   // The original and the mirror line are unchanged.
-  expect(lineBetween(after, L[0] as P, L[1] as P)).toBeTruthy();
-  expect(lineBetween(after, M[0] as P, M[1] as P)?.id).toBe(axis.id);
+  expect(lineBetween(after, src.a, src.b, 1e-3)).toBeTruthy();
+  expect(lineBetween(after, axis.a, axis.b, 1e-3)?.id).toBe(axis.id);
   // Both end-point pairs are symmetric about the construction line.
   const sym = constraintsOf(after, 'symmetric');
   expect(sym).toHaveLength(2);

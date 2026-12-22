@@ -1,5 +1,15 @@
 import { expect, type Page, test } from '@playwright/test';
-import { app, boot, clickAt, palette, sketchOn, tool, toolButton, toolGroup } from './helpers';
+import {
+  app,
+  boot,
+  clickAt,
+  palette,
+  pressMod,
+  sketchOn,
+  tool,
+  toolButton,
+  toolGroup,
+} from './helpers';
 
 /**
  * The grouped desktop command bar (PLAN 9.1: categories with flyouts, keyboard navigation, per-user
@@ -169,7 +179,7 @@ test('sketches nest under the feature that uses them; shared ones show a badge; 
   await expect(items(page).first()).toContainText('Sketch 1');
 
   // Undo brings the extrude back, nested again.
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   expect((await features(page)).map((f) => f.type)).toEqual(['sketch', 'extrude']);
   await expect(items(page).filter({ hasText: 'Sketch 1' })).toHaveAttribute('aria-level', '2');
@@ -183,7 +193,7 @@ test('sketches nest under the feature that uses them; shared ones show a badge; 
     .click();
   await a.idle();
   expect(await features(page)).toHaveLength(0);
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   expect((await features(page)).map((f) => f.type)).toEqual(['sketch', 'extrude']);
 

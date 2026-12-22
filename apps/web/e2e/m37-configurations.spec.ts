@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import type { Configuration, WrenDoc } from '@wren-cad/contracts';
-import { app, boot } from './helpers';
+import { app, boot, budget, pressMod } from './helpers';
 import {
   BOSS,
   CFG_LONG,
@@ -38,6 +38,9 @@ async function open(page: Page, doc: WrenDoc): Promise<void> {
   await boot(page);
   await app(page).load(doc);
   await app(page).idle();
+  // The first launch's welcome card lies over the model; opening a file closes it, the hook does not.
+  const close = page.getByRole('button', { name: 'Close welcome' });
+  if (await close.isVisible()) await close.click();
 }
 
 const pill = (page: Page) => page.getByTestId('configuration-pill');
@@ -327,7 +330,10 @@ test('paste a 3 × 4 block into the table: the configurations appear', async ({ 
     const dt = new DataTransfer();
     dt.setData('text/plain', text);
     const target = document.activeElement ?? document.body;
-    target.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true }));
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    // Firefox leaves `clipboardData` of a constructed event empty.
+    Object.defineProperty(event, 'clipboardData', { value: dt });
+    target.dispatchEvent(event);
   }, tsv);
   await a.idle();
   const cs = await configs(page);
@@ -339,11 +345,11 @@ test('paste a 3 × 4 block into the table: the configurations appear', async ({ 
   // One undo step for the whole paste.
   const past = (await a.history()).past;
   expect(past.at(-1)?.label).toMatch(/paste/i);
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await a.idle();
   expect(await configs(page)).toHaveLength(0);
   // The table shows the status and mass columns for the rebuilt configurations.
-  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await pressMod(page, 'Shift+z');
   await a.configurationsBuilt();
   await expect(panel).toContainText('Long');
   await expect(panel).toContainText('Tall');
@@ -603,7 +609,7 @@ test('switching between two built configurations stays within the 300 ms regen b
     description: JSON.stringify(seen),
   });
   console.log(`config switch timing ${JSON.stringify(seen)}`);
-  for (const s of warm) expect(s.renderMs, JSON.stringify(s)).toBeLessThan(300);
+  for (const s of warm) expect(s.renderMs, JSON.stringify(s)).toBeLessThan(budget(300));
 });
 
 test('export all skips a configuration whose overrides no longer apply and names it; the active one is refused', async ({

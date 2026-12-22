@@ -4,7 +4,7 @@
 // did not remove a dimension (a click opened the editor, so Delete went to the text field).
 import { expect, type Page, test } from '@playwright/test';
 import type { DimensionConstraint, SketchFeature } from '@wren-cad/contracts';
-import { app, boot, clickAt, sketchOn, toPage } from './helpers';
+import { app, boot, clickAt, pressMod, sketchOn, toPage } from './helpers';
 
 async function sketchOf(page: Page): Promise<SketchFeature> {
   const f = (await app(page).doc()).parts[0]?.features.find((x) => x.type === 'sketch');
@@ -83,14 +83,14 @@ test('a click selects a dimension, Delete removes it, and the chip does too', as
   await expect.poll(async () => (await sketchOf(page)).constraints.length).toBe(0);
   expect((await a.history()).past.at(-1)?.label).toBe('Delete constraint');
 
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => (await sketchOf(page)).constraints.length).toBe(1);
   await label.click();
   await page.getByRole('button', { name: 'Delete dimension' }).click();
   await expect.poll(async () => (await sketchOf(page)).constraints.length).toBe(0);
 
   // A second click on a selected label still edits.
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => (await sketchOf(page)).constraints.length).toBe(1);
   await label.click();
   await label.click();

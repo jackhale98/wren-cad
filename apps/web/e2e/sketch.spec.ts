@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { DimensionConstraint, SketchFeature } from '@wren-cad/contracts';
-import { app, boot, clickAt, sketchOn, toPage } from './helpers';
+import { app, boot, clickAt, PIXEL_MM, pressMod, sketchOn, toPage } from './helpers';
 
 /**
  * Sketch editing details (PLAN §2.1, §9.2): a drag is one undo step, over-constraining explains
@@ -64,7 +64,7 @@ test('drag is one undo step; conflicts offer a fix; a failing extrude leaves a g
       return Math.hypot(p.x - 50, p.y - 38) < 1;
     })
     .toBe(true);
-  await page.keyboard.press('ControlOrMeta+z'); // the whole drag is one step
+  await pressMod(page, 'z'); // the whole drag is one step
   await expect.poll(async () => nearest(page, start.x, start.y)).toEqual(start);
   await a.settled();
 
@@ -168,9 +168,9 @@ test('dimension tool: horizontal/vertical by placement, Ø ↔ R, driving ↔ re
   expect(d.map((c) => c.kind)).toEqual(['hDistance', 'vDistance', 'length']);
   // Measured from clicked geometry (rounded to 0.01 mm), positive left → right / bottom → top.
   const mm = d.map((c) => Number.parseFloat(c.value));
-  expect(mm[0]).toBeCloseTo(30, 1);
-  expect(mm[1]).toBeCloseTo(20, 1);
-  expect(mm[2]).toBeCloseTo(25, 1);
+  expect(Math.abs((mm[0] ?? 0) - 30)).toBeLessThan(PIXEL_MM);
+  expect(Math.abs((mm[1] ?? 0) - 20)).toBeLessThan(PIXEL_MM);
+  expect(Math.abs((mm[2] ?? 0) - 25)).toBeLessThan(PIXEL_MM);
 
   // Circle → diameter; the label's toggle makes it a radius (expression converted).
   await clickAt(page, -26, 10);
@@ -181,7 +181,8 @@ test('dimension tool: horizontal/vertical by placement, Ø ↔ R, driving ↔ re
   await kindToggle.click();
   await expect.poll(async () => (await dims()).at(-1)?.kind).toBe('radius');
   d = await dims();
-  expect(d.at(-1)?.value).toBe('6 mm');
+  expect(d.at(-1)?.value).toMatch(/^[\d.]+ mm$/);
+  expect(Math.abs(Number.parseFloat(d.at(-1)?.value ?? '') - 6)).toBeLessThan(PIXEL_MM);
 
   // Driving → reference (shown in parentheses), and back to driving from the selected label.
   await page.keyboard.press('Escape');

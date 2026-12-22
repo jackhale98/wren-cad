@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 import type { Feature, Id, SketchFeature, WrenDoc } from '@wren-cad/contracts';
-import { app, boot, palette } from './helpers';
+import { app, boot, palette, pressMod } from './helpers';
 import { PERF_FACTOR } from './perf/budgets';
 
 /**
@@ -233,9 +233,9 @@ test('100 edits and 10 close/reopen cycles: handles back to baseline, memory bou
       );
     },
     // 7 undo (the sketch edit)
-    async () => timed(() => page.keyboard.press('ControlOrMeta+z')),
+    async () => timed(() => pressMod(page, 'z')),
     // 8 redo
-    async () => timed(() => page.keyboard.press('ControlOrMeta+Shift+z')),
+    async () => timed(() => pressMod(page, 'Shift+z')),
     // 9 parameter
     async (k) => {
       const doc = await a.doc();

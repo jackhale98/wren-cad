@@ -673,8 +673,12 @@ function materialise(files: { path: string; b64: string }[]): string {
 
 test('(g) local git repo: a saved version is a commit git sees; outside edits are uncommitted; no branch switch over them', async ({
   browser,
+  browserName,
   baseURL,
 }) => {
+  // Safari cannot open a folder at all, so the feature is not offered there; Playwright's WebKit
+  // has no OPFS either to stand in for one.
+  test.skip(browserName === 'webkit', 'a local git repo needs folder access, which Safari lacks');
   // A real repository made with the git CLI, copied into OPFS (the picked folder's stand-in).
   const seed = fs.mkdtempSync(join(tmpdir(), 'wren-seed-'));
   sh(seed, 'init', '-q', '-b', 'main');

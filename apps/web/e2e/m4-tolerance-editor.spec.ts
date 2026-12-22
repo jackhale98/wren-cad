@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import type { Annotation, WrenDoc } from '@wren-cad/contracts';
-import { app } from './helpers';
+import { app, pressMod } from './helpers';
 import {
   built,
   drawing,
@@ -144,9 +144,9 @@ test('undo steps back one edit at a time', async ({ page }) => {
   await expect.poll(async () => (await first(page)).tolerance?.kind).toBe('symmetric');
   await editor.getByRole('switch', { name: 'Inspection dimension' }).click();
   await expect.poll(async () => (await first(page)).inspection).toBe(true);
-  await page.keyboard.press('Control+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => (await first(page)).inspection).toBeUndefined();
   expect((await first(page)).tolerance?.kind).toBe('symmetric');
-  await page.keyboard.press('Control+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => (await first(page)).tolerance).toBeUndefined();
 });

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, boot, clickAt, palette, sketchOn, tool } from './helpers';
+import { app, boot, clickAt, palette, pressMod, sketchOn, tool } from './helpers';
 
 /**
  * M1 modeling flow against the production build with the real regen engine (kernel worker,
@@ -165,9 +165,9 @@ test('sketch a rectangle, dimension it, extrude by width/2, edit history, reload
 
   // 8. Undo / redo (keyboard + top bar).
   await page.locator('body').click({ position: { x: 5, y: 5 } });
-  await page.keyboard.press('ControlOrMeta+z'); // roll forward undone
-  await page.keyboard.press('ControlOrMeta+z'); // roll back undone
-  await page.keyboard.press('ControlOrMeta+z'); // rename undone
+  await pressMod(page, 'z'); // roll forward undone
+  await pressMod(page, 'z'); // roll back undone
+  await pressMod(page, 'z'); // rename undone
   await expect(tree).toContainText('Extrude 1');
   await page.getByRole('button', { name: 'Redo' }).click();
   await expect(tree).toContainText('Base plate');

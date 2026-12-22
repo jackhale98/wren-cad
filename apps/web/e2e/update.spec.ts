@@ -3,6 +3,7 @@ import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { pressMod } from './helpers';
 
 /** Same base as the build (ADR-032). */
 const BASE_PATH = process.env.WREN_BASE ?? '/wren-cad/';
@@ -102,12 +103,12 @@ test('⌘K → "Check for updates" reports up to date, or offers the update', as
   await page.waitForFunction(() => window.crossOriginIsolated === true);
   await page.mouse.click(5, 300); // interacted: updates must not auto-apply
 
-  await page.keyboard.press('Control+k');
+  await pressMod(page, 'k');
   await page.getByText('Check for updates').click();
   await expect(page.getByTestId('update-note')).toContainText("You're up to date");
 
   deployNewServiceWorker();
-  await page.keyboard.press('Control+k');
+  await pressMod(page, 'k');
   await page.getByText('Check for updates').click();
   await expect(page.getByTestId('update-available')).toBeVisible({ timeout: 15_000 });
 });

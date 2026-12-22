@@ -7,6 +7,7 @@ import {
   cameraStill,
   openPanel,
   panel,
+  panelsStill,
   toPage,
   topCenter,
   touch,
@@ -173,6 +174,7 @@ test('portrait: a fit stays framed in the area the panel leaves free', async ({ 
   test.slow();
   await start(page);
   await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).tap();
+  await panelsStill(page);
   await cameraStill(page);
   await fitNow(page);
   const full = await box(page, 'viewport-canvas');
@@ -191,6 +193,7 @@ test('portrait: a fit stays framed in the area the panel leaves free', async ({ 
     expect(inside(centre, p)).toBe(false);
     await page.getByTestId(`${side}-toggle`).tap();
     await expect(panel(page, side)).toHaveAttribute('inert', '');
+    await panelsStill(page);
     await cameraStill(page);
   }
 });

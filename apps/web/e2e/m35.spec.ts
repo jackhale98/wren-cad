@@ -8,7 +8,10 @@ import {
   cameraState,
   cameraStill,
   clickAt,
+  flick,
+  PIXEL_MM,
   palette,
+  pressMod,
   sketchOn,
   toPage,
   touch,
@@ -501,22 +504,9 @@ test.describe('radial menu', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('radial-menu')).toBeHidden();
 
-    // Right click on empty space, then flick north-east at once: Sketch (first item). The flick
-    // window is 250 ms from opening; a slow CI frame can miss it, hence the retries.
-    let ran = false;
-    for (let i = 0; i < 6 && !ran; i++) {
-      await page.mouse.click(x, y, { button: 'right' });
-      for (let k = 1; k <= 4; k++) await page.mouse.move(x + k * 16, y - k * 16);
-      const open = (await page.getByTestId('radial-menu').count()) > 0;
-      const prompt = (await a.ui()).prompt;
-      if (!open && prompt === 'sketch') ran = true;
-      else {
-        await page.keyboard.press('Escape');
-        await page.waitForTimeout(100);
-        await page.mouse.move(x, y);
-      }
-    }
-    expect(ran, 'no flick ran inside the flick window').toBe(true);
+    // Right click on empty space, then flick north-east at once: Sketch (first item).
+    await flick(page, { x, y }, 64, -64);
+    await expect.poll(async () => (await a.ui()).prompt).toBe('sketch');
     await page.keyboard.press('Escape');
     await expect.poll(async () => (await a.ui()).prompt).toBeNull();
 
@@ -738,7 +728,8 @@ test.describe('keyboard', () => {
     await expect(editor).toBeVisible();
     await expect(editor.getByLabel('Sketch bindings', { exact: true })).toContainText('O');
 
-    for (const chord of ['Control+KeyW', 'Control+KeyT']) {
+    const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? 'Meta' : 'Control'));
+    for (const chord of [`${mod}+KeyW`, `${mod}+KeyT`]) {
       await editor.getByRole('button', { name: 'Add shortcut for Extrude', exact: true }).click();
       await page.keyboard.press(chord);
       const note = editor.getByTestId('keymap-conflict');
@@ -1131,7 +1122,7 @@ test.describe('sketch', () => {
     await expect.poll(async () => (await a.ui()).sketch?.featureId).toBeTruthy();
     await cameraStill(page);
     const mid = (await sketchOf(page)).entities.find(
-      (e) => e.kind === 'point' && Math.abs(e.x - 20) < 1e-3 && Math.abs(e.y - 6) < 1e-3,
+      (e) => e.kind === 'point' && Math.hypot(e.x - 20, e.y - 6) < PIXEL_MM,
     );
     expect(mid).toBeTruthy();
     const from = await toPage(page, [20, 6, 0]);
@@ -1162,8 +1153,9 @@ test.describe('sketch', () => {
     await a.settled();
     let sk = await sketchOf(page);
     const ell = sk.entities.find((e) => e.kind === 'ellipse');
-    expect(ell?.kind === 'ellipse' && ell.majorRadius).toBeCloseTo(30, 1);
-    expect(ell?.kind === 'ellipse' && ell.minorRadius).toBeCloseTo(12, 1);
+    if (ell?.kind !== 'ellipse') throw new Error('no ellipse');
+    expect(Math.abs(ell.majorRadius - 30)).toBeLessThan(PIXEL_MM);
+    expect(Math.abs(ell.minorRadius - 12)).toBeLessThan(PIXEL_MM);
 
     // Elliptic arc: centre, axis, minor, start, end.
     await page.keyboard.press('Shift+A');
@@ -1279,7 +1271,7 @@ test.describe('sketch', () => {
     expect(h.past[h.past.length - 1]?.label).toBe('Move dimension');
     // The measured geometry is untouched: the line is still 30 mm.
     expect((await a.sketch())?.status).toBe('solved');
-    await page.keyboard.press('ControlOrMeta+z');
+    await pressMod(page, 'z');
     await a.settled();
     expect((await dimOf()).label?.[1]).toBeCloseTo(before.label?.[1] ?? 22, 6);
   });

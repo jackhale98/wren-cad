@@ -1,5 +1,5 @@
 import { devices, expect, type Page, test } from '@playwright/test';
-import { addBox, app, boot, cameraStill, palette, toPage } from './helpers';
+import { addBox, app, boot, cameraStill, flick, palette, toPage } from './helpers';
 
 /**
  * M3.8 acceptance (PLAN "Radial menu customization"): customise the face ring in Settings, reload,
@@ -55,19 +55,9 @@ test('customise the face ring, reload, right click shows it and a flick runs it'
   await expect(menu.locator('[data-slot="e"]')).toHaveAttribute('aria-disabled', 'true');
   await page.keyboard.press('Escape');
 
-  // A flick north-east runs the custom item (Measure). The 250 ms window needs a retry or two.
-  let ran = false;
-  for (let i = 0; i < 6 && !ran; i++) {
-    await page.mouse.click(face.x, face.y, { button: 'right' });
-    for (let k = 1; k <= 4; k++) await page.mouse.move(face.x + k * 16, face.y - k * 16);
-    ran = (await app(page).ui()).measure?.active === true;
-    if (!ran) {
-      await page.keyboard.press('Escape');
-      await page.waitForTimeout(100);
-      await page.mouse.move(face.x, face.y);
-    }
-  }
-  expect(ran, 'the flick did not run the custom item').toBe(true);
+  // A flick north-east runs the custom item (Measure).
+  await flick(page, face, 64, -64);
+  await expect.poll(async () => (await app(page).ui()).measure?.active).toBe(true);
 });
 
 test.describe('phone', () => {

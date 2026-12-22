@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
 import type { Annotation, Drawing, HoleFeature, WrenDoc } from '@wren-cad/contracts';
 import { docWith, extrude, fid, region, Sk } from './fixtures';
-import { app, boot, palette } from './helpers';
+import { app, boot, palette, pressMod } from './helpers';
 import { CFG_LONG, configPartDoc } from './support/config-part';
 import {
   built,
@@ -1273,7 +1273,7 @@ test.describe('print (P1)', () => {
     await openDemo(page);
     await newDrawing(page);
     await page.getByTestId('sheet-viewer').focus();
-    await page.keyboard.press('Control+p');
+    await pressMod(page, 'p');
     await expect.poll(() => printCalls(page)).toBe(1);
     await expect(page.locator('#wren-print svg')).toHaveCount(1);
   });

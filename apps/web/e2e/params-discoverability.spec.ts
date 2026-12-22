@@ -4,7 +4,7 @@
 // dimensions and fields, "Used by" in the Params tab, and dragging a parameter onto a value.
 import { expect as baseExpect, type Locator, type Page, test } from '@playwright/test';
 import type { DimensionConstraint, SketchFeature } from '@wren-cad/contracts';
-import { addBox, app, boot, clickAt, sketchOn, tool, toPage } from './helpers';
+import { addBox, app, boot, clickAt, pressMod, sketchOn, tool, toPage } from './helpers';
 
 // The sketch toolbar and the lazy parameter list can take a while on a loaded machine: every wait
 // below is on app state, with a generous bound instead of a fixed sleep.
@@ -119,7 +119,7 @@ test('dimension a circle by typing a parameter name; changing the parameter resi
   const hist = await a.history();
   expect(hist.past.length).toBe(before + 1);
   expect(hist.past.at(-1)?.label).toBe('Edit dimension');
-  await page.keyboard.press('ControlOrMeta+z');
+  await pressMod(page, 'z');
   await expect.poll(async () => dimOf(await sketchOf(page))?.value).toBe('dia');
 
   // Finish the sketch, extrude the circle, change the parameter: the body follows.
