@@ -15,6 +15,7 @@ import {
   onLaunchFiles,
   openFile,
   openLibrary,
+  type RevisionedEntry,
   saveFile,
 } from '@wren-cad/io/browser';
 import { ensureDrawingSupport } from './drawing-support';
@@ -27,7 +28,14 @@ export interface ProjectBundle {
   extra: ProjectFiles;
 }
 
+/** A project read from the library, with the revision it was read at. */
+export interface StoredBundle extends ProjectBundle {
+  revision: string;
+}
+
 export interface SaveOptions {
+  /** Save only while the entry still has this revision (null: only when there is none). */
+  expected?: string | null;
   thumbnail?: Uint8Array;
   cache?: ProjectFiles;
   extra?: ProjectFiles;
@@ -35,10 +43,14 @@ export interface SaveOptions {
 
 export interface DocLibrary {
   list(query?: string): Promise<LibraryEntry[]>;
-  open(id: string): Promise<ProjectBundle>;
+  open(id: string): Promise<StoredBundle>;
   /** The entry with this id, or null (no error) when the library has none. */
-  find(id: string): Promise<ProjectBundle | null>;
-  save(doc: WrenDoc, options?: SaveOptions): Promise<LibraryEntry>;
+  find(id: string): Promise<StoredBundle | null>;
+  /** The entry's revision, or null when the library has none. */
+  revision(id: string): Promise<string | null>;
+  save(doc: WrenDoc, options?: SaveOptions): Promise<RevisionedEntry>;
+  /** Only while the entry is still at `revision` (false otherwise); the revision stays. */
+  setThumbnail(id: string, revision: string, png: Uint8Array): Promise<boolean>;
   remove(id: string): Promise<void>;
   rename(id: string, name: string): Promise<void>;
 }
@@ -46,30 +58,53 @@ export interface DocLibrary {
 export async function createDocLibrary(): Promise<DocLibrary> {
   await ensureDrawingSupport();
   const lib = await openLibrary({ codec: projectCodec });
-  const open = async (id: string): Promise<ProjectBundle> => {
+  const open = async (id: string): Promise<StoredBundle> => {
     const r = await lib.open(id);
-    return { doc: { ...r.doc, meta: { ...r.doc.meta, id } }, cache: r.cache, extra: r.extra };
+    return {
+      doc: { ...r.doc, meta: { ...r.doc.meta, id } },
+      cache: r.cache,
+      extra: r.extra,
+      revision: r.revision,
+    };
   };
   return {
     list: (query) => (query?.trim() ? lib.search(query) : lib.list()),
     open,
     async find(id) {
-      const known = (await lib.list()).some((e) => e.id === id);
-      return known ? open(id) : null;
+      if ((await lib.revision(id)) === null) return null;
+      try {
+        return await open(id);
+      } catch (e) {
+        // Deleted between the two reads; an entry that is there but won't open is an error.
+        if ((await lib.revision(id)) === null) return null;
+        throw e;
+      }
     },
+    revision: (id) => lib.revision(id),
+    setThumbnail: (id, revision, png) => lib.setThumbnail(id, revision, png),
     save: (doc, o = {}) =>
       lib.save(doc, o.cache, o.thumbnail, {
         ...(doc.meta.id ? { id: doc.meta.id } : {}),
         ...(o.extra ? { extra: o.extra } : {}),
+        ...(o.expected !== undefined ? { expected: o.expected } : {}),
       }),
     remove: (id) => lib.remove(id),
     async rename(id, name) {
       // Keep the cache and the extra files: a rename must not drop attachments.
-      const r = await open(id);
-      await lib.save({ ...r.doc, meta: { ...r.doc.meta, id, name } }, r.cache, undefined, {
-        id,
-        extra: r.extra,
-      });
+      for (let attempt = 0; ; attempt++) {
+        const r = await open(id);
+        try {
+          await lib.save({ ...r.doc, meta: { ...r.doc.meta, id, name } }, r.cache, undefined, {
+            id,
+            extra: r.extra,
+            expected: r.revision,
+          });
+          return;
+        } catch (e) {
+          // Another tab saved it in between: rename that version instead.
+          if ((e as { code?: unknown }).code !== 'conflict' || attempt >= 4) throw e;
+        }
+      }
     },
   };
 }

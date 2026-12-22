@@ -334,7 +334,15 @@ export class SketchSession {
   exit(finish = true): void {
     this.endDrag(() => {});
     if (this.pending === 0) this.discardIfEmpty(finish);
-    else void this.wb.track(this.whenIdle().then(() => this.discardIfEmpty(finish)));
+    else {
+      const landing = this.whenIdle()
+        .then(() => this.discardIfEmpty(finish))
+        .finally(() => {
+          if (this.wb.sketchLanding === landing) this.wb.sketchLanding = null;
+        });
+      this.wb.sketchLanding = landing;
+      void this.wb.track(landing);
+    }
     this.wb.commit();
     this.wb.viewport?.setSketch(this.featureId, null);
     this.wb.patchUi({ sketch: null, hover: null });
@@ -342,7 +350,8 @@ export class SketchSession {
     this.wb.sketchClosed();
   }
 
-  private async whenIdle(): Promise<void> {
+  /** Resolves when every edit made so far has been solved and is in the document. */
+  async whenIdle(): Promise<void> {
     while (this.pending > 0) await this.queue;
   }
 

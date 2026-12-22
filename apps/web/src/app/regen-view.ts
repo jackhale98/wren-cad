@@ -173,7 +173,10 @@ export function scheduleCacheSave(wb: Workbench): void {
   clearTimeout(wb.cacheTimer);
   wb.cacheTimer = setTimeout(() => {
     if (wb.cacheKey !== wb.savedCacheKey && docKey(wb.doc) === wb.cacheKey)
-      void wb.autosaver.flush().then(() => wb.saveToLibrary(wb.doc));
+      void wb.autosaver
+        .flush()
+        .then(() => wb.saveToLibrary(wb.doc))
+        .catch(() => undefined); // shown as "not being saved"
   }, 600);
 }
 

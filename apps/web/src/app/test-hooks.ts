@@ -251,7 +251,9 @@ export function testHooks(wb: Workbench) {
     projectBar: () => wb.projectBar.get(),
     /** Replaces the document (fixtures for E2E scenarios), saved to the library. */
     load: (doc: WrenDoc) => {
-      if (wb.loadDocument({ doc }, false)) wb.autosaver.schedule(doc);
+      if (!wb.loadDocument({ doc }, false)) return;
+      wb.base = { revision: undefined, doc, extra: new Map() }; // a fixture replaces any entry
+      wb.autosaver.schedule(doc);
     },
     projectFiles: () => ({
       extra: [...wb.extra.keys()].sort(),

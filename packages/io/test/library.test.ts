@@ -239,3 +239,177 @@ describe('OPFS blobs', () => {
     lib.close();
   });
 });
+
+/** The library's private database handle, to make its metadata write fail. */
+interface Inner {
+  db: object;
+}
+
+describe.each(['opfs', 'idb'] as const)('a failed save keeps the previous copy (%s)', (kind) => {
+  async function setup() {
+    const dir = mockOpfs();
+    const blobStore = kind === 'opfs' ? await createOpfsStore(async () => dir) : undefined;
+    const dbName = fresh();
+    const lib = await openLibrary({
+      codec,
+      dbName,
+      ...(blobStore ? { blobStore } : { disableOpfs: true }),
+    });
+    expect(lib.backend).toBe(kind);
+    return { lib, dir, dbName, blobStore };
+  }
+
+  it('metadata write fails: the entry still opens with the previous document', async () => {
+    const { lib, dir } = await setup();
+    const first = await lib.save(doc('One', { id: 'D', modified: 'first' }));
+    const inner = lib as unknown as Inner;
+    const real = inner.db;
+    inner.db = new Proxy(real, {
+      get(t, k) {
+        if (k === 'transaction')
+          return () => {
+            throw quota();
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    const err = await lib.save(doc('One', { id: 'D', modified: 'second' })).catch((e) => e);
+    expect(err).toMatchObject({ name: 'LibraryError', code: 'quota' });
+    inner.db = real;
+    expect((await lib.open('D')).doc.meta.modified).toBe('first');
+    expect(await lib.revision('D')).toBe(first.revision);
+    // The bytes of the failed save are not left behind.
+    if (kind === 'opfs') expect(dir.files.size).toBe(1);
+    // And the next save works.
+    await lib.save(doc('One', { id: 'D', modified: 'third' }));
+    expect((await lib.open('D')).doc.meta.modified).toBe('third');
+    if (kind === 'opfs') expect(dir.files.size).toBe(1);
+    lib.close();
+  });
+
+  it('blob write fails: the entry still opens with the previous document', async () => {
+    const { lib } = await setup();
+    await lib.save(doc('One', { id: 'D', modified: 'first' }));
+    const store = (lib as unknown as { primary: BlobStore }).primary;
+    const put = store.put;
+    store.put = async () => {
+      throw quota();
+    };
+    await expect(lib.save(doc('One', { id: 'D' }))).rejects.toMatchObject({ code: 'quota' });
+    store.put = put;
+    expect((await lib.open('D')).doc.meta.modified).toBe('first');
+    lib.close();
+  });
+
+  it('opens and updates an entry saved before revisions (blob under the id, no key)', async () => {
+    const { lib, dbName, blobStore, dir } = await setup();
+    const bytes = codec.toWren(doc('Old', { id: 'D', modified: 'old' }));
+    const db = (lib as unknown as { db: { put(s: string, v: unknown, k?: string): unknown } }).db;
+    if (blobStore) await blobStore.put('D', bytes);
+    else await db.put('blobs', bytes, 'D');
+    const modified = '2026-01-01T00:00:00.000Z';
+    await db.put('meta', { id: 'D', name: 'Old', modified, sizeBytes: 1, store: kind });
+
+    const old = await lib.open('D');
+    expect(old.doc.meta.modified).toBe('old');
+    expect(await lib.revision('D')).toBe(old.revision);
+    const next = await lib.save(doc('Old', { id: 'D', modified: 'new' }), undefined, undefined, {
+      expected: old.revision,
+    });
+    expect(next.revision).not.toBe(old.revision);
+    expect((await lib.open('D')).doc.meta.modified).toBe('new');
+    if (blobStore) expect(dir.files.size).toBe(1); // the old blob is gone
+    await lib.remove('D');
+    if (blobStore) expect(dir.files.size).toBe(0);
+    expect(dbName).toBeTruthy();
+    lib.close();
+  });
+});
+
+describe('revisions', () => {
+  const open2 = async () => {
+    const dbName = fresh();
+    return [
+      await openLibrary({ codec, dbName, disableOpfs: true }),
+      await openLibrary({ codec, dbName, disableOpfs: true }),
+    ] as const;
+  };
+
+  it('compare-and-swap: a save against an old revision writes nothing', async () => {
+    const [a, b] = await open2();
+    const r0 = (await a.save(doc('X', { id: 'D', modified: '0' }))).revision;
+    await b.save(doc('X', { id: 'D', modified: 'b' }), undefined, undefined, { expected: r0 });
+    const err = await a
+      .save(doc('X', { id: 'D', modified: 'a' }), undefined, undefined, { expected: r0 })
+      .catch((e) => e);
+    expect(err).toMatchObject({ code: 'conflict' });
+    expect((await a.open('D')).doc.meta.modified).toBe('b');
+    a.close();
+    b.close();
+  });
+
+  it('of two saves racing from one revision, exactly one wins', async () => {
+    const [a, b] = await open2();
+    for (let i = 0; i < 10; i++) {
+      const expected = (await a.save(doc('X', { id: 'D' }))).revision;
+      const saves = await Promise.allSettled([
+        a.save(doc('X', { id: 'D', modified: 'a' }), undefined, undefined, { expected }),
+        b.save(doc('X', { id: 'D', modified: 'b' }), undefined, undefined, { expected }),
+      ]);
+      expect(saves.map((s) => s.status).sort()).toEqual(['fulfilled', 'rejected']);
+      const winner = saves[0].status === 'fulfilled' ? 'a' : 'b';
+      expect((await a.open('D')).doc.meta.modified).toBe(winner);
+    }
+    a.close();
+    b.close();
+  });
+
+  it('expected null: only when there is no entry; a deleted entry is a conflict', async () => {
+    const [a, b] = await open2();
+    const opt = { expected: null };
+    const e = await a.save(doc('X', { id: 'D' }), undefined, undefined, opt);
+    await expect(b.save(doc('X', { id: 'D' }), undefined, undefined, opt)).rejects.toMatchObject({
+      code: 'conflict',
+    });
+    await b.remove('D');
+    expect(await a.revision('D')).toBeNull();
+    await expect(
+      a.save(doc('X', { id: 'D' }), undefined, undefined, { expected: e.revision }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(await a.list()).toEqual([]);
+    a.close();
+    b.close();
+  });
+
+  it('a thumbnail set later keeps the revision, and never lands on a newer document', async () => {
+    const [a, b] = await open2();
+    const png = new Uint8Array([1, 2]);
+    const e = await a.save(doc('X', { id: 'D' }));
+    await a.setThumbnail('D', e.revision, png);
+    expect((await a.list())[0]).toMatchObject({ thumbnail: png, revision: e.revision });
+    await b.save(doc('X', { id: 'D' }));
+    await a.setThumbnail('D', e.revision, new Uint8Array([9]));
+    expect((await a.list())[0]?.thumbnail).toEqual(png);
+    a.close();
+    b.close();
+  });
+
+  it('blobs left by an interrupted save are cleared a day later, never sooner', async () => {
+    const dir = mockOpfs();
+    const key = (ms: number) => `D__${ms.toString(36)}-1abc.whittle`;
+    const recent = key(Date.now() - 60_000);
+    dir.files.set(key(Date.now() - 48 * 3_600_000), new Uint8Array(1));
+    dir.files.set(recent, new Uint8Array(1));
+    dir.files.set('OLDSTYLE.whittle', new Uint8Array(1)); // never touched
+    const withKeys = Object.assign(dir, {
+      async *keys() {
+        yield* [...dir.files.keys()];
+      },
+    });
+    const store = await createOpfsStore(async () => withKeys);
+    const lib = await openLibrary({ codec, dbName: fresh(), blobStore: store });
+    await expect.poll(() => [...dir.files.keys()].sort()).toEqual([recent, 'OLDSTYLE.whittle']);
+    lib.close();
+  });
+});

@@ -96,6 +96,11 @@ export interface SyncEngineOptions {
   syncOnStart?: boolean;
   /** Called with the working copy before sync replaces or deletes local files (local history). */
   onBeforeOverwrite?: (files: ProjectFiles) => Promise<void> | void;
+  /**
+   * Whether the project is still linked to this folder (it may have been unlinked or deleted, here
+   * or in another tab, since the engine started). Asked right before anything is written.
+   */
+  isLinked?: () => boolean;
   now?: () => number;
   /** Most rounds per `syncNow` (push conflicts and concurrent saves run another; default 4). */
   maxRounds?: number;
@@ -236,8 +241,23 @@ export function createSyncEngine(options: SyncEngineOptions): ProjectSyncEngine 
     return fail<SyncOutcome>('OFFLINE', error.message);
   };
 
+  const stopped = (): string | null =>
+    disposed || options.isLinked?.() === false ? 'Sync has stopped for this project.' : null;
+
+  /** What a thrown error becomes: a lasting, visible error; the next poll or edit tries again. */
+  const unexpected = (e: unknown): StorageResult<SyncOutcome> => {
+    const why = (e instanceof Error ? e.message : String(e)).replace(/[.\s]+$/, '');
+    const error: StorageError = {
+      code: 'REMOTE',
+      message: `Sync couldn’t finish: ${why}. Nothing was overwritten here; sync will try again.`,
+    };
+    setStatus({ state: 'error', error });
+    return { ok: false, error };
+  };
+
   const runRounds = async (): Promise<StorageResult<SyncOutcome>> => {
-    if (disposed) return fail('REMOTE', 'Sync has stopped for this project.');
+    const why = stopped();
+    if (why !== null) return fail('REMOTE', why);
     if (env && !env.isOnline()) {
       pendingCount = (await loadState()).pending.length;
       return offline({ code: 'OFFLINE', message: 'You’re offline. Changes stay queued.' });
@@ -255,6 +275,7 @@ export function createSyncEngine(options: SyncEngineOptions): ProjectSyncEngine 
             store,
             merger,
             now,
+            stopped,
             onProgress: (phase: SyncPhase, ratio) => setStatus({ state: 'syncing', phase, ratio }),
             ...(options.onBeforeOverwrite ? { onBeforeOverwrite: options.onBeforeOverwrite } : {}),
           },
@@ -302,6 +323,9 @@ export function createSyncEngine(options: SyncEngineOptions): ProjectSyncEngine 
       queuedSync = null;
       try {
         return await runRounds();
+      } catch (e) {
+        // A malformed remote file, storage that failed…: never leave the status on "Syncing".
+        return unexpected(e);
       } finally {
         schedulePoll();
       }
@@ -400,10 +424,28 @@ export function createSyncEngine(options: SyncEngineOptions): ProjectSyncEngine 
       const r = await applyResolutions(ctx, resolutions);
       if (r.ok) conflict = null;
       return r;
-    });
+    }).catch(
+      (e: unknown): StorageResult<never> =>
+        fail('REMOTE', `The merge couldn’t be saved: ${e instanceof Error ? e.message : e}`),
+    );
     if (!applied.ok) return applied;
-    // Applied (push now), stale (the user saved meanwhile: merge again) or nothing to resolve.
-    return syncNow();
+    // Applied: push now. Stale (the user saved meanwhile) or nothing to resolve: merge again.
+    const synced = await syncNow();
+    if (applied.value === 'applied') {
+      // The choices are saved here and queued: being offline only delays the upload.
+      if (!synced.ok && synced.error.code === 'OFFLINE')
+        return ok({ pulled: 0, pushed: 0, merged: [] });
+      return synced;
+    }
+    // The choices were for a merge that is no longer current and were not used: say so.
+    if (synced.ok && !synced.value.merge && applied.value === 'stale') return synced;
+    if (!synced.ok) return synced;
+    return fail(
+      'CONFLICT',
+      synced.value.merge
+        ? 'The project changed while you were choosing, so nothing was merged yet. Review the conflicts again.'
+        : 'These conflicts were already settled, so your choices were not used.',
+    );
   };
 
   // ---------------------------------------------------------------- wiring

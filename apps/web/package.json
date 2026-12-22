@@ -48,6 +48,7 @@
     "@wren-cad/test-fixtures": "workspace:*",
     "ajv": "8.20.0",
     "comlink": "4.4.2",
+    "fake-indexeddb": "6.2.7",
     "size-limit": "14.3.0",
     "tailwindcss": "4.3.5",
     "vite": "8.3.6",

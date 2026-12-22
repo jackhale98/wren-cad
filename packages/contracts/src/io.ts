@@ -41,6 +41,8 @@ export interface LibraryEntry {
   /** PNG data for the library grid, small. */
   thumbnail?: Uint8Array;
   sizeBytes: number;
+  /** Opaque token that changes with every save of the document (ADR-105). */
+  revision?: string;
 }
 
 /** Local document library (IndexedDB metadata + OPFS blobs). */
@@ -51,7 +53,12 @@ export interface LocalLibrary {
     doc: WrenDoc,
     cache?: ProjectFiles,
     thumbnail?: Uint8Array,
-    options?: { id?: Id; extra?: ProjectFiles },
+    /**
+     * `expected`: compare-and-swap. Save only while the stored entry still has this revision
+     * (`null`: only while there is none), else throw a `conflict` error and write nothing.
+     * Omitted: replace whatever is stored.
+     */
+    options?: { id?: Id; extra?: ProjectFiles; expected?: string | null },
   ): Promise<LibraryEntry>;
   remove(id: Id): Promise<void>;
   search(query: string): Promise<LibraryEntry[]>;

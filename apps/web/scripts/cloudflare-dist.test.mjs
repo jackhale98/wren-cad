@@ -43,6 +43,16 @@ describe('checkDist', () => {
   it('accepts exactly 25 MiB', () => {
     expect(checkDist(fixture({ big: 25 * MIB }))).toEqual([]);
   });
+  it('fails when a built script loads a kernel file that is not in the build (audit 5.9)', () => {
+    const dir = fixture();
+    const js = 'new URL("whittle-kernel-AbCd1234.wasm",import.meta.url);x="whittle-kernel.wasm"';
+    writeFileSync(join(dir, 'assets', 'kernel-Zz.js'), js);
+    const problems = checkDist(dir);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('whittle-kernel-AbCd1234.wasm');
+    writeFileSync(join(dir, 'assets', 'whittle-kernel-AbCd1234.wasm'), '');
+    expect(checkDist(dir)).toEqual([]);
+  });
   it('fails a manifest built for the GitHub Pages base', () => {
     const bad = JSON.stringify({ start_url: '/wren-cad/', scope: '/wren-cad/', id: '/wren-cad/' });
     expect(checkDist(fixture({ manifest: bad }))).toHaveLength(3);

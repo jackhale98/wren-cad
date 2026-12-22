@@ -55,7 +55,7 @@ import {
 } from '@wren-cad/ui';
 import { type Autosaver, createAutosaver } from '../doc/autosave';
 import { ensureDrawingSupport } from '../doc/drawing-support';
-import type { DocLibrary, OpenedFile, ProjectBundle } from '../doc/library';
+import type { DocLibrary, OpenedFile, ProjectBundle, StoredBundle } from '../doc/library';
 import {
   contextFeatureTools,
   contextTools,
@@ -72,7 +72,7 @@ import { readOriginToggle, writeOriginToggle } from '../model/reference-names';
 import { getDiagnostics } from '../platform/diagnostics';
 import { capabilitiesFor, policyFor, type TierPolicy } from '../platform/tier-policy';
 import type { Accepts } from '../selection/pick';
-import type { SyncController, SyncHost } from '../sync/controller';
+import type { RemoteResult, SyncController, SyncHost } from '../sync/controller';
 import * as attention from './attention-actions';
 import { ChangePreview } from './change-preview';
 import { ConfigController } from './config-controller';
@@ -82,6 +82,7 @@ import * as fileOps from './files';
 import type { BubbleActionId } from './gestures';
 import { commandFor, type InputSettings, loadInput, readFullEditor } from './input';
 import * as keys from './keyboard';
+import * as librarySave from './library-save';
 import { MeasureTool } from './measure-tool';
 import type { MotionPrefs } from './motion';
 import { type Observable, observable } from './observable';
@@ -178,7 +179,7 @@ export class Workbench {
   healsFor: WrenDoc | null = null;
   /** Auto-fit once per opened document, then leave the camera to the user. */
   fitPending = true;
-  private initialBundle: Promise<ProjectBundle | null> | null = null;
+  private initialBundle: Promise<StoredBundle | null> | null = null;
   lastGood = new Map<string, MeshBuffers>();
   firstRendered = false;
   /** Revision of the last live result whose deferred mass fetch finished (ADR-084). */
@@ -190,6 +191,8 @@ export class Workbench {
   /** Presses by pointer id (a pen and a finger, or two fingers, can be down at once). */
   readonly downs = new PointerDowns();
   sketch: SketchSession | null = null;
+  /** A sketch that was closed while edits were still solving: resolves once they have landed. */
+  sketchLanding: Promise<void> | null = null;
   private sketchModule: Promise<typeof import('./sketch-session')> | null = null;
   /** Top bar: sync status and branch of the open project (M2.5; `local` until linked). */
   readonly projectBar = observable<{ status: SyncStatus; branch: string | null; kind?: string }>({
@@ -228,7 +231,7 @@ export class Workbench {
     this.store = createDocumentStore(freshDocument(), { coalesceWindowMs: 10_000 });
     this.autosaver = createAutosaver({
       save: (doc) => this.saveToLibrary(doc),
-      onError: (e) => this.toast(e instanceof Error ? e.message : 'Autosave failed', 'error'),
+      // Failures show as the lasting "Not being saved" notice (library-save.ts), not a toast.
     });
   }
 
@@ -255,7 +258,13 @@ export class Workbench {
       this.listen(window, 'blur', () => this.changePreview.setBefore(false)),
       this.listen(document, 'visibilitychange', () => {
         if (document.visibilityState === 'hidden') void this.flushSave();
+        else void librarySave.refreshFromLibrary(this);
       }),
+      this.listen(window, 'focus', () => void librarySave.refreshFromLibrary(this)),
+      () => {
+        clearTimeout(this.retryTimer);
+        clearTimeout(this.adoptTimer);
+      },
       this.listen(window, 'pagehide', () => void this.flushSave()),
     );
     this.bootKernelIfEager();
@@ -355,12 +364,35 @@ export class Workbench {
     return () => target.removeEventListener(type, fn, capture);
   }
 
-  /** The library (lazy). Null when storage is unavailable. */
+  /**
+   * The library (lazy). Null when storage is unavailable, which also shows "Not being saved"; the
+   * next call tries again.
+   */
   library(): Promise<DocLibrary | null> {
     this.libraryPromise ??= import('../doc/library')
       .then((m) => m.createDocLibrary())
-      .catch(() => null);
+      .catch((e: unknown) => {
+        console.warn('Could not open the library:', String(e));
+        this.libraryPromise = null;
+        librarySave.storageUnavailable(this);
+        return null;
+      });
     return this.libraryPromise;
+  }
+
+  /** Why recent edits are not reaching the library (shown until they do); null when they are. */
+  readonly saveProblem = observable<string | null>(null);
+  retryTimer: ReturnType<typeof setTimeout> | undefined;
+  /** What this tab last read from or saved to the library (null: never saved). */
+  base: librarySave.SavedBase | null = null;
+  /** The library is ahead of the screen: taken in when the current edit is over. */
+  adoptTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The library thumbnail being taken after the last save. */
+  thumbTask: Promise<void> = Promise.resolve();
+
+  /** Tries again to save everything that has not reached the library. */
+  retrySave(): Promise<void> {
+    return librarySave.retrySave(this);
   }
 
   /**
@@ -390,7 +422,14 @@ export class Workbench {
     // Annotations and drawings are a separate chunk; fetch it once the screen is up (a stored
     // document that needs it already waited for it in the library).
     void ensureDrawingSupport().catch(() => undefined);
-    if (bundle) this.persistedDoc = this.doc;
+    if (bundle) {
+      this.persistedDoc = this.doc;
+      this.base = {
+        revision: bundle.revision,
+        doc: this.doc,
+        extra: new Map(bundle.extra),
+      };
+    }
     this.projectOpened();
     this.loop?.request();
     this.kernelIfNothingCached();
@@ -1435,11 +1474,11 @@ export class Workbench {
   }
 
   saveToLibrary(doc: WrenDoc): Promise<void> {
-    return fileOps.saveToLibrary(this, doc);
+    return librarySave.saveToLibrary(this, doc);
   }
 
   /** Files of documents that were replaced while a save of them may still be pending. */
-  retired = new Map<string, { extra: ProjectFiles; cache: ProjectFiles; key: string | null }>();
+  retired = new Map<string, librarySave.RetiredProject>();
 
   /** Saves pending changes now (page hidden, switching documents, tests), with a thumbnail. */
   flushSave(): Promise<void> {
@@ -1463,7 +1502,7 @@ export class Workbench {
 
   /** Replaces the open document (history cleared). */
   loadDocument(
-    bundle: { doc: WrenDoc; extra?: ProjectFiles; cache?: ProjectFiles },
+    bundle: { doc: WrenDoc; extra?: ProjectFiles; cache?: ProjectFiles; revision?: string },
     inLibrary: boolean,
   ): boolean {
     return fileOps.loadDocument(this, bundle, inLibrary);
@@ -1628,8 +1667,8 @@ export class Workbench {
   }
 
   /** Sync merged another device's edits into the library entry: show them as one undo step. */
-  adoptRemote(doc: WrenDoc, extra: ProjectFiles, ops: JsonPatchOp[]): void {
-    sync.adoptRemote(this, doc, extra, ops);
+  adoptRemote(stored: RemoteResult, since: WrenDoc): void {
+    sync.adoptRemote(this, stored, since);
   }
 
   /** Restore, branch switch, merge: the project's files as one undoable edit (then saved). */

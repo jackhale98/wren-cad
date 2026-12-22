@@ -41,6 +41,20 @@ export function listFiles(dir) {
   return out.sort((a, b) => b.bytes - a.bytes);
 }
 
+/** `.wasm` files the built scripts under `assets/` name that are not in the build. */
+export function missingWasm(dir) {
+  const files = listFiles(dir).map((f) => f.path);
+  const present = new Set(files.map((p) => p.split(/[\\/]/).pop()));
+  const out = [];
+  for (const from of files.filter((p) => /^assets[\\/].*\.m?js$/.test(p))) {
+    const text = readFileSync(join(dir, from), 'utf8');
+    // Hashed build output only (`name-<hash>.wasm`): glue also mentions unhashed default names.
+    for (const name of new Set(text.match(/[\w.-]+-[\w-]{8}\.wasm/g) ?? []))
+      if (!present.has(name)) out.push({ from, name });
+  }
+  return out;
+}
+
 /** @returns {string[]} problems; empty when the dist is publishable. */
 export function checkDist(dir, maxMib = 25) {
   const problems = [];
@@ -50,6 +64,9 @@ export function checkDist(dir, maxMib = 25) {
         `${f.path} is ${(f.bytes / MIB).toFixed(2)} MiB, over the ${maxMib} MiB Cloudflare Pages per-file limit`,
       );
   }
+  // A missing kernel would answer with index.html and status 200 (the SPA fallback below).
+  for (const { from, name } of missingWasm(dir))
+    problems.push(`${from} loads ${name}, which is missing from the build`);
   if (!existsSync(join(dir, '_headers'))) problems.push('_headers is missing from the build');
   if (!existsSync(join(dir, 'index.html'))) problems.push('index.html is missing from the build');
   const manifest = join(dir, 'manifest.webmanifest');

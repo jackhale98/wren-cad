@@ -331,6 +331,19 @@ describe('leaving a sketch while an edit is still solving (audit 3.8)', () => {
       expect(kinds(b).filter((k) => k === 'line')).toHaveLength(4);
     }));
 
+  it('opening another project waits for the last edit of this one', () =>
+    slowly(async () => {
+      const b = await bench();
+      b.s.setTool('rectangle');
+      b.click(1, 1);
+      b.click(30, 20);
+      b.s.finish();
+      expect(b.wb.midEdit()).toBe(true); // nothing from another tab replaces the document now
+      await b.wb.flushSave();
+      expect(kinds(b).filter((k) => k === 'line')).toHaveLength(4);
+      expect(b.wb.midEdit()).toBe(false);
+    }));
+
   it('a new sketch that stayed empty still goes', async () => {
     const b = await bench();
     b.s.finish();

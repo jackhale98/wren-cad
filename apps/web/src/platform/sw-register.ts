@@ -89,7 +89,7 @@ function waitForController(timeoutMs: number): Promise<boolean> {
 let workbox: Workbox | undefined;
 let updateAvailable = false;
 
-/** True once a new service worker is installed and waiting to take over. */
+/** True once a new version is ready: waiting to take over, or already in charge of this page. */
 export function isSwUpdateAvailable(): boolean {
   return updateAvailable;
 }
@@ -135,7 +135,7 @@ export function keepServiceWorkerFresh(): void {
   window.addEventListener('pointerdown', markInteracted, { once: true, capture: true });
   window.addEventListener('keydown', markInteracted, { once: true, capture: true });
   onSwUpdateAvailable(() => {
-    if (!interacted) applySwUpdate();
+    if (!interacted) void applySwUpdate();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForSwUpdate();
@@ -144,11 +144,41 @@ export function keepServiceWorkerFresh(): void {
   setInterval(checkForSwUpdate, 30 * 60 * 1000);
 }
 
-/** Activate the waiting worker and reload into the new version. */
-export function applySwUpdate(): void {
+function announceUpdate(): void {
+  updateAvailable = true;
+  window.dispatchEvent(new Event(SW_UPDATE_EVENT));
+}
+
+/** The new version already controls this page (another tab applied it): a reload is all it takes. */
+let takenOver = false;
+
+/**
+ * Another tab may apply the update: the new worker then takes over every tab, and this one, still
+ * running the old code, has nothing left to activate. Remember that and offer the reload.
+ */
+function watchTakeover(): void {
+  let controller = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const previous = controller;
+    controller = navigator.serviceWorker.controller;
+    if (!previous) return; // the first install claiming the page, not an update
+    takenOver = true;
+    if (!applying) announceUpdate();
+  });
+}
+
+let applying = false;
+
+/** Activate the waiting worker (if one still waits) and reload into the new version. */
+export async function applySwUpdate(): Promise<void> {
   if (!workbox) return;
-  workbox.addEventListener('controlling', () => window.location.reload());
-  workbox.messageSkipWaiting();
+  const reload = () => window.location.reload();
+  if (applying || takenOver) return reload(); // asked twice: don't wait for the takeover any more
+  applying = true;
+  navigator.serviceWorker.addEventListener('controllerchange', reload, { once: true });
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+  if (registration?.waiting) workbox.messageSkipWaiting();
+  else reload(); // it took over in the meantime
 }
 
 function settleWithoutServiceWorker(): void {
@@ -177,9 +207,9 @@ export async function initServiceWorker(): Promise<void> {
     workbox.addEventListener('waiting', () => {
       // A waiting worker on first install is not an "update"; only prompt when one is controlling.
       if (!navigator.serviceWorker.controller) return;
-      updateAvailable = true;
-      window.dispatchEvent(new Event(SW_UPDATE_EVENT));
+      announceUpdate();
     });
+    watchTakeover();
     // Already isolated (warm visit through the SW, or real headers): settle now so the kernel can
     // boot in parallel with registration instead of waiting for it.
     if (window.crossOriginIsolated) {

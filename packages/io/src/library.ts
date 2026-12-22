@@ -9,7 +9,7 @@ export interface LibraryCodec {
   fromWren(bytes: Uint8Array): { doc: WrenDoc; cache: ProjectFiles; extra?: ProjectFiles };
 }
 
-export type LibraryErrorCode = 'quota' | 'not-found' | 'storage' | 'corrupt';
+export type LibraryErrorCode = 'quota' | 'not-found' | 'storage' | 'corrupt' | 'conflict';
 
 /** Error with a message that is safe to show to the user. */
 export class LibraryError extends Error {
@@ -21,12 +21,33 @@ export class LibraryError extends Error {
   }
 }
 
-/** Where document bytes live. */
+/** Where document bytes live. Every save writes a new key (never over the previous copy). */
 export interface BlobStore {
   readonly kind: 'opfs' | 'idb';
-  put(id: Id, bytes: Uint8Array): Promise<void>;
-  get(id: Id): Promise<Uint8Array | undefined>;
-  remove(id: Id): Promise<void>;
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  get(key: string): Promise<Uint8Array | undefined>;
+  remove(key: string): Promise<void>;
+  /** Keys present (used to clear blobs left by an interrupted save). */
+  keys?(): Promise<string[]>;
+}
+
+/**
+ * A library entry with its revision: an opaque token that changes with every save of the document
+ * (`save(…, { expected })` compares against it).
+ */
+export interface RevisionedEntry extends LibraryEntry {
+  revision: string;
+}
+
+export interface LibrarySaveOptions {
+  id?: Id;
+  extra?: ProjectFiles;
+  /**
+   * Compare-and-swap: save only while the stored entry still has this revision (`null`: only
+   * while there is no entry). Otherwise nothing is written and a `conflict` error is thrown.
+   * Omitted: replaces whatever is stored.
+   */
+  expected?: string | null;
 }
 
 interface MetaRecord {
@@ -37,7 +58,28 @@ interface MetaRecord {
   thumbnail?: Uint8Array;
   /** Which BlobStore holds the bytes. */
   store: 'opfs' | 'idb';
+  /** The blob's key in that store. Absent on entries from before revisions: the id. */
+  key?: string;
 }
+
+/** Entries from before revisions have no key of their own: their save time stands in for it. */
+const revisionOf = (r: MetaRecord): string => r.key ?? `saved:${r.modified}`;
+const blobKey = (r: MetaRecord): string => r.key ?? r.id;
+
+/** File-name-safe, so a key reads back from OPFS exactly as written. */
+const safe = (key: string) => key.replace(/[^A-Za-z0-9_-]/g, '_');
+let keySeq = 0;
+function newKey(id: Id): string {
+  const unique = Math.random().toString(36).slice(2, 10).padEnd(8, '0');
+  return `${safe(id)}__${Date.now().toString(36)}-${(++keySeq).toString(36)}${unique}`;
+}
+/** When a key made by `newKey` was made (ms); null for older keys, which are never swept. */
+function keyTime(key: string): number | null {
+  const m = /__([0-9a-z]+)-[0-9a-z]+$/.exec(key);
+  return m ? Number.parseInt(m[1] as string, 36) : null;
+}
+/** Unreferenced blobs this old are leftovers of an interrupted save, not one in progress. */
+const ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
 
 interface LibSchema extends DBSchema {
   meta: { key: Id; value: MetaRecord; indexes: { modified: string } };
@@ -69,6 +111,7 @@ interface OpfsFileHandle {
 interface OpfsDir {
   getFileHandle(name: string, o?: { create?: boolean }): Promise<OpfsFileHandle>;
   removeEntry(name: string): Promise<void>;
+  keys?(): AsyncIterable<string>;
 }
 
 /** OPFS-backed store; `undefined` when OPFS (with `createWritable`) is unavailable. */
@@ -91,7 +134,7 @@ export async function createOpfsStore(
     if (typeof probe.createWritable !== 'function') return undefined; // Safari main thread
     await dir.removeEntry('.probe').catch(() => undefined);
     // Storage name kept from before the rename (ADR-032): existing libraries keep working.
-    const fname = (id: Id) => `${id.replace(/[^A-Za-z0-9_-]/g, '_')}.whittle`;
+    const fname = (key: string) => `${safe(key)}.whittle`;
     return {
       kind: 'opfs',
       async put(id, bytes) {
@@ -120,6 +163,12 @@ export async function createOpfsStore(
         } catch (e) {
           if ((e as { name?: string }).name !== 'NotFoundError') throw e;
         }
+      },
+      async keys() {
+        const out: string[] = [];
+        if (!dir.keys) return out;
+        for await (const n of dir.keys()) if (n.endsWith('.whittle')) out.push(n.slice(0, -8));
+        return out;
       },
     };
   } catch {
@@ -171,14 +220,17 @@ export class IdbLibrary implements LocalLibrary {
       async remove(id) {
         await db.delete('blobs', id);
       },
+      keys: () => db.getAllKeys('blobs'),
     };
     const primary =
       options.blobStore ?? (options.disableOpfs ? undefined : await createOpfsStore()) ?? idbBlobs;
-    return new IdbLibrary(db, primary, idbBlobs, {
+    const lib = new IdbLibrary(db, primary, idbBlobs, {
       codec: options.codec,
       now: options.now ?? (() => new Date()),
       newId: options.newId ?? defaultId,
     });
+    void lib.sweep().catch(() => undefined);
+    return lib;
   }
 
   /** Where new documents are written. */
@@ -194,8 +246,20 @@ export class IdbLibrary implements LocalLibrary {
     return kind === this.primary.kind ? this.primary : this.idbBlobs;
   }
 
-  private toEntry(r: MetaRecord): LibraryEntry {
-    const e: LibraryEntry = {
+  /** Removes blobs an interrupted save left behind (never one that could still be in progress). */
+  private async sweep(): Promise<void> {
+    const old = Date.now() - ORPHAN_AGE_MS;
+    for (const store of new Set([this.primary, this.idbBlobs])) {
+      const orphans = ((await store.keys?.()) ?? []).filter((k) => (keyTime(k) ?? old) < old);
+      if (orphans.length === 0) continue;
+      const used = new Set((await this.db.getAll('meta')).map(blobKey));
+      for (const k of orphans) if (!used.has(k)) await store.remove(k);
+    }
+  }
+
+  private toEntry(r: MetaRecord): RevisionedEntry {
+    const e: RevisionedEntry = {
+      revision: revisionOf(r),
       id: r.id,
       name: r.name,
       modified: r.modified,
@@ -205,7 +269,7 @@ export class IdbLibrary implements LocalLibrary {
     return e;
   }
 
-  async list(): Promise<LibraryEntry[]> {
+  async list(): Promise<RevisionedEntry[]> {
     try {
       const all = await this.db.getAll('meta');
       all.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
@@ -215,18 +279,35 @@ export class IdbLibrary implements LocalLibrary {
     }
   }
 
-  async search(query: string): Promise<LibraryEntry[]> {
+  async search(query: string): Promise<RevisionedEntry[]> {
     const q = query.trim().toLowerCase();
     const all = await this.list();
     return q ? all.filter((e) => e.name.toLowerCase().includes(q)) : all;
   }
 
-  async open(id: Id): Promise<{ doc: WrenDoc; cache: ProjectFiles; extra: ProjectFiles }> {
+  /** The stored revision, or null when the library has no such entry. */
+  async revision(id: Id): Promise<string | null> {
+    try {
+      const meta = await this.db.get('meta', id);
+      return meta ? revisionOf(meta) : null;
+    } catch (e) {
+      throw this.wrap(e, 'read the library');
+    }
+  }
+
+  async open(
+    id: Id,
+  ): Promise<{ doc: WrenDoc; cache: ProjectFiles; extra: ProjectFiles; revision: string }> {
     let meta: MetaRecord | undefined;
     let bytes: Uint8Array | undefined;
     try {
-      meta = await this.db.get('meta', id);
-      if (meta) bytes = await this.store(meta.store).get(id);
+      // Another tab may save (and drop the previous blob) between the two reads: follow it.
+      for (let i = 0; i < 5 && !bytes; i++) {
+        const next = await this.db.get('meta', id);
+        if (!next || (meta && revisionOf(next) === revisionOf(meta))) break;
+        meta = next;
+        bytes = await this.store(meta.store).get(blobKey(meta));
+      }
     } catch (e) {
       throw this.wrap(e, 'open the document');
     }
@@ -235,7 +316,12 @@ export class IdbLibrary implements LocalLibrary {
     }
     try {
       const r = this.opts.codec.fromWren(bytes);
-      return { doc: r.doc, cache: r.cache, extra: r.extra ?? new Map() };
+      return {
+        doc: r.doc,
+        cache: r.cache,
+        extra: r.extra ?? new Map(),
+        revision: revisionOf(meta),
+      };
     } catch (e) {
       throw new LibraryError(
         'corrupt',
@@ -248,74 +334,116 @@ export class IdbLibrary implements LocalLibrary {
   /**
    * Save (insert or replace). The id is `options.id`, else `doc.meta.id` when the document carries
    * one, else the id of the entry with the same name, else a fresh UUID.
+   *
+   * The bytes go under a new key; the entry then switches to them in one transaction (which also
+   * checks `options.expected`), and only after that is the previous blob dropped. So a failure at
+   * any step leaves the previous copy in place and openable.
    */
   async save(
     doc: WrenDoc,
     cache?: ProjectFiles,
     thumbnail?: Uint8Array,
-    options: { id?: Id; extra?: ProjectFiles } = {},
-  ): Promise<LibraryEntry> {
-    const bytes = this.opts.codec.toWren(doc, cache, options.extra);
+    options: LibrarySaveOptions = {},
+  ): Promise<RevisionedEntry> {
     const name = doc.meta.name || 'Untitled';
     let id = options.id ?? (doc.meta as { id?: unknown }).id;
-    let prev: MetaRecord | undefined;
     try {
       if (typeof id !== 'string') {
-        prev = (await this.db.getAll('meta')).find((r) => r.name === name);
-        id = prev?.id ?? this.opts.newId();
-      } else {
-        prev = await this.db.get('meta', id);
+        id = (await this.db.getAll('meta')).find((r) => r.name === name)?.id ?? this.opts.newId();
       }
+      // Cheap early check; the transaction below is the one that decides.
+      if (options.expected !== undefined)
+        this.check(await this.db.get('meta', id as string), options.expected);
     } catch (e) {
       throw this.wrap(e, 'save the document');
     }
     const docId: Id = id as string;
+    const bytes = this.opts.codec.toWren(doc, cache, options.extra);
 
     // 1. blob: primary, falling back to IndexedDB for non-quota failures.
+    const key = newKey(docId);
+    const drop = (kind: 'opfs' | 'idb', k: string) =>
+      this.store(kind)
+        .remove(k)
+        .catch(() => undefined);
     let kind = this.primary.kind;
     try {
-      await this.primary.put(docId, bytes);
+      await this.primary.put(key, bytes);
     } catch (e) {
+      await drop(kind, key); // a half-written file
       if (isQuotaError(e) || this.primary === this.idbBlobs)
         throw this.wrap(e, 'save the document', name);
       try {
-        await this.idbBlobs.put(docId, bytes);
+        await this.idbBlobs.put(key, bytes);
         kind = 'idb';
       } catch (e2) {
         throw this.wrap(e2, 'save the document', name);
       }
     }
-    // 2. metadata
-    const rec: MetaRecord = {
-      id: docId,
-      name,
-      modified: this.opts.now().toISOString(),
-      sizeBytes: bytes.byteLength,
-      store: kind,
-      ...(thumbnail ? { thumbnail } : prev?.thumbnail ? { thumbnail: prev.thumbnail } : {}),
-    };
+    // 2. metadata: the commit point.
+    let prev: MetaRecord | undefined;
+    let rec: MetaRecord;
     try {
-      await this.db.put('meta', rec);
+      const tx = this.db.transaction('meta', 'readwrite');
+      tx.done.catch(() => undefined); // awaited below; never unhandled when a step fails first
+      prev = await tx.store.get(docId);
+      if (options.expected !== undefined) this.check(prev, options.expected);
+      rec = {
+        id: docId,
+        name,
+        modified: this.opts.now().toISOString(),
+        sizeBytes: bytes.byteLength,
+        store: kind,
+        key,
+        ...(thumbnail ? { thumbnail } : prev?.thumbnail ? { thumbnail: prev.thumbnail } : {}),
+      };
+      await tx.store.put(rec);
+      await tx.done;
     } catch (e) {
-      await this.store(kind)
-        .remove(docId)
-        .catch(() => undefined);
+      await drop(kind, key);
       throw this.wrap(e, 'save the document', name);
     }
-    // 3. drop a stale blob if the document moved between stores
-    if (prev && prev.store !== kind)
-      await this.store(prev.store)
-        .remove(docId)
-        .catch(() => undefined);
+    // 3. the previous copy is no longer needed
+    if (prev) await drop(prev.store, blobKey(prev));
     return this.toEntry(rec);
+  }
+
+  private check(stored: MetaRecord | undefined, expected: string | null): void {
+    if ((stored ? revisionOf(stored) : null) === expected) return;
+    throw new LibraryError(
+      'conflict',
+      stored
+        ? 'This document was saved somewhere else in the meantime.'
+        : 'This document was deleted from the library in the meantime.',
+    );
+  }
+
+  /**
+   * Sets an entry's thumbnail without touching the document or its revision; ignored when the
+   * entry is gone or has moved past `revision` (returns false).
+   */
+  async setThumbnail(id: Id, revision: string, thumbnail: Uint8Array): Promise<boolean> {
+    try {
+      const tx = this.db.transaction('meta', 'readwrite');
+      const rec = await tx.store.get(id);
+      const current = !!rec && revisionOf(rec) === revision;
+      if (current) await tx.store.put({ ...rec, thumbnail });
+      await tx.done;
+      return current;
+    } catch (e) {
+      throw this.wrap(e, 'save the thumbnail');
+    }
   }
 
   async remove(id: Id): Promise<void> {
     try {
       const meta = await this.db.get('meta', id);
       if (!meta) return;
-      await this.store(meta.store).remove(id);
+      // Entry first: a failure in between leaves a stray blob, never an entry that won't open.
       await this.db.delete('meta', id);
+      await this.store(meta.store)
+        .remove(blobKey(meta))
+        .catch(() => undefined);
     } catch (e) {
       throw this.wrap(e, 'delete the document');
     }
