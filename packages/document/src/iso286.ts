@@ -377,6 +377,12 @@ export function fitDeviations(fitClass: string, size: number): FitDeviationResul
       reason: `ISO 286 deviations are computed for sizes up to ${ISO286_MAX_SIZE} mm`,
     };
   }
+  // Tables 1 to 3, notes: not for sizes up to 1 mm.
+  if (
+    size <= 1 + RANGE_EPS &&
+    (c.grade >= 14 || (c.letter === 'n' && c.side === 'hole' && c.grade > 8))
+  )
+    return { ok: false, reason: `‘${fitClass}’ is not for sizes up to 1 mm` };
   const it = itMicrometres(c.grade, D);
   const mm = (um: number): number => Math.round(um * 1000) / 1e6 + 0; // `+ 0` turns −0 into 0
   const tabulated = (): FitDeviationResult => ({

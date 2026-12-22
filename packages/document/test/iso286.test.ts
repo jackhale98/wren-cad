@@ -301,6 +301,14 @@ describe('ISO 286 against the standard’s values', () => {
     }
   });
 
+  it('IT14 to IT18, and N above IT8, are not for sizes up to 1 mm', () => {
+    for (const cls of ['h14', 'H18', 'js14', 'N9']) {
+      expect(fitDeviations(cls, 1).ok, cls).toBe(false);
+      expect(fitDeviations(cls, 1.1).ok, cls).toBe(true);
+    }
+    for (const cls of ['h13', 'N8', 'n9']) expect(fitDeviations(cls, 1).ok, cls).toBe(true);
+  });
+
   it('refuses a class that has no value at the size, and the picker does not offer it', () => {
     for (const [cls, size] of [
       ['t6', 20],
