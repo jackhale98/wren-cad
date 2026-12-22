@@ -566,10 +566,9 @@ describe(`ISO 286 fits (${PROVISIONAL}; formulas, not copied tables)`, () => {
     expect(um('H7', 4)).toEqual([12, 0]);
   });
 
-  it('known provisional differences stay within one rounding step of the printed table', () => {
-    // Printed ISO 286-2: Ø20 d9 = −65/−117 and Ø10 H7 = +15/0. The formulas give −64/−116 and +14/0.
-    expect(um('d9', 20)).toEqual([-64, -116]);
-    expect(um('H7', 10)).toEqual([14, 0]);
+  it('cells where the bare formula is one step off have the printed value (iso286.test.ts)', () => {
+    expect(um('d9', 20)).toEqual([-65, -117]);
+    expect(um('H7', 10)).toEqual([15, 0]);
   });
 
   it('JS is symmetric', () => {

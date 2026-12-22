@@ -1231,6 +1231,29 @@ test.describe('angular dimension (P1)', () => {
   });
 });
 
+test.describe('the zoom control (audit 4.10)', () => {
+  for (const [name, width, height] of [
+    ['desktop', 1440, 900],
+    ['short desktop', 1366, 640],
+    ['tablet, landscape', 1024, 768],
+    ['tablet, portrait', 820, 1180],
+  ] as const)
+    test(`does not cover the title block at the default fit: ${name}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openDemo(page);
+      await newDrawing(page);
+      const paper = page.getByTestId('drawing-sheet-content').locator('> rect');
+      await expect(page.getByTestId('sheet-viewer')).toHaveAttribute('data-zoom', '100');
+      const [sheet, control] = [
+        await paper.boundingBox(),
+        await page.getByTestId('zoom-control').boundingBox(),
+      ];
+      if (!sheet || !control) throw new Error('no sheet or control');
+      const apart = sheet.x + sheet.width <= control.x || sheet.y + sheet.height <= control.y + 0.5;
+      expect(apart, JSON.stringify({ sheet, control })).toBe(true);
+    });
+});
+
 test.describe('print (P1)', () => {
   test('Print writes the sheet at true scale into a print stylesheet and calls the browser print', async ({
     page,

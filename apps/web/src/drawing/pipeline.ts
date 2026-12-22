@@ -8,9 +8,9 @@ import type {
   Annotation,
   Drawing,
   DrawingTable,
+  DrawingView,
   EvalResult,
   Expr,
-  GpsStandard,
   HoleCalloutAnnotation,
   HoleFeature,
   Id,
@@ -21,17 +21,17 @@ import type {
 } from '@wren-cad/contracts';
 import {
   buildDrawing,
+  type ConfigurationModel,
   constructionNames,
   type DrawingBuild,
   defaultIsConstruction,
-  type FeatureCalloutData,
   projectionRequest,
   solveViews,
   type TableData,
   type TitleBlockData,
   viewConfiguration,
 } from '@wren-cad/drawing';
-import type { HoleCalloutData } from '@wren-cad/drawing/annotation';
+import type { HoleCalloutData, HoleDepth } from '@wren-cad/drawing/annotation';
 import { drawingDocument } from '../doc/drawing-support';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
@@ -98,50 +98,83 @@ export function chamferCalloutData(
   return angle === undefined ? { distance } : { distance, angle };
 }
 
-/** A hole feature's callout numbers, from the table and the feature's own values. */
+/**
+ * A hole or thread feature's callout numbers (mm, radians), sized as the hole itself is: the table,
+ * with the feature's own values over it. Undefined when any of them does not evaluate: a callout
+ * never falls back to the table's number for a value the feature states. A depth that is not known
+ * (a hole up to a face) is `unknown`, which prints `?`.
+ */
 export function holeCalloutData(
   doc: WrenDoc,
   a: HoleCalloutAnnotation,
   count: number,
 ): HoleCalloutData | undefined {
-  const part = doc.parts[0];
-  const f = part?.features.find((x) => x.id === a.source.featureId);
+  const f = doc.parts[0]?.features.find((x) => x.id === a.source.featureId);
+  const ev = evalWith(doc);
+  const depthOf = (e: Expr): HoleDepth => ev(e, 'length') ?? 'unknown';
+  // Without a length the thread runs along its whole face: nothing to state.
+  if (f?.type === 'thread')
+    return {
+      count,
+      kind: 'thread',
+      thread: { designation: f.size, ...(f.length ? { depth: depthOf(f.length) } : {}) },
+    };
   if (f?.type !== 'hole') return undefined;
   const hole = f as HoleFeature;
-  const ev = evalWith(doc);
-  const num = (e: Expr | undefined, k: 'length' | 'angle') =>
-    e === undefined ? undefined : ev(e, k);
+  let failed = false;
+  const stated = <K extends string>(key: K, e: Expr | undefined, kind: 'length' | 'angle') => {
+    if (e === undefined) return {};
+    const v = ev(e, kind);
+    if (v === undefined) failed = true;
+    return { [key]: v } as { [k in K]?: number };
+  };
   const r = drawingDocument().resolveHoleSize({
     standard: hole.standard,
     kind: hole.kind,
     size: hole.size,
     fit: hole.fit,
-    ...(hole.diameter !== undefined && num(hole.diameter, 'length') !== undefined
-      ? { diameter: num(hole.diameter, 'length') as number }
-      : {}),
+    ...stated('diameter', hole.diameter, 'length'),
+    counterbore: {
+      ...stated('diameter', hole.counterbore?.diameter, 'length'),
+      ...stated('depth', hole.counterbore?.depth, 'length'),
+    },
+    countersink: {
+      ...stated('diameter', hole.countersink?.diameter, 'length'),
+      ...stated('angle', hole.countersink?.angle, 'angle'),
+    },
   });
-  if (!r.ok) return undefined;
-  const depth =
-    hole.end.kind === 'blind' ? (num(hole.end.depth, 'length') ?? undefined) : ('thru' as const);
-  const kind = hole.kind === 'tapped' ? 'tapped' : hole.kind;
+  if (failed || !r.ok) return undefined;
+  const depth: HoleDepth =
+    hole.end.kind === 'blind'
+      ? depthOf(hole.end.depth)
+      : hole.end.kind === 'throughAll'
+        ? 'thru'
+        : 'unknown';
+  const { diameter, thread, counterbore, countersink } = r.value;
   return {
     count,
-    kind,
-    diameter: r.value.diameter,
-    ...(depth !== undefined ? { depth } : {}),
-    ...(r.value.thread
-      ? { thread: { designation: hole.size, ...(depth !== undefined ? { depth } : {}) } }
-      : {}),
-    ...(r.value.counterbore ? { counterbore: r.value.counterbore } : {}),
-    ...(r.value.countersink
+    kind: hole.kind,
+    diameter,
+    depth,
+    // A thread without its own depth runs the whole hole.
+    ...(thread
       ? {
-          countersink: {
-            diameter: r.value.countersink.diameter,
-            angle: (r.value.countersink.angle * 180) / Math.PI,
+          thread: {
+            designation: hole.size,
+            depth: hole.thread?.depth ? depthOf(hole.thread.depth) : depth,
           },
         }
       : {}),
+    ...(counterbore ? { counterbore } : {}),
+    ...(countersink ? { countersink } : {}),
   };
+}
+
+/** The model data a view is drawn from: its own configuration's (audit 2.8). */
+export function viewData(b: Built, viewId: Id): ConfigData | undefined {
+  const v = b.drawing.views.find((x) => x.id === viewId);
+  const id = v ? viewConfiguration(b.drawing, v) : null;
+  return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
 }
 
 export async function runPipeline(
@@ -178,7 +211,11 @@ export async function runPipeline(
   }
   const main = mainLookup.data;
   const data = new Map<string, ConfigData>();
-  for (const [k, l] of lookups) if (l.ok) data.set(k, l.data);
+  for (const [k, l] of lookups) {
+    if (l.ok) data.set(k, l.data);
+    // A view's configuration is still regenerating: nothing is drawn from another one meanwhile.
+    else if (l.reason === 'pending') return { kind: 'pending' };
+  }
 
   const ev = evalWith(main.doc);
   const evaluate = (expr: Expr, kind: 'ratio' | 'angle') =>
@@ -187,14 +224,27 @@ export async function runPipeline(
   const bounds = main.shape.bounds;
 
   // Frames first (they decide what to project), then one projection per view.
-  const solved = solveViews({ drawing, bounds, evaluate });
+  const dataFor = (v: DrawingView) => data.get(host.keyOf(viewConfiguration(drawing, v)));
+  const boundsOf = (v: DrawingView) => dataFor(v)?.shape.bounds;
+  const solved = solveViews({ drawing, bounds, boundsOf, evaluate });
   const projections = new Map<Id, ViewProjection>();
   const problems: Built['problems'] = [];
   let degraded = false;
   await Promise.all(
     [...solved.values()].map(async (s) => {
       if (!s.ok) return;
-      const cfg = data.get(host.keyOf(viewConfiguration(drawing, s.view))) ?? main;
+      const cfg = dataFor(s.view);
+      if (!cfg) {
+        // Never another configuration's geometry in its place; the build is not exact without it.
+        const l = lookups.get(host.keyOf(viewConfiguration(drawing, s.view)));
+        const message = l && !l.ok ? l.message : undefined;
+        problems.push({
+          viewId: s.view.id,
+          message: message ?? 'The configuration this view shows could not be built',
+        });
+        degraded = true;
+        return;
+      }
       const r = await kernel.project(cfg.shape, projectionRequest(s, cfg.shape.key, quality));
       if (r.ok) {
         projections.set(s.view.id, r.value);
@@ -212,15 +262,28 @@ export async function runPipeline(
     }),
   );
 
-  const mainPart = main.doc.parts.find((p) => p.id === part.id);
-  const annotations: Annotation[] = mainPart?.annotations ?? [];
-  // Construction refs a placement uses are drawn (ADR-095): the origin, sketch origins and axes,
-  // reference features and pitch circles by name, and the sketch points the views offer.
-  const standalone = mainPart ? constructionNames(mainPart) : new Set<string>();
-  const isConstruction = (n: string) => defaultIsConstruction(n) || standalone.has(n);
+  /** What the views of one configuration are drawn from: values, callouts, checks and box. */
+  const modelOf = (d: ConfigData): ConfigurationModel => {
+    const own = d.doc.parts.find((p) => p.id === part.id);
+    const evalOwn = evalWith(d.doc);
+    // Construction refs a placement uses are drawn (ADR-095): the origin, sketch origins and axes,
+    // reference features and pitch circles by name, and the sketch points the views offer.
+    const standalone = own ? constructionNames(own) : new Set<string>();
+    return {
+      annotations: own?.annotations ?? [],
+      bounds: d.shape.bounds,
+      evaluateAnnotation: (expr, kind) => evalOwn(expr, kind),
+      annotationIssues: (a, standard) =>
+        drawingDocument().annotationIssues(d.doc, part.id, a, standard),
+      features: {
+        hole: (a) => holeCalloutData(d.doc, a, d.resolutions.get(a.id)?.instances?.length ?? 1),
+        chamfer: (a) => chamferCalloutData(d.doc, a),
+      },
+      isConstruction: (n) => defaultIsConstruction(n) || standalone.has(n),
+    };
+  };
+  const models = new Map([...data].map(([k, d]) => [k, modelOf(d)] as const));
   const resolutionsFor = (c: Id | null) => data.get(host.keyOf(c))?.resolutions;
-  const holeFor: FeatureCalloutData['hole'] = (a) =>
-    holeCalloutData(main.doc, a, main.resolutions.get(a.id)?.instances?.length ?? 1);
   const titleBlock = (sheet: Sheet, index: number, count: number): TitleBlockData => {
     const cfgName =
       mainId === null ? undefined : part.configurations?.find((c) => c.id === mainId)?.name;
@@ -265,21 +328,16 @@ export async function runPipeline(
   };
   const build = buildDrawing({
     drawing,
-    annotations,
+    ...modelOf(main),
+    configuration: (c) => models.get(host.keyOf(c)),
     configurationIds: new Set((part.configurations ?? []).map((c) => c.id)),
-    bounds,
     evaluate,
-    evaluateAnnotation,
     projections,
     resolutions: resolutionsFor,
-    annotationIssues: (a: Annotation, standard: GpsStandard) =>
-      drawingDocument().annotationIssues(main.doc, part.id, a, standard),
     titleBlock,
     ...(wbDoc.drawingDefaults?.fields ? { projectFields: wbDoc.drawingDefaults.fields } : {}),
     fitDeviations: drawingDocument().fitToleranceDeviations,
-    features: { hole: holeFor, chamfer: (a) => chamferCalloutData(main.doc, a) },
     tables: tableData,
-    isConstruction,
   });
   return {
     kind: 'ok',

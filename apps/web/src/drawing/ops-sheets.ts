@@ -6,6 +6,7 @@
 
 import type { Drawing, DrawingView, Id, Sheet } from '@wren-cad/contracts';
 import { viewOutline } from '@wren-cad/drawing';
+import { drawingDocument } from '../doc/drawing-support';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { freeSpot, type Rect, usableArea, viewName } from './model';
@@ -156,8 +157,13 @@ export function sheetContents(d: Drawing, sheetId: Id): string {
     tables ? plural(tables, 'table') : '',
     notes ? plural(notes, 'note') : '',
   ].filter(Boolean);
-  if (parts.length < 2) return parts[0] ?? '';
-  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  const own =
+    parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  // Views on other sheets that come from this sheet's go with them (`removeSheet`).
+  const ids = new Set(d.views.filter((v) => v.sheetId === sheetId).map((v) => v.id));
+  const elsewhere = drawingDocument().derivedViews(d.views, ids).length;
+  if (elsewhere === 0) return own;
+  return `${own}, with ${plural(elsewhere, 'view')} on other sheets made from them`;
 }
 
 // ---------------------------------------------------------------------------------------------

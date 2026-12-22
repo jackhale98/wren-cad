@@ -25,6 +25,26 @@ describe('sheet viewer maths', () => {
     expect(zoomPercent(v, v.k)).toBe(100);
   });
 
+  it('fits above the zoom control when the title block would be under it (audit 4.10)', () => {
+    const corner = { w: 184, h: 60 };
+    const boxes = [
+      { w: 1000, h: 900 }, // room below already: nothing changes
+      { w: 1100, h: 760 },
+      { w: 760, h: 560 },
+      { w: 390, h: 300 },
+      { w: 1800, h: 700 }, // the sheet ends left of the control
+    ];
+    for (const box of boxes) {
+      const plain = fitView(sheet, box);
+      const v = fitView(sheet, box, 16, corner);
+      const right = v.x + sheet.w * v.k;
+      const bottom = v.y + sheet.h * v.k;
+      expect(right <= box.w - corner.w || bottom <= box.h - corner.h + 1e-9).toBe(true);
+      expect(v.y).toBeGreaterThanOrEqual(16 - 1e-9);
+      if (box.w === 1000 || box.w === 1800) expect(v).toEqual(plain);
+    }
+  });
+
   it('maps screen to sheet with y up, and back', () => {
     const v = fitView(sheet, { w: 1000, h: 800 });
     const p = toSheet(v, sheet, { x: v.x, y: v.y });

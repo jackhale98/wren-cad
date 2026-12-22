@@ -138,6 +138,9 @@ describe('presentation of the bracket drawing’s annotations', () => {
     bounds: bracketBounds(1),
     evaluate,
     evaluateAnnotation: (e, k) => evaluate(e, k === 'angle' ? 'angle' : 'ratio'),
+    // The chamfer's numbers, as its feature states them: without them it would print `? × ?`,
+    // which is not presented (audit 2.6).
+    features: { chamfer: () => ({ distance: 2, angle: Math.PI / 4 }) },
     font,
   });
 

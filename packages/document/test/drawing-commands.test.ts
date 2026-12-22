@@ -429,7 +429,8 @@ describe('sheets', () => {
     run({ kind: 'removeSheet', drawingId: D, sheetId: SHEET1 });
     const d = drawing();
     expect(d.sheets.map((s) => s.id)).toEqual([SHEET2]);
-    expect(d.views.map((v) => v.id)).toEqual([DETAIL, ISO]); // orphans of the removed base stay, flagged
+    // The detail and iso views on the other sheet come from the removed ones: they go along.
+    expect(d.views).toEqual([]);
     expect(d.placements).toEqual([]);
     expect(d.centerMarks).toEqual([]);
     expect(d.tables).toEqual([]); // partProperties on the sheet, holeTable on a removed view
@@ -444,6 +445,26 @@ describe('sheets', () => {
       /at least one sheet/,
     );
     expect(fail({ kind: 'removeSheet', drawingId: D, sheetId: 'ghost' })).toMatch(/not found/);
+  });
+});
+
+describe('deleting a sheet other sheets draw from (audit 2.10)', () => {
+  it('takes the views derived from it, with what hangs on them; the rest of that sheet stays', () => {
+    const { store, run, drawing } = setup();
+    const own: DrawingView = {
+      id: id(9750),
+      sheetId: SHEET2,
+      kind: 'base',
+      orientation: { kind: 'named', name: 'top' },
+      layout: { kind: 'free', position: [100, 100] },
+    };
+    run({ kind: 'addView', drawingId: D, view: own });
+    const before = store.getDoc();
+    run({ kind: 'removeSheet', drawingId: D, sheetId: SHEET1 });
+    expect(drawing().views.map((v) => v.id)).toEqual([own.id]);
+    expect(validateDoc(store.getDoc())).toEqual([]);
+    store.undo();
+    expect(store.getDoc()).toEqual(before);
   });
 });
 

@@ -52,7 +52,7 @@ import {
   textBoxOutline,
   textSideHint,
 } from './overlay-nodes';
-import type { Built } from './pipeline';
+import { type Built, viewData } from './pipeline';
 import {
   type DragFrame,
   followersOf,
@@ -526,7 +526,7 @@ function movePlacement(
   if (!sv) return {};
   const placed = b.build.placed.find((x) => x.placementId === placementId);
   const ann = (b.part.annotations ?? []).find((a) => a.id === pl.annotationId);
-  const res = b.main.resolutions.get(pl.annotationId);
+  const res = viewData(b, pl.viewId)?.resolutions.get(pl.annotationId);
   const anchor = res?.anchors?.[0];
   const circle =
     anchor?.kind === 'circle'

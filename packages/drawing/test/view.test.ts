@@ -238,3 +238,23 @@ describe('solveViews', () => {
     expect(v?.ok && v.section?.cut[0]).toEqual([50, 0, -10]);
   });
 });
+
+describe('views of another configuration (audit 2.8)', () => {
+  it('have their own box; an aligned one keeps its features in line with its parent', () => {
+    const d = drawing();
+    const large = { min: PART_BOUNDS.min, max: [160, 60, 40] as [number, number, number] };
+    const solve = (own: boolean) =>
+      solveViews({
+        drawing: d,
+        bounds: PART_BOUNDS,
+        ...(own ? { boundsOf: (v) => (v.id === 'V2' ? large : undefined) } : {}),
+        evaluate,
+      });
+    const [was, now] = [solve(false).get('V2'), solve(true).get('V2')];
+    if (!was?.ok || !now?.ok) throw new Error('views');
+    expect(was.view.layout.kind).toBe('aligned');
+    expect(now.bounds.max[0] - now.bounds.min[0]).toBeCloseTo(160, 9);
+    expect(was.bounds.max[0] - was.bounds.min[0]).toBeCloseTo(100, 9);
+    expect(partToSheet(now, [0, 0, 0])).toEqual(partToSheet(was, [0, 0, 0]));
+  });
+});

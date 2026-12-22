@@ -325,7 +325,9 @@ function usable(p: PlacedAnnotation | undefined): string | null {
   if (!p) return 'The layout produced nothing';
   if (p.suppressed) return 'Not in this configuration';
   if (p.attention) return 'Its layout needs attention';
-  if (p.issues.length > 0) return `Its layout has a problem (${p.issues[0]?.kind})`;
+  // A fit whose deviations are not in the table is drawn by its symbol: complete as it is.
+  const problem = p.issues.find((i) => i.kind !== 'fitDeviationsUnknown');
+  if (problem) return `Its layout has a problem (${problem.kind})`;
   if (p.items.length === 0) return 'The layout produced nothing';
   return null;
 }

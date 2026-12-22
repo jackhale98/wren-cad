@@ -7,7 +7,8 @@ import type {
 } from '@wren-cad/contracts';
 import { solveViews } from '@wren-cad/drawing';
 import type { SheetPointer } from '@wren-cad/ui/drawing';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ensureDrawingSupport } from '../doc/drawing-support';
 import type { DrawingController } from './controller';
 import {
   dragAttach,
@@ -35,6 +36,8 @@ import {
 } from './ops-sheets';
 import type { Built } from './pipeline';
 import { type DrawingUiState, initialDrawingUi } from './state';
+
+beforeAll(() => ensureDrawingSupport());
 
 const format = { size: 'A3' as const, orientation: 'landscape' as const };
 
@@ -179,6 +182,14 @@ describe('sheets (ADR-094)', () => {
     const d = drawingWith(VIEWS);
     expect(sheetContents(d, 'S1')).toBe('4 views and a table');
     expect(sheetContents(d, 'S2')).toBe('');
+    // A view on another sheet that comes from this sheet's goes too, and is counted (audit 2.10).
+    const moved = drawingWith(
+      VIEWS.map((v) => (v.id === 'I' ? ({ ...v, sheetId: 'S2' } as DrawingView) : v)),
+    );
+    expect(sheetContents(moved, 'S1')).toBe(
+      '3 views and a table, with a view on other sheets made from them',
+    );
+    expect(sheetContents(moved, 'S2')).toBe('a view');
   });
 
   it('steps through the sheets and remembers the one shown', () => {

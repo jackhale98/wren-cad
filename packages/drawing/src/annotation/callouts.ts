@@ -6,10 +6,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { SurfaceFinishAnnotation, SurfaceLay, Vec2 } from '@wren-cad/contracts';
+import type { SurfaceFinishAnnotation, SurfaceLay, Tolerance, Vec2 } from '@wren-cad/contracts';
 import type { Primitive } from './display';
 import { layoutLines, layoutRuns, runsWidth, type TextBlock } from './label-layout';
-import { formatAngle, formatLength, type NumberStyle } from './numbers';
+import { formatAngle, formatLength, formatTolerance, type NumberStyle } from './numbers';
 import { placeSymbol, SURFACE_SYMBOL, type SymbolId } from './symbols';
 import { dimensionLabel, labelText, type TextRun, type ToleranceValue } from './tolerance';
 
@@ -130,7 +130,8 @@ export function layoutSurfaceFinish(
   }
   let minX = -legX(short) * h;
   if (a.allowance !== undefined) {
-    const t = values.allowance === undefined ? '?' : formatLength(values.allowance, numbers);
+    const t =
+      values.allowance === undefined ? '?' : formatTolerance(values.allowance, 'length', numbers);
     const w = runsWidth([{ kind: 'text', text: t }], h);
     const ex = -legX(short) * h - 0.4 * h - w;
     prims.push(...layoutRuns([{ kind: 'text', text: t }], [ex, 0.4 * h], h).prims);
@@ -152,6 +153,9 @@ export function layoutSurfaceFinish(
 // Hole callouts
 // ---------------------------------------------------------------------------------------------
 
+/** A depth (mm), through the part, or `unknown`: drawn as `?`, never as if it were through. */
+export type HoleDepth = number | 'thru' | 'unknown';
+
 /** Hole data for a callout, evaluated (mm, rad) from the `HoleFeature` / `ThreadFeature`. */
 export interface HoleCalloutData {
   /** Instances including pattern copies (`AnnotationResolution.instances`). */
@@ -159,13 +163,14 @@ export interface HoleCalloutData {
   kind: 'simple' | 'counterbore' | 'countersink' | 'tapped' | 'thread';
   /** Hole (drill) diameter. Absent for a cosmetic thread on a shaft. */
   diameter?: number;
-  depth?: number | 'thru';
+  depth?: HoleDepth;
   /** Thread designation (`M6`, `M6x0.75`, `1/4-20 UNC`) and its class (`6H`). */
-  thread?: { designation: string; class?: string; depth?: number | 'thru' };
+  thread?: { designation: string; class?: string; depth?: HoleDepth };
   counterbore?: { diameter: number; depth: number };
   countersink?: { diameter: number; angle: number };
-  /** Tolerance on the hole diameter (fits included). */
+  /** Tolerance on the hole diameter (fits included), or that it has one that did not evaluate. */
   tolerance?: ToleranceValue;
+  toleranceUnknown?: Tolerance['kind'];
 }
 
 export interface HoleCalloutShow {
@@ -178,7 +183,7 @@ export interface HoleCalloutShow {
 
 /**
  * The callout's lines (ASME Y14.5 / ISO 15786-style; provisional): `4× M6-6H ↧12`,
- * `Ø5 ↧15`, `⌴ Ø11 ↧6.8`, `⌵ Ø12 × 90°`, `THRU` for through holes.
+ * `Ø5 ↧15`, `⌴ Ø11 ↧6.8`, `⌵ Ø12 × 90°`, `THRU` for through holes, `↧?` when a depth is not known.
  */
 export function holeCalloutLines(
   data: HoleCalloutData,
@@ -187,12 +192,12 @@ export function holeCalloutLines(
 ): TextRun[][] {
   const on = (k: keyof HoleCalloutShow) => show[k] !== false;
   const len = (x: number) => formatLength(x, numbers);
-  const depthRuns = (d: number | 'thru' | undefined): TextRun[] => {
+  const depthRuns = (d: HoleDepth | undefined): TextRun[] => {
     if (d === undefined || !on('depth')) return [];
     if (d === 'thru') return [{ kind: 'text', text: ' THRU' }];
     return [
       { kind: 'symbol', id: 'depth' },
-      { kind: 'text', text: len(d) },
+      { kind: 'text', text: d === 'unknown' ? '?' : len(d) },
     ];
   };
   const count: TextRun[] =
@@ -203,7 +208,8 @@ export function holeCalloutLines(
         value: d,
         quantity: 'length',
         size: 'diameter',
-        tolerance: data.tolerance,
+        ...(data.tolerance ? { tolerance: data.tolerance } : {}),
+        ...(data.toleranceUnknown ? { toleranceUnknown: data.toleranceUnknown } : {}),
         numbers,
       }),
     );
@@ -253,8 +259,11 @@ export function chamferText(
   form: 'distanceAngle' | 'twoDistances',
   values: { distance?: number; angle?: number; distance2?: number },
   numbers: NumberStyle,
+  /** The first distance as written, with its tolerance. */
+  distanceText?: string,
 ): string {
-  const d = values.distance === undefined ? '?' : formatLength(values.distance, numbers);
+  const d =
+    distanceText ?? (values.distance === undefined ? '?' : formatLength(values.distance, numbers));
   if (form === 'distanceAngle') {
     const a = values.angle === undefined ? '?' : formatAngle(values.angle, numbers);
     return `${d} × ${a}`;

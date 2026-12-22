@@ -265,9 +265,14 @@ export function labelProblem(b: Built, label: string, own: Id): string | undefin
 
 /** Messages of the build's needs-attention entries for one annotation. */
 export function problemsOf(b: Built, annotationId: Id): string[] {
-  return b.build.attention
-    .filter((e) => e.subject.kind === 'annotation' && e.subject.annotationId === annotationId)
-    .map((e) => e.message);
+  // Placed in two views it may have the same problem in both: said once.
+  return [
+    ...new Set(
+      b.build.attention
+        .filter((e) => e.subject.kind === 'annotation' && e.subject.annotationId === annotationId)
+        .map((e) => e.message),
+    ),
+  ];
 }
 
 /** ISO 286 for the tolerance editor's fit pickers (the table lives in the document chunk). */

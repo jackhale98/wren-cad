@@ -1,5 +1,6 @@
 import type { EvalResult, Id, Projection, SheetFormat } from '@wren-cad/contracts';
 import { Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
 import { Field, Section, Segmented } from '../components/controls';
 import { ExpressionInput } from '../components/ExpressionInput';
 import { Button, cn } from '../components/primitives';
@@ -35,6 +36,8 @@ export interface SheetSettingsProps {
   evaluateScale(text: string): EvalResult;
   onAddSheet(): void;
   onRemoveSheet(id: Id): void;
+  /** What deleting a sheet takes with it, for the confirmation (`3 views and a table`). */
+  sheetContents?(id: Id): string;
   template: { id: string; version: number; latest: number };
   onReapplyTemplate(): void;
   configuration: { value: Id | null; options: readonly ConfigChoice[]; missing?: boolean };
@@ -49,6 +52,7 @@ export interface SheetSettingsProps {
  */
 export function SheetSettings(p: SheetSettingsProps) {
   const sz = p.size === 'touch' ? 'touch' : 'md';
+  const [confirm, setConfirm] = useState<Id | null>(null);
   const sizeKey = typeof p.sheet.format.size === 'string' ? p.sheet.format.size : 'custom';
   const choices =
     p.family === 'iso'
@@ -197,12 +201,35 @@ export function SheetSettings(p: SheetSettingsProps) {
               key={s.id}
               className="flex items-center justify-between gap-2 rounded-control bg-surface-2 px-2.5 py-1.5 text-ui"
             >
-              <span className="truncate">{s.name}</span>
-              {p.sheets.length > 1 ? (
+              {confirm === s.id ? (
+                <span className="text-xs text-fg-muted" data-testid="sheet-settings-delete-confirm">
+                  Delete {s.name}
+                  {p.sheetContents?.(s.id) ? ` and its ${p.sheetContents(s.id)}` : ''}?
+                </span>
+              ) : (
+                <span className="truncate">{s.name}</span>
+              )}
+              {p.sheets.length > 1 && confirm === s.id ? (
+                <span className="flex shrink-0 gap-1">
+                  <Button
+                    variant="secondary"
+                    size={sz}
+                    onClick={() => {
+                      setConfirm(null);
+                      p.onRemoveSheet(s.id);
+                    }}
+                  >
+                    Delete
+                  </Button>
+                  <Button variant="ghost" size={sz} onClick={() => setConfirm(null)}>
+                    Keep
+                  </Button>
+                </span>
+              ) : p.sheets.length > 1 ? (
                 <button
                   type="button"
                   aria-label={`Delete ${s.name}`}
-                  onClick={() => p.onRemoveSheet(s.id)}
+                  onClick={() => setConfirm(s.id)}
                   className="flex size-7 items-center justify-center rounded-control text-fg-muted hover:bg-surface-3"
                 >
                   <Trash2 className="size-4" />

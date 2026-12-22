@@ -18,7 +18,7 @@ import type {
 } from '@wren-cad/contracts';
 import type { Primitive } from './display';
 import { layoutRuns, runsWidth, type TextBlock } from './label-layout';
-import { formatLength, type NumberStyle } from './numbers';
+import { formatTolerance, type NumberStyle } from './numbers';
 import { placeSymbol, type SymbolId, symbolGlyph } from './symbols';
 import type { TextRun } from './tolerance';
 
@@ -79,7 +79,8 @@ const space: TextRun = { kind: 'text', text: ' ' };
 export function toleranceRuns(input: FrameInput): { runs: TextRun[]; incomplete: boolean } {
   const { annotation: a, zone, numbers } = input;
   const iso = input.standard.startsWith('ISO');
-  const fmt = (x: number) => formatLength(x, numbers);
+  // A zone keeps every decimal it needs: 0.004 is not 0 (the style's precision is for sizes).
+  const fmt = (x: number) => formatTolerance(x, 'length', numbers);
   const runs: TextRun[] = [];
   let incomplete = false;
   if (a.zone.shape === 'diameter') runs.push({ kind: 'text', text: 'Ø' });

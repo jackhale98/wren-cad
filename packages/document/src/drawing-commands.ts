@@ -430,6 +430,8 @@ function compileSheet(
       const sheetIds = new Set([cmd.sheetId]);
       const ops: JsonPatchOp[] = [];
       const viewIds = new Set(d.views.filter((v) => sheetIds.has(v.sheetId)).map((v) => v.id));
+      // Views on other sheets that come from this one's cannot be drawn without them (audit 2.10).
+      for (const v of derivedViews(d.views, viewIds)) viewIds.add(v.id);
       const placementIds = new Set(
         d.placements.filter((p) => viewIds.has(p.viewId)).map((p) => p.id),
       );
@@ -461,6 +463,22 @@ const round3 = (x: number): number => Math.round(x * 1000) / 1000;
 // ---------------------------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------------------------
+
+/** The views derived from `ids`, transitively and on any sheet, without `ids` themselves. */
+export function derivedViews(views: readonly DrawingView[], ids: ReadonlySet<Id>): DrawingView[] {
+  const gone = new Set(ids);
+  const out: DrawingView[] = [];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const v of views)
+      if (v.kind !== 'base' && gone.has(v.parentId) && !gone.has(v.id)) {
+        gone.add(v.id);
+        out.push(v);
+        grew = true;
+      }
+  }
+  return out;
+}
 
 /** The id-keyed collections a view removal touches (one tracker each, so indexes stay right). */
 function viewSets(ctx: Ctx, ops: JsonPatchOp[]) {
@@ -581,15 +599,7 @@ function compileView(ctx: Ctx, cmd: Cmd<'addView' | 'updateView' | 'removeViews'
         detached.push(r.value);
       }
     } else {
-      for (let grew = true; grew; ) {
-        grew = false;
-        for (const v of d.views) {
-          if (v.kind !== 'base' && gone.has(v.parentId) && !gone.has(v.id)) {
-            gone.add(v.id);
-            grew = true;
-          }
-        }
-      }
+      for (const v of derivedViews(d.views, ids)) gone.add(v.id);
     }
     const placementIds = new Set(d.placements.filter((p) => gone.has(p.viewId)).map((p) => p.id));
     ops.push(...markupAnchorOps(d, base, { placementIds, viewIds: gone }));

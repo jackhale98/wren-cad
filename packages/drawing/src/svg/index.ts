@@ -14,7 +14,7 @@ import type { DrawingStyle } from '@wren-cad/contracts';
 import type { DisplayItem, DisplayList, ItemSource } from '../annotation/display';
 import { flattenBSpline } from '../annotation/flatten';
 import { roleStroke } from '../annotation/strokes';
-import { drawingFont, fontSizeFor } from '../annotation/text';
+import { drawingFont, fontSizeFor, normalizeText } from '../annotation/text';
 
 export interface SvgNode {
   tag: string;
@@ -104,7 +104,7 @@ function itemNode(
         fill: color,
         stroke: 'none',
       },
-      children: [item.text],
+      children: [normalizeText(item.text)],
     };
   }
   if (item.kind === 'fill') {

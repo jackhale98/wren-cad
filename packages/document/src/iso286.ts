@@ -3,14 +3,16 @@
  * ISO 286 fit classes (M4, ADR-090): parsing and deviations.
  *
  * Deviations are computed from the closed formulas of ISO 286-1 (standard tolerance unit
- * `i = 0.45 ∛D + 0.001 D`, fundamental deviation formulas per letter) and not copied from the
- * ISO 286-2 tables. **Provisional (secondary sources):** the owner decided (ADR-090, D9) to build
- * from public sources first and re-verify once the standards are bought. The printed tables round
- * some cells by rules that are not published as formulas, so a result can differ from the table by
- * one rounding step (a few micrometres at most). Every result carries `provisional: true`. Letters
- * whose fundamental deviation is tabulated without a closed formula (`c`, `cd`, `j`, `p`, `r`, `s` up to
- * 50 mm) are reported as unsupported; callers then show the symbol without deviations. Nothing is
- * ever guessed.
+ * `i = 0.45 ∛D + 0.001 D`, fundamental deviation formulas per letter) over the standard's main and
+ * intermediate size steps. Where the standard's value is not the rounded formula, the value is
+ * listed (`IT_ROUNDED`, `FD_ROUNDED`), so a result is the standard's value and not one step off it.
+ * **Provisional (secondary sources):** the owner decided (ADR-090, D9) to build from public sources
+ * first and re-verify once the standards are bought, so every result carries `provisional: true`.
+ * Checked against tables 1, 2, 3 and 5 of IS 919 (Part 1):1993, the openly published edition
+ * identical to ISO 286-1:1988.
+ * Letters left without a computed value (`c`, `cd`, `j`, `p`, `r`, `s` up to 50 mm, and sizes at
+ * which a letter does not exist) are reported as unsupported; callers then show the symbol without
+ * deviations. Nothing is ever guessed.
  *
  * Units: input diameter in mm; deviations are returned in mm (signed, relative to the nominal).
  */
@@ -72,29 +74,159 @@ const LETTERS = [
   'zc',
 ];
 
-/** Nominal size ranges of ISO 286-1 up to 500 mm (upper limits; the first starts above 0). */
+/** Main nominal size steps of ISO 286-1 up to 500 mm (upper limits; the first starts above 0). */
 const RANGE_UPPER = [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500];
+/**
+ * The intermediate steps. The deviations a to c and r to zc grow with the size itself, so ISO 286-1
+ * splits the main steps for them (u6 is not the same at 190 and at 240 mm).
+ */
+const FINE_RANGE_UPPER = [
+  3, 6, 10, 14, 18, 24, 30, 40, 50, 65, 80, 100, 120, 140, 160, 180, 200, 225, 250, 280, 315, 355,
+  400, 450, 500,
+];
+const FINE_LETTERS = new Set([
+  'a',
+  'b',
+  'c',
+  'r',
+  's',
+  't',
+  'u',
+  'v',
+  'x',
+  'y',
+  'z',
+  'za',
+  'zb',
+  'zc',
+]);
 export const ISO286_MAX_SIZE = 500;
 /** mm; far below any tolerance grade, far above measurement noise in a double. */
 const RANGE_EPS = 1e-9;
 
-/** Geometric mean of the size range containing `d` (mm), or undefined outside 0 < d ≤ 500. */
-export function rangeMean(d: number): number | undefined {
+interface SizeStep {
+  /** Upper limit of the step (mm). */
+  upper: number;
+  /** Geometric mean of its limits (mm); the first step counts from 1 mm. */
+  mean: number;
+}
+
+function stepOf(d: number, limits: readonly number[]): SizeStep | undefined {
   if (!Number.isFinite(d) || d <= 0 || d > ISO286_MAX_SIZE + RANGE_EPS) return undefined;
   // A size on a range's upper limit belongs to that range, also when it carries float noise
   // (30 + 4e-15 is "30", not the start of the next range).
-  const k = RANGE_UPPER.findIndex((u) => d <= u + RANGE_EPS);
-  const hi = RANGE_UPPER[k] as number;
-  const lo = k === 0 ? 1 : (RANGE_UPPER[k - 1] as number);
-  return Math.sqrt(lo * hi);
+  const k = limits.findIndex((u) => d <= u + RANGE_EPS);
+  const upper = limits[k] as number;
+  const lower = k === 0 ? 1 : (limits[k - 1] as number);
+  return { upper, mean: Math.sqrt(lower * upper) };
 }
 
-/** Rounds a value in µm the way the printed tables mostly do: 1 µm below 100, 10 µm above. */
-function roundUm(x: number): number {
-  const a = Math.abs(x);
-  const step = a < 100 ? 1 : a < 1000 ? 10 : 100;
+/** Geometric mean of the main size range containing `d` (mm), or undefined outside 0 < d ≤ 500. */
+export function rangeMean(d: number): number | undefined {
+  return stepOf(d, RANGE_UPPER)?.mean;
+}
+
+/** Rounds an IT grade in µm: 1 µm below 100, 5 below 200, 10 below 1000, then 50 and 100. */
+function roundGrade(x: number): number {
+  const step = x < 100 ? 1 : x < 200 ? 5 : x < 1000 ? 10 : x < 2000 ? 50 : 100;
   return Math.round(x / step) * step;
 }
+
+/** Rounding steps of fundamental deviations (µm): up to, step for a to g, step for k to zc. */
+const FD_STEPS: readonly (readonly [number, number, number])[] = [
+  [60, 1, 1],
+  [100, 5, 1],
+  [200, 5, 2],
+  [300, 10, 2],
+  [560, 10, 5],
+  [600, 20, 5],
+  [800, 20, 10],
+  [1000, 20, 20],
+  [2000, 50, 50],
+  [Number.POSITIVE_INFINITY, 100, 100],
+];
+
+/**
+ * Standard tolerance grades whose standard value is not the rounded formula (µm), by grade and
+ * upper limit of the main size step. Everything not listed is the formula.
+ */
+const IT_ROUNDED: Readonly<Record<number, Readonly<Record<number, number>>>> = {
+  0: { 6: 0.4, 18: 0.5, 30: 0.6, 120: 1, 180: 1.2, 400: 3, 500: 4 },
+  1: {
+    6: 1,
+    18: 1.2,
+    30: 1.5,
+    50: 1.5,
+    80: 2,
+    120: 2.5,
+    180: 3.5,
+    250: 4.5,
+    315: 6,
+    400: 7,
+    500: 8,
+  },
+  2: { 6: 1.5, 18: 2, 30: 2.5, 50: 2.5, 80: 3, 120: 4, 180: 5, 250: 7, 315: 8, 400: 9, 500: 10 },
+  3: { 3: 2, 6: 2.5, 18: 3, 30: 4, 50: 4, 80: 5, 120: 6, 180: 8, 250: 10, 400: 13, 500: 15 },
+  4: { 3: 3, 6: 4, 10: 4, 18: 5, 30: 6, 50: 7, 80: 8, 120: 10, 250: 14, 315: 16, 400: 18, 500: 20 },
+  6: { 3: 6, 6: 8, 400: 36, 500: 40 },
+  7: { 3: 10, 10: 15, 18: 18, 500: 63 },
+  9: { 3: 25, 6: 30 },
+  10: { 3: 40, 6: 48, 10: 58, 18: 70 },
+  11: { 3: 60, 6: 75, 50: 160, 80: 190, 400: 360, 500: 400 },
+  12: { 3: 100, 6: 120, 10: 150, 18: 180, 500: 630 },
+  13: { 3: 140, 6: 180 },
+  14: { 3: 250, 6: 300 },
+  15: { 3: 400, 6: 480, 10: 580, 18: 700 },
+  16: { 3: 600, 6: 750, 50: 1600, 80: 1900, 400: 3600, 500: 4000 },
+  17: { 3: 1000, 6: 1200, 10: 1500, 18: 1800, 500: 6300 },
+  18: { 3: 1400, 6: 1800 },
+};
+
+/** The same for fundamental deviations (magnitudes, µm), by letter and upper limit of its step. */
+const FD_ROUNDED: Readonly<Record<string, Readonly<Record<number, number>>>> = {
+  a: { 14: 290, 24: 300, 140: 460, 180: 580, 250: 820, 355: 1200, 400: 1350 },
+  b: {
+    6: 140,
+    10: 150,
+    18: 150,
+    30: 160,
+    120: 240,
+    140: 260,
+    160: 280,
+    250: 420,
+    315: 540,
+    500: 840,
+  },
+  d: { 10: 40 },
+  e: { 50: 50, 120: 72, 400: 125 },
+  f: { 3: 6, 250: 50, 315: 56, 400: 62, 500: 68 },
+  g: { 3: 2 },
+  k: { 3: 0 },
+  m: { 3: 2 },
+  n: { 3: 4, 120: 23 },
+  t: { 30: 41, 40: 48, 50: 54 },
+  u: { 3: 18, 6: 23, 10: 28, 14: 33, 18: 33, 24: 41, 450: 490, 500: 540 },
+  v: { 18: 39 },
+  x: { 3: 20, 6: 28, 10: 34, 14: 40, 18: 45 },
+  z: { 3: 26, 6: 35, 10: 42, 14: 50, 18: 60 },
+  za: { 3: 32, 6: 42, 10: 52 },
+  zb: { 3: 40, 6: 50, 18: 108, 50: 242 },
+  zc: { 3: 60, 6: 80 },
+  ef: { 3: 10 },
+  fg: { 3: 4 },
+};
+
+/** Letters without a value at small or large sizes: above the first and up to the second (mm). */
+const FD_SIZES: Readonly<Record<string, readonly [number, number]>> = {
+  a: [1, ISO286_MAX_SIZE],
+  b: [1, ISO286_MAX_SIZE],
+  ef: [0, 10],
+  fg: [0, 10],
+  s: [50, ISO286_MAX_SIZE],
+  t: [24, ISO286_MAX_SIZE],
+  v: [14, ISO286_MAX_SIZE],
+  y: [18, ISO286_MAX_SIZE],
+};
 
 const KMULT: Record<number, number> = {
   5: 7,
@@ -115,6 +247,8 @@ const KMULT: Record<number, number> = {
 
 /** Standard tolerance IT grade in µm for a size-range mean `D` (`grade` 0 = IT01). */
 export function itMicrometres(grade: number, D: number): number {
+  const fixed = IT_ROUNDED[grade]?.[stepOf(D, RANGE_UPPER)?.upper ?? 0];
+  if (fixed !== undefined) return fixed;
   const i = 0.45 * Math.cbrt(D) + 0.001 * D;
   if (grade === 0) return Math.round((0.3 + 0.008 * D) * 10) / 10;
   if (grade === 1) return Math.round((0.8 + 0.02 * D) * 10) / 10;
@@ -124,60 +258,99 @@ export function itMicrometres(grade: number, D: number): number {
     const it5 = 7 * i;
     return Math.round(it1 * (it5 / it1) ** ((grade - 1) / 4) * 10) / 10;
   }
-  return roundUm((KMULT[grade] as number) * i);
+  return roundGrade((KMULT[grade] as number) * i);
 }
 
 /** Letters whose shaft fundamental deviation is the upper one (es). */
 const ES_LETTERS = new Set(['a', 'b', 'c', 'cd', 'd', 'e', 'ef', 'f', 'fg', 'g', 'h']);
 
-type Formula = (D: number, grade: number) => number | undefined;
-
-const itOf = (g: number, D: number): number => itMicrometres(g, D);
+/** `D`: the mean of the letter's own size step; `it`: standard grades at the size (main step). */
+type Formula = (D: number, it: (grade: number) => number) => number;
 
 /**
- * Shaft fundamental deviation in µm (upper deviation `es` for a–h, lower deviation `ei` for k–zc),
- * or undefined when ISO 286-1 gives no closed formula.
+ * Magnitude of the shaft's fundamental deviation in µm (`es` is minus it for a to g, `ei` plus it for
+ * k to zc). Letters ISO 286-1 gives without a closed formula are absent.
  */
-const SHAFT_FD: Record<string, Formula> = {
-  a: (D) => -(D <= 120 ? 265 + 1.3 * D : 3.5 * D),
-  b: (D) => -(D <= 160 ? 140 + 0.85 * D : 1.8 * D),
-  d: (D) => -16 * D ** 0.44,
-  e: (D) => -11 * D ** 0.41,
-  f: (D) => -5.5 * D ** 0.41,
-  g: (D) => -2.5 * D ** 0.34,
-  h: () => 0,
-  k: (D, g) => (g >= 4 && g <= 7 ? 0.6 * Math.cbrt(D) : 0),
-  m: (D) => itOf(7, D) - itOf(6, D),
+const SHAFT_FD: Readonly<Record<string, Formula>> = {
+  a: (D) => (D <= 120 ? 265 + 1.3 * D : 3.5 * D),
+  b: (D) => (D <= 160 ? 140 + 0.85 * D : 1.8 * D),
+  d: (D) => 16 * D ** 0.44,
+  e: (D) => 11 * D ** 0.41,
+  f: (D) => 5.5 * D ** 0.41,
+  g: (D) => 2.5 * D ** 0.34,
+  k: (D) => 0.6 * Math.cbrt(D),
+  m: (_, it) => it(7) - it(6),
   n: (D) => 5 * D ** 0.34,
-  s: (D) => (D > 50 ? itOf(7, D) + 0.4 * D : undefined),
-  t: (D) => itOf(7, D) + 0.63 * D,
-  u: (D) => itOf(7, D) + D,
-  v: (D) => itOf(7, D) + 1.25 * D,
-  x: (D) => itOf(7, D) + 1.6 * D,
-  y: (D) => itOf(7, D) + 2 * D,
-  z: (D) => itOf(7, D) + 2.5 * D,
-  za: (D) => itOf(8, D) + 3.15 * D,
-  zb: (D) => itOf(9, D) + 4 * D,
-  zc: (D) => itOf(10, D) + 5 * D,
+  s: (D, it) => it(7) + 0.4 * D,
+  t: (D, it) => it(7) + 0.63 * D,
+  u: (D, it) => it(7) + D,
+  v: (D, it) => it(7) + 1.25 * D,
+  x: (D, it) => it(7) + 1.6 * D,
+  y: (D, it) => it(7) + 2 * D,
+  z: (D, it) => it(7) + 2.5 * D,
+  za: (D, it) => it(8) + 3.15 * D,
+  zb: (D, it) => it(9) + 4 * D,
+  zc: (D, it) => it(10) + 5 * D,
 };
 
 /** Letters built as the geometric mean of two neighbours. */
-const MEAN_OF: Record<string, [string, string]> = {
+const MEAN_OF: Readonly<Record<string, readonly [string, string]>> = {
   cd: ['c', 'd'],
   ef: ['e', 'f'],
   fg: ['f', 'g'],
 };
 
-function shaftFd(letter: string, D: number, grade: number): number | undefined {
+/** Shaft fundamental deviation in µm, signed; undefined when there is none at this size. */
+function shaftFd(letter: string, size: number, grade: number): number | undefined {
+  if (letter === 'h') return 0;
+  // `k` has a deviation in the grades IT4 to IT7 only.
+  if (letter === 'k' && (grade < 4 || grade > 7)) return 0;
+  const sizes = FD_SIZES[letter];
+  if (sizes && (size <= sizes[0] + RANGE_EPS || size > sizes[1] + RANGE_EPS)) return undefined;
+  const step = stepOf(size, FINE_LETTERS.has(letter) ? FINE_RANGE_UPPER : RANGE_UPPER);
+  if (!step) return undefined;
+  const upperSide = ES_LETTERS.has(letter);
+  const signed = (um: number) => (upperSide ? -um : um);
+  const fixed = FD_ROUNDED[letter]?.[step.upper];
+  if (fixed !== undefined) return signed(fixed);
   const pair = MEAN_OF[letter];
   if (pair) {
-    const a = shaftFd(pair[0], D, grade);
-    const b = shaftFd(pair[1], D, grade);
-    return a === undefined || b === undefined ? undefined : -roundUm(Math.sqrt(a * b));
+    const a = shaftFd(pair[0], size, grade);
+    const b = shaftFd(pair[1], size, grade);
+    return a === undefined || b === undefined ? undefined : signed(Math.round(Math.sqrt(a * b)));
   }
-  const f = SHAFT_FD[letter];
-  const v = f?.(D, grade);
-  return v === undefined ? undefined : letter === 'h' ? 0 : roundUm(v);
+  const D = rangeMean(size) as number;
+  const x = SHAFT_FD[letter]?.(step.mean, (g) => itMicrometres(g, D));
+  if (x === undefined) return undefined;
+  const row = FD_STEPS.find((r) => x <= r[0]) as readonly [number, number, number];
+  const by = row[upperSide ? 1 : 2];
+  return signed(Math.round(x / by) * by);
+}
+
+/**
+ * A hole's upper deviation `ES` in µm for K to ZC: the general rule ES = −ei, plus
+ * Δ = IT(n) − IT(n−1) above 3 mm (K, M, N up to IT8; P to ZC up to IT7), with the standard's own
+ * exceptions. Undefined when there is none at this size and grade.
+ */
+function holeEs(c: FitClass, size: number, D: number): number | undefined {
+  const small = size <= 3 + RANGE_EPS;
+  const main = stepOf(size, RANGE_UPPER)?.upper;
+  const kmn = 'kmn'.includes(c.letter);
+  if (c.letter === 'k' && small) return 0;
+  // Above 3 mm, K is not defined above IT8 and N is 0 there (N9, the keyway class).
+  if (c.letter === 'k' && c.grade > 8) return undefined;
+  if (c.letter === 'n' && c.grade > 8 && !small) return 0;
+  // The one cell that breaks the Δ rule: M6 from 250 to 315 mm is −9, not −11.
+  if (c.letter === 'm' && c.grade === 6 && main === 315) return -9;
+  // K with Δ mirrors the shaft's IT4 to IT7 value, also in IT8.
+  const ei = shaftFd(
+    c.letter,
+    size,
+    c.letter === 'k' ? Math.min(7, Math.max(4, c.grade)) : c.grade,
+  );
+  if (ei === undefined) return undefined;
+  const withDelta = !small && c.grade > 1 && c.grade <= (kmn ? 8 : 7);
+  return -ei + (withDelta ? itMicrometres(c.grade, D) - itMicrometres(c.grade - 1, D) : 0);
 }
 
 export type FitDeviationResult =
@@ -208,14 +381,17 @@ export function fitDeviations(fitClass: string, size: number): FitDeviationResul
   const mm = (um: number): number => Math.round(um * 1000) / 1e6 + 0; // `+ 0` turns −0 into 0
   const tabulated = (): FitDeviationResult => ({
     ok: false,
-    reason: `ISO 286-1 tabulates the ‘${c.letter}’ deviation without a closed formula`,
+    reason:
+      c.letter in SHAFT_FD || c.letter === 'ef' || c.letter === 'fg'
+        ? `‘${fitClass}’ has no computed deviation at this size`
+        : `ISO 286-1 tabulates the ‘${c.letter}’ deviation without a closed formula`,
   });
   if (c.letter === 'js') {
     return { ok: true, upper: mm(it / 2), lower: mm(-it / 2), provisional: true };
   }
   if (c.letter === 'j' || c.letter === 'p' || c.letter === 'r') return tabulated();
   if (c.side === 'shaft') {
-    const fd = shaftFd(c.letter, D, c.grade);
+    const fd = shaftFd(c.letter, size, c.grade);
     if (fd === undefined) return tabulated();
     return ES_LETTERS.has(c.letter)
       ? { ok: true, upper: mm(fd), lower: mm(fd - it), provisional: true }
@@ -223,18 +399,12 @@ export function fitDeviations(fitClass: string, size: number): FitDeviationResul
   }
   // Holes A–H mirror the shaft's upper deviation (EI = −es).
   if (ES_LETTERS.has(c.letter)) {
-    const es = shaftFd(c.letter, D, c.grade);
+    const es = shaftFd(c.letter, size, c.grade);
     if (es === undefined) return tabulated();
     return { ok: true, upper: mm(-es + it), lower: mm(-es), provisional: true };
   }
-  // K–ZC: general rule ES = −ei, with Δ = IT_n − IT_(n−1) added for K, M, N up to IT8 and
-  // P–ZC up to IT7. K up to IT8 uses the shaft ‘k’ value of the 4–7 range.
-  const special = 'kmn'.includes(c.letter) ? c.grade <= 8 : c.grade <= 7;
-  const ei = shaftFd(c.letter, D, c.letter === 'k' && c.grade >= 4 && c.grade <= 8 ? 7 : c.grade);
-  if (ei === undefined) return tabulated();
-  const delta =
-    special && c.grade > 1 ? itMicrometres(c.grade, D) - itMicrometres(c.grade - 1, D) : 0;
-  const es = -ei + delta;
+  const es = holeEs(c, size, D);
+  if (es === undefined) return tabulated();
   return { ok: true, upper: mm(es), lower: mm(es - it), provisional: true };
 }
 

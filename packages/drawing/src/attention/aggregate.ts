@@ -61,6 +61,13 @@ export interface AttentionInput {
   resolutions: (configurationId: Id | null) => ReadonlyMap<Id, AnnotationResolution> | undefined;
   /** Semantic checks (packages/document `annotationIssues`, injected). */
   annotationIssues: (annotation: Annotation, standard: GpsStandard) => AnnotationIssue[];
+  /** A view's own configuration, when it is not the drawing's: its annotations and checks. */
+  configuration?: (configurationId: Id | null) =>
+    | {
+        annotations: readonly Annotation[];
+        annotationIssues: (annotation: Annotation, standard: GpsStandard) => AnnotationIssue[];
+      }
+    | undefined;
   /** Layout results per placement. */
   placed: readonly PlacedAnnotation[];
   /** Template layout per sheet (grid zones). */
@@ -153,6 +160,17 @@ function placementMessage(i: PlacementIssue, name: string): string {
       return `${name}: what its leader attaches to is gone`;
     case 'directionMissing':
       return `${name}: choose a direction`;
+    case 'valueUnknown':
+      return `${name}: ${i.what} can’t be worked out, so ? is shown`;
+    case 'valueMismatch': {
+      const text = (x: number) =>
+        i.quantity === 'angle'
+          ? `${Number(((x * 180) / Math.PI).toFixed(4))}°`
+          : `${Number(x.toFixed(4))} mm`;
+      return `${name}: it says ${text(i.shown)}, but the model measures ${text(i.measured)}`;
+    }
+    case 'fitDeviationsUnknown':
+      return `${name}: the deviations of ${i.fit} are not in the table, so only the symbol is shown`;
   }
 }
 
@@ -265,19 +283,16 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
 
   // Annotations, per placement.
   const anns = new Map((input.annotations ?? []).map((a) => [a.id, a]));
-  const issueCache = new Map<Id, AnnotationIssue[]>();
-  const issuesOf = (a: Annotation) => {
-    let r = issueCache.get(a.id);
-    if (!r) {
-      r = input.annotationIssues(a, drawing.standard.gps);
-      issueCache.set(a.id, r);
-    }
-    return r;
-  };
+  /** Messages reported per annotation: two views in two configurations say the same thing once. */
   const reported = new Set<string>();
+  const checked = new Set<string>();
   for (const p of input.placed) {
-    const a = anns.get(p.annotationId);
     const view = viewById.get(p.viewId);
+    const conf = view ? viewConfiguration(drawing, view) : null;
+    const model = input.configuration?.(conf);
+    const a = model
+      ? model.annotations.find((x) => x.id === p.annotationId)
+      : anns.get(p.annotationId);
     const name = annotationName(a);
     const sheetId = view?.sheetId;
     const z =
@@ -295,7 +310,6 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
       viewId: p.viewId,
     };
     const base = { subject, ...(sheetId ? { sheetId } : {}), ...(z ? { zone: z } : {}) };
-    const conf = view ? viewConfiguration(drawing, view) : null;
     const res = input.resolutions(conf)?.get(p.annotationId);
     if (p.suppressed) {
       out.push({
@@ -324,26 +338,24 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
       out.push({
         ...base,
         key: `placement:${p.placementId}:issue:${k}`,
-        severity:
-          i.kind === 'layoutDoesNotFit' ||
-          i.kind === 'notMeasurableInView' ||
-          i.kind === 'anchorsMissing' ||
-          i.kind === 'attachTargetMissing' ||
-          i.kind === 'directionMissing'
-            ? 'attention'
-            : 'warning',
+        severity: i.kind === 'fitDeviationsUnknown' ? 'warning' : 'attention',
         message: placementMessage(i, name),
         issue: i,
       });
     }
-    if (a && !reported.has(a.id)) {
-      reported.add(a.id);
-      for (const [k, i] of issuesOf(a).entries()) {
+    const check = `${conf ?? ''}|${p.annotationId}`;
+    if (a && !checked.has(check)) {
+      checked.add(check);
+      const issues = (model ?? input).annotationIssues(a, drawing.standard.gps);
+      for (const i of issues) {
+        const message = issueMessage(i, name);
+        if (reported.has(`${a.id}|${message}`)) continue;
+        reported.add(`${a.id}|${message}`);
         out.push({
           ...base,
-          key: `annotation:${a.id}:issue:${k}`,
+          key: `annotation:${a.id}:issue:${conf ? `${conf}:` : ''}${issues.indexOf(i)}`,
           severity: SEVERITY[i.kind],
-          message: issueMessage(i, name),
+          message,
           issue: i,
         });
       }

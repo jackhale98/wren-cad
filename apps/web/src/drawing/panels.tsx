@@ -14,6 +14,7 @@ import type {
   SheetFormat,
 } from '@wren-cad/contracts';
 import { LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
+import { missingCharacters } from '@wren-cad/drawing/annotation';
 import { Button } from '@wren-cad/ui';
 import {
   AnnotationInspector,
@@ -66,13 +67,15 @@ import {
   updatePlacement,
 } from './ops-annot';
 import {
+  angleSectorOf,
   type DiameterForm,
   diameterFormOf,
   fromNormalOf,
   setAngleFromNormal,
+  setAngleSector,
   setDiameterForm,
 } from './ops-forms';
-import { addSheet, deleteSheet, moveViewToSheet, planViewMove } from './ops-sheets';
+import { addSheet, deleteSheet, moveViewToSheet, planViewMove, sheetContents } from './ops-sheets';
 import { removeTable, updateTable } from './ops-tables';
 import {
   addBaseView,
@@ -82,7 +85,7 @@ import {
   removeView,
   updateView,
 } from './ops-views';
-import type { Built } from './pipeline';
+import { type Built, viewData } from './pipeline';
 import { printDrawing } from './print';
 import type { DrawingUiState } from './state';
 
@@ -316,7 +319,7 @@ export function AnnotationPanelBody({
     (x) => x.id === placement.annotationId,
   );
   if (!a) return null;
-  const res = b.main.resolutions.get(a.id);
+  const res = viewData(b, placement.viewId)?.resolutions.get(a.id);
   const state = res?.state ?? 'needsAttention';
   const problems = problemsOf(b, a.id);
   // The size the tolerance editor works from is the value the sheet draws (`res.value`: the
@@ -333,10 +336,11 @@ export function AnnotationPanelBody({
   // A leader is edited as drawn (a datum the layout moved off a dimension's text end).
   const placed = b.build.placed.find((p) => p.placementId === placement.id);
   const shown = { ...placement, layout: drawnLeaderLayout(placement.layout, placed) };
-  const applies = appliesToInfo(b, a);
+  const applies = appliesToInfo(b, a, placement.viewId);
   // M4.1: a diameter's linear form, and an angle from its second face's normal.
   const form = 'source' in a && a.source ? undefined : diameterFormOf(b, a, placement);
   const fromNormal = fromNormalOf(a);
+  const sector = angleSectorOf(a, res);
   return (
     <AnnotationInspector
       {...(form !== undefined
@@ -352,6 +356,16 @@ export function AnnotationPanelBody({
             fromNormal: {
               checked: fromNormal,
               onChange: (on: boolean) => setAngleFromNormal(c, a.id, on),
+            },
+          }
+        : {})}
+      {...(sector
+        ? {
+            angleSector: {
+              value: sector.measure,
+              between: degreesText(sector.between),
+              supplement: degreesText(sector.supplement),
+              onChange: (m: 'between' | 'supplement') => setAngleSector(c, a.id, m),
             },
           }
         : {})}
@@ -388,16 +402,19 @@ export function AnnotationPanelBody({
   );
 }
 
+const degreesText = (rad: number) => `${Number(((rad * 180) / Math.PI).toFixed(2))}°`;
+
 /** The size dimension a datum or a frame applies to, in words (ADR-094). */
 function appliesToInfo(
   b: Built,
   a: Annotation,
+  viewId: Id,
 ): { dimension: string; feature?: string; missing?: boolean } | undefined {
   if ((a.kind !== 'datumFeature' && a.kind !== 'geometricTolerance') || !a.appliesTo)
     return undefined;
   const dim = (b.part.annotations ?? []).find((x) => x.id === a.appliesTo);
   if (!dim) return { dimension: '', missing: true };
-  const res = b.main.resolutions.get(dim.id);
+  const res = viewData(b, viewId)?.resolutions.get(dim.id);
   const value = res?.state === 'ok' ? res.value : undefined;
   const n = value !== undefined ? `${Math.round(value * 1000) / 1000} ` : '';
   const what = dim.kind === 'diameter' ? `the Ø${n}diameter` : `the ${n}width`;
@@ -695,6 +712,7 @@ export function SheetPanelBody({ c, b, size }: { c: DrawingController; b: Built;
       }
       evaluateScale={(t) => evalRatio(b, t)}
       onAddSheet={() => void addSheet(c)}
+      sheetContents={(id) => sheetContents(d, id)}
       onRemoveSheet={(id) => void deleteSheet(c, id)}
       template={{ id: tpl.id, version: tpl.version, latest: LATEST_TEMPLATE_VERSION[tpl.id] }}
       onReapplyTemplate={() =>
@@ -740,6 +758,13 @@ export function ExportPanelBody({
         ? { unavailable: 'The model is updating. Export is available in a moment.' }
         : {})}
       attentionCount={b.build.attention.filter((e) => e.severity === 'attention').length}
+      missingCharacters={b.build.sheets.flatMap((s) => {
+        const characters = missingCharacters(
+          s.list.items.flatMap((i) => (i.kind === 'text' ? [i.text] : [])),
+        );
+        const name = b.drawing.sheets.find((x) => x.id === s.sheetId)?.name ?? 'Sheet';
+        return characters.length > 0 ? [{ sheet: name, characters }] : [];
+      })}
       onExport={(format, scope) => void exportDrawing(c, format, scope)}
       onPrint={(scope) => void printDrawing(c, scope)}
       size={size}

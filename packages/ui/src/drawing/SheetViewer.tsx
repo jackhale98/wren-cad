@@ -208,12 +208,20 @@ export function SheetViewer({
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Size>({ w: 0, h: 0 });
   const [view, setView] = useState<View2D>({ k: 1, x: 0, y: 0 });
-  const fit = useMemo(() => (size.w > 0 ? fitView(sheet, size) : null), [sheet, size]);
+  /** The zoom control, and the corner it takes (with its margin): the sheet fits clear of it. */
+  const control = useRef<HTMLDivElement>(null);
+  const [corner, setCorner] = useState<Size>({ w: 0, h: 0 });
+  const fit = useMemo(
+    () => (size.w > 0 ? fitView(sheet, size, 16, corner) : null),
+    [sheet, size, corner],
+  );
   const viewRef = useRef(view);
   viewRef.current = view;
   const fitRef = useRef(fit);
   fitRef.current = fit;
   const fitted = useRef('');
+  /** The fit last applied: the view is still that very object until it is panned or zoomed. */
+  const lastFit = useRef<View2D | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const modelLayer = useRef<SVGGElement>(null);
   const overlayLayer = useRef<SVGGElement>(null);
@@ -227,6 +235,11 @@ export function SheetViewer({
     const measure = () => {
       const r = el.getBoundingClientRect();
       setSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }));
+      const c = control.current?.getBoundingClientRect();
+      if (c && c.width > 0) {
+        const next = { w: r.right - c.left + 8, h: r.bottom - c.top + 8 };
+        setCorner((s) => (s.w === next.w && s.h === next.h ? s : next));
+      }
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -234,11 +247,14 @@ export function SheetViewer({
     return () => ro.disconnect();
   }, []);
 
-  // Fit when the sheet changes, and once the size is known.
+  // Fit when the sheet changes and once the size is known, and follow the viewer's size (the
+  // panels and the sheet tabs arrive after it) for as long as nobody panned or zoomed.
   useEffect(() => {
     if (!fit) return;
     const key = `${fitKey}|${sheet.w}x${sheet.h}`;
-    if (fitted.current === key) return;
+    const untouched = viewRef.current === lastFit.current;
+    lastFit.current = fit;
+    if (fitted.current === key && !untouched) return;
     fitted.current = key;
     setView(fit);
   }, [fit, fitKey, sheet.w, sheet.h]);
@@ -687,7 +703,9 @@ export function SheetViewer({
       </svg>
       {floating?.({ toScreen: conv, box: size })}
       <div
+        ref={control}
         data-viewer-ui
+        data-testid="zoom-control"
         className="absolute right-3 bottom-3 flex items-center gap-1 rounded-panel bg-surface/90 p-1 shadow-pop backdrop-blur"
       >
         <IconButton

@@ -42,7 +42,7 @@ import {
 import { hitTest, type SheetPointer } from '@wren-cad/ui/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
-import { nextDatumLabel, refOf } from './ops-annot';
+import { nextDatumLabel, refAnchors, refOf } from './ops-annot';
 import type { Built } from './pipeline';
 import type { EdgePick } from './state';
 
@@ -52,32 +52,6 @@ const r2 = (v: Vec2): Vec2 => [round3(v[0]), round3(v[1])];
 // ---------------------------------------------------------------------------------------------
 // Faces behind a pick
 // ---------------------------------------------------------------------------------------------
-
-/** Anchors of face refs in the drawing configuration's regen (one modelling-worker query). */
-export async function faceAnchors(
-  c: DrawingController,
-  refs: readonly { ref: EntityRef; annotationKind?: Annotation['kind'] }[],
-): Promise<(AnnotationAnchor | null)[] | null> {
-  const b = c.built();
-  const modeling = c.wb.modeling;
-  if (!b || !modeling?.port.annotationAnchors) return null;
-  const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
-  const cfg = b.drawing.configurationId ?? null;
-  const slot = cfg === host.activeIdOf(part) ? 'main' : host.slotOf(cfg);
-  try {
-    const r = await modeling.port.annotationAnchors(
-      part.id,
-      refs.map((q) => ({
-        ref: q.ref,
-        ...(q.annotationKind ? { annotationKind: q.annotationKind } : {}),
-      })),
-      slot,
-    );
-    return r.ok ? r.value.map((x) => x.anchor) : null;
-  } catch {
-    return null;
-  }
-}
 
 export type SurfacePick =
   | { ok: true; ref: EntityRef; anchor: AnnotationAnchor; view: SolvedView; t: number }
@@ -108,7 +82,7 @@ export async function surfaceOfPick(c: DrawingController, pick: EdgePick): Promi
         'This edge’s name does not say which faces meet there, so no surface can be found for it.',
     };
   const refs = await Promise.all(names.map((n) => refOf(c, n, 'face')));
-  const anchors = await faceAnchors(
+  const anchors = await refAnchors(
     c,
     refs.map((ref) => ({ ref })),
   );
