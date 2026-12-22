@@ -54,6 +54,8 @@ export class EngineCore {
    * cache entry computed while this moved is not kept.
    */
   volatileFailures = 0;
+  /** Imported files that cannot be read, `<format>:<sha256>` → why. */
+  readonly unreadable = new Map<string, KernelError>();
   /** Inputs that crashed the kernel. */
   readonly crashes = new CrashBook();
 
@@ -77,6 +79,7 @@ export class EngineCore {
     this.meshes.clear();
     this.geoMemo.clear();
     this.ownedHandles.clear();
+    this.unreadable.clear();
     this.exactAvailable = true;
   }
 

@@ -23,7 +23,7 @@ import type { EngineCore } from './core';
 import { isEmptyIntersection, sameSolid } from './exec-solids';
 import { boxDiagonal, boxesOverlap, emptyBox, extendBox } from './geometry';
 import { hashKey } from './hash';
-import { hasFreeEdges, kerr } from './helpers';
+import { hasFreeEdges, isVolatile, kerr } from './helpers';
 import {
   compareGeoKey,
   frameMatrix,
@@ -124,15 +124,6 @@ async function rawImport(
   if (cached && cached.format === format) return { ok: true, value: cached };
   const bytes = ctx.attachments[f.source.path];
   const label = f.source.fileName || f.source.path;
-  if (!bytes) {
-    return {
-      ok: false,
-      error: kerr('INVALID_INPUT', 'The imported file is missing from this project', {
-        hint: `Import ${label} again.`,
-        detail: `attachment ${f.source.path} (sha256 ${sha}) was not provided`,
-      }),
-    };
-  }
   // Reading this very file crashed the kernel: never again in this session.
   const crash = core.crashes.refused(importCrashKey(sha));
   if (crash) {
@@ -146,6 +137,19 @@ async function rawImport(
           ...(crash.detail === undefined ? {} : { detail: crash.detail }),
         },
       ),
+    };
+  }
+  // A file the kernel or the mesh reader refused: the same answer without its bytes, which the app
+  // sends only once.
+  const unreadable = core.unreadable.get(`${format}:${sha}`);
+  if (unreadable) return { ok: false, error: unreadable };
+  if (!bytes) {
+    return {
+      ok: false,
+      error: kerr('INVALID_INPUT', 'The imported file is missing from this project', {
+        hint: `Import ${label} again.`,
+        detail: `attachment ${f.source.path} (sha256 ${sha}) was not provided`,
+      }),
     };
   }
   const actual = await sha256Hex(bytes);
@@ -162,24 +166,20 @@ async function rawImport(
       ),
     };
   }
+  const refused = (error: KernelError): Result<RawImport> => {
+    if (!isVolatile(error)) core.unreadable.set(`${format}:${sha}`, error);
+    return { ok: false, error };
+  };
   const raw: RawImport = { sha, format, shapes: [], meshes: [], lastUsed: ctx.pc.tick };
   if (MESH_FORMATS.has(format)) {
     try {
       raw.meshes = importMesh(bytes, f.source.fileName || `import.${format}`).map((x) => x.mesh);
     } catch (e) {
-      return {
-        ok: false,
-        error: kerr(
-          'INVALID_INPUT',
-          e instanceof IoError ? e.message : 'The mesh file could not be read',
-          {
-            detail: String(e),
-          },
-        ),
-      };
+      const message = e instanceof IoError ? e.message : 'The mesh file could not be read';
+      return refused(kerr('INVALID_INPUT', message, { detail: String(e) }));
     }
     if (raw.meshes.length === 0) {
-      return { ok: false, error: kerr('INVALID_INPUT', 'The mesh file contains no triangles') };
+      return refused(kerr('INVALID_INPUT', 'The mesh file contains no triangles'));
     }
   } else {
     // IGES (M3): the kernel sews loose faces; closed shells become solids, open ones stay
@@ -194,13 +194,13 @@ async function rawImport(
           .then((x) => (x.ok ? { ok: true as const, value: { bodies: x.value } } : x));
     if (!r.ok) {
       if (core.crashed()) ctx.crashKey = importCrashKey(sha);
-      return r;
+      return refused(r.error);
     }
     if (r.value.pmi) raw.pmi = r.value.pmi;
     raw.shapes = r.value.bodies.map((b) => b.shape);
     for (const h of raw.shapes) core.ownedHandles.add(h);
     if (raw.shapes.length === 0) {
-      return { ok: false, error: kerr('INVALID_INPUT', 'The file contains no solids') };
+      return refused(kerr('INVALID_INPUT', 'The file contains no solids'));
     }
   }
   if (cached) await core.releaseRaw(cached);

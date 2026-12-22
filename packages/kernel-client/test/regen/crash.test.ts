@@ -404,6 +404,33 @@ describe('regen: an imported shape intersected with several bodies', () => {
   });
 });
 
+describe('regen: a file that cannot be read', () => {
+  it('says why on every regen, though the app sends the file only once', async () => {
+    const api = t.kernel.api();
+    let reads = 0;
+    api.importShapes = async () => {
+      reads++;
+      return { ok: false, error: { code: 'OPERATION_FAILED', message: 'Not a STEP file' } };
+    };
+    const engine = new RegenEngine({ kernel: api, sketchSolver: async () => identitySolver });
+    const bytes = new Uint8Array([1, 2, 3]);
+    const path = 'imports/a.step';
+    const source = { path, format: 'step', sha256: await sha256Hex(bytes), fileName: 'a.step' };
+    const f = { id: fid('IMP'), type: 'import', name: 'a', suppressed: false, source, op: 'new' };
+    const request = {
+      doc: makeDoc({}, [f as Feature], PART),
+      partId: PART,
+      quality: 'coarse' as const,
+    };
+    const first = await engine.regenerate({ ...request, attachments: { [path]: bytes } });
+    const second = await engine.regenerate(request);
+    for (const r of [first, second]) {
+      expect(r.features[0]?.error?.message).toBe('Not a STEP file');
+    }
+    expect(reads).toBe(1);
+  });
+});
+
 describe('regen: the material density', () => {
   it('that does not evaluate is reported on the part, and follows a parameter that does', async () => {
     const withDensity = (density: string) => (d: ReturnType<typeof makeDoc>) => {

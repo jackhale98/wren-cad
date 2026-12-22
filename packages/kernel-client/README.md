@@ -66,7 +66,8 @@ are re-exported from `engine.ts` and `regen/index.ts`. The rest, by responsibili
 | `state.ts` | Internal state: model state, cache entries, walk context, plans |
 | `refs.ts` | Reference resolution against the walk state (PLAN §7.3), plane/axis/point refs, body scopes |
 | `attribution.ts` | `AttentionCause` attribution and field labels |
-| `outputs.ts` | Body and sketch results |
+| `outputs.ts` | Body and sketch results, the part's density |
+| `crashes.ts` | `CrashBook`: inputs that crash the kernel, refused after their second crash |
 | `helpers.ts` | Errors, cache-key definitions, taint scopes, the open-surface guard |
 | `exec-sketch.ts` | Sketches and the linked-entity (projection) pipeline |
 | `exec-solids.ts` | Extrude, revolve, primitive, sweep, loft and their tool solids |
@@ -91,6 +92,18 @@ The engine walks `part.features` up to `rollbackIndex` keeping an ordered **body
 A failing feature is skipped: the state keeps the geometry from before it, so earlier bodies are
 always output. In addition `RegenOutput.ghosts` carries the bodies of the last regen in which every
 feature was ok (only those whose geometry differs now), for the PLAN §9.2 ghost display.
+
+**What is cached.** Only the kernel's answer for the inputs: a success, or an error such as
+`OPERATION_FAILED`. A thrown call, `INTERNAL`, `NOT_INITIALISED` and `transient` outcomes (a missing
+attachment, a solver that did not load) are computed again by the next regen.
+
+**Crashes.** A Wasm trap or a stack overflow leaves the instance unusable with every shape in it.
+`kernel-api.ts` drops it (`crashed()`), and the engine (`recover`) forgets all results and handles,
+loads a fresh instance and starts the regen again. What was running is noted by content key: it gets
+one more try, then it is refused and reported on its feature (a file by its sha256, whichever feature
+imports it). A crash in another output (mass, annotations, preview) leaves that output out, with a
+`RegenOutput.warnings` entry. The slots are empty after a restart, imports included: the worker's
+second `ready` status tells the app, whose regen loop sends every attachment again.
 
 **Sketches** are re-solved with planegcs (`@wren-cad/sketch/core`) from the stored positions with the
 evaluated driving dimensions; a sketch that doesn't solve is an `error` with the solver's conflict

@@ -119,8 +119,16 @@ describe.skipIf(!built).each(['single', 'threaded'] as const)(
         box(LATE, 100, { dx: '5 mm' }),
       ]);
       expect(states(again)).toEqual(['ok', 'error', 'error', 'ok']);
+      // The app sends a file once; without it the feature still says what is wrong with the file.
+      const without = await api.regenerate({
+        doc: makeDoc({}, [box(BASE, 0), importOf()], PART),
+        partId: PART,
+        quality: 'fine',
+      });
+      expect(without.features[1]?.error?.message).toContain('crashed the geometry engine');
       expect(restarts()).toBe(2);
       // Everything still works, exact geometry included.
+      await regen([box(BASE, 0), box(LATE, 100)]);
       const m = await api.measure(PART, { bodyId: `B${LATE}`, kind: 'face', index: 0 });
       expect(m.ok).toBe(true);
       expect((await api.exportPart(PART, 'step')).ok).toBe(true);
