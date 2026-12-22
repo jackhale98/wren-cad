@@ -93,7 +93,7 @@ describe('tolerance parser (one test per form, ADR-090 §2.4)', () => {
     expect(parseTolerance('-0.05/+0.1')).toMatchObject({ ok: false });
   });
   it('limits 10.1/9.95 are stored as deviations from the nominal at entry', () => {
-    expect(parseTolerance('10.1/9.95', { nominal: 10 })).toEqual({
+    expect(parseTolerance('10.10/9.95', { nominal: 10 })).toEqual({
       ok: true,
       tolerance: { kind: 'limits', upper: '0.1 mm', lower: '-0.05 mm' },
     });
@@ -101,7 +101,7 @@ describe('tolerance parser (one test per form, ADR-090 §2.4)', () => {
       nominal: '10 mm',
       tolerance: { kind: 'limits' },
     });
-    expect(parseTolerance('10.1/9.95')).toMatchObject({ ok: false });
+    expect(parseTolerance('10.10/9.95')).toMatchObject({ ok: false });
   });
   it('basic [10] and reference (10)', () => {
     expect(parseTolerance('[10]')).toEqual({
@@ -172,10 +172,10 @@ describe('dimension labels', () => {
   it('formats each tolerance kind', () => {
     expect(label(10, { tolerance: { kind: 'symmetric', value: 0.1 } })).toBe('10 ±0.1');
     expect(label(10, { tolerance: { kind: 'bilateral', upper: 0.1, lower: -0.05 } })).toBe(
-      '10 +0.1/-0.05',
+      '10 +0.10/-0.05',
     );
     expect(label(10, { tolerance: { kind: 'limits', upper: 0.1, lower: -0.05 } })).toBe(
-      '10.1/9.95',
+      '10.10/9.95',
     );
     expect(label(10, { tolerance: { kind: 'basic' } })).toBe('[10]');
     expect(label(10, { tolerance: { kind: 'reference' } })).toBe('(10)');
@@ -200,7 +200,7 @@ describe('dimension labels', () => {
     expect(labelText(fit('symbol'))).toBe('Ø20 H7');
     expect(labelText(fit('symbol', 'g6'))).toBe('Ø20 H7/g6');
     expect(labelText(fit('symbolAndDeviations'))).toBe('Ø20 H7 (+0.021/0)');
-    expect(labelText(fit('limitsAndSymbol'))).toBe('Ø20.021/20 (H7)');
+    expect(labelText(fit('limitsAndSymbol'))).toBe('Ø20.021/20.000 (H7)');
     expect(labelText(fit('symbolAndDeviations', 'g6'))).toContain('H7/g6');
     // At the usual two decimals the deviations and limits still show micrometres: +0.021 is not
     // +0.02, and −0.007 is not −0.01.
@@ -216,8 +216,8 @@ describe('dimension labels', () => {
         }),
       );
     expect(coarse('symbolAndDeviations')).toBe('Ø20 H7 (+0.021/0)');
-    expect(coarse('symbolAndDeviations', 'g6')).toBe('Ø20 H7/g6 (+0.021/0 ; -0.007/-0.02)');
-    expect(coarse('limitsAndSymbol')).toBe('Ø20.021/20 (H7)');
+    expect(coarse('symbolAndDeviations', 'g6')).toBe('Ø20 H7/g6 (+0.021/0 ; -0.007/-0.020)');
+    expect(coarse('limitsAndSymbol')).toBe('Ø20.021/20.000 (H7)');
   });
   it('falls back to the symbol and warns when the table has no entry', () => {
     const l = dimensionLabel({
@@ -251,5 +251,58 @@ describe('dimension labels', () => {
         }),
       ),
     ).toBe('30° ±0.5°');
+  });
+});
+
+describe('a tolerance is printed with the decimals it needs (audit 2.2)', () => {
+  const label = (
+    tolerance: Parameters<typeof dimensionLabel>[0]['tolerance'],
+    over: Partial<Parameters<typeof dimensionLabel>[0]> = {},
+  ) =>
+    labelText(
+      dimensionLabel({
+        value: 20,
+        quantity: 'length',
+        numbers: { ...iso, lengthPrecision: 2 },
+        ...(tolerance ? { tolerance } : {}),
+        ...over,
+      }),
+    );
+  const deg = Math.PI / 180;
+
+  it('never rounds a tolerance away or up', () => {
+    expect(label({ kind: 'symmetric', value: 0.005 })).toBe('20 ±0.005');
+    expect(label({ kind: 'symmetric', value: 0.004 })).toBe('20 ±0.004');
+    expect(label({ kind: 'symmetric', value: 0.1 + 0.2 })).toBe('20 ±0.3');
+    expect(label({ kind: 'symmetric', value: 1 / 300 })).toBe('20 ±0.0033');
+    expect(label({ kind: 'symmetric', value: 0.00001 })).toBe('20 ±0.00001');
+  });
+  it('also when the dimension has its own, lower precision', () => {
+    expect(label({ kind: 'symmetric', value: 0.005 }, { text: { precision: 0 } })).toBe(
+      '20 ±0.005',
+    );
+  });
+  it('a pair has the same decimals, except a plain 0', () => {
+    expect(label({ kind: 'bilateral', upper: 0.1, lower: -0.025 })).toBe('20 +0.100/-0.025');
+    expect(label({ kind: 'bilateral', upper: 0.021, lower: 0 })).toBe('20 +0.021/0');
+    expect(label({ kind: 'limits', upper: 0.025, lower: 0.004 })).toBe('20.025/20.004');
+  });
+  it('kept zeros, a decimal comma, and angles in both forms', () => {
+    const keep = { ...iso, lengthPrecision: 2, trailingZeros: 'keep' as const };
+    expect(label({ kind: 'symmetric', value: 0.1 }, { numbers: keep })).toBe('20.00 ±0.10');
+    expect(label({ kind: 'symmetric', value: 0.005 }, { numbers: { ...iso, decimal: ',' } })).toBe(
+      '20 ±0,005',
+    );
+    const angle = { value: 30 * deg, quantity: 'angle' as const };
+    const whole = { ...iso, anglePrecision: 0 };
+    expect(label({ kind: 'symmetric', value: 0.25 * deg }, { ...angle, numbers: whole })).toBe(
+      '30° ±0.25°',
+    );
+    expect(
+      label(
+        { kind: 'symmetric', value: (0.5 * deg) / 60 },
+        { ...angle, numbers: { ...whole, angleFormat: 'dms' } },
+      ),
+    ).toContain(`30"`);
   });
 });

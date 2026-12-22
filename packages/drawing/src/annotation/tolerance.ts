@@ -8,7 +8,13 @@
  */
 
 import type { DimensionText, Expr, Tolerance } from '@wren-cad/contracts';
-import { formatAngle, formatLength, type NumberStyle } from './numbers';
+import {
+  formatAngle,
+  formatLength,
+  formatPair,
+  formatTolerance,
+  type NumberStyle,
+} from './numbers';
 import type { SymbolId } from './symbols';
 
 /** A deviation pair from ISO 286-2 (mm): ES/EI for holes, es/ei for shafts. */
@@ -116,6 +122,13 @@ export interface DimensionLabelInput {
   quantity: 'length' | 'angle';
   size?: SizeSymbol;
   tolerance?: ToleranceValue;
+  /**
+   * The dimension has a tolerance of this kind that could not be evaluated: `?` stands where its
+   * numbers go, so the label never reads like one without a tolerance.
+   */
+  toleranceUnknown?: Tolerance['kind'];
+  /** What to write for the value instead of the number (a chamfer's `2 × 45°`). */
+  valueText?: string;
   text?: DimensionText;
   numbers: NumberStyle;
   fitDeviations?: FitDeviationLookup;
@@ -139,10 +152,15 @@ const SIZE_RUNS: Record<SizeSymbol, TextRun[]> = {
 export function dimensionLabel(input: DimensionLabelInput): DimensionLabel {
   const { numbers, quantity, value } = input;
   const precision = input.text?.precision;
-  const fmt = (x: number, sign = false) =>
+  const fmt = (x: number) =>
     quantity === 'angle'
-      ? formatAngle(x, numbers, { precision, sign })
-      : formatLength(x, numbers, { precision, sign });
+      ? formatAngle(x, numbers, { precision })
+      : formatLength(x, numbers, { precision });
+  // A tolerance or a limit is never rounded to the size's decimals: it gets all it needs.
+  const pair = (upper: number, lower: number, sign: boolean) => {
+    const [u, l] = formatPair([upper, lower], quantity, numbers, { least: precision, sign });
+    return { upper: u as string, lower: l as string };
+  };
   const main: TextRun[] = [];
   if (input.text?.count && input.count !== undefined && input.count > 1)
     main.push({ kind: 'text', text: `${input.count}× ` });
@@ -163,7 +181,16 @@ export function dimensionLabel(input: DimensionLabelInput): DimensionLabel {
     label.inspection = true;
     label.leadRuns = leadRuns;
   }
-  const valueText = fmt(value);
+  const valueText = input.valueText ?? fmt(value);
+  if (input.toleranceUnknown !== undefined) {
+    const limits = input.toleranceUnknown === 'limits';
+    if (!limits) main.push({ kind: 'text', text: valueText });
+    label.tolerance =
+      input.toleranceUnknown === 'symmetric'
+        ? { kind: 'inline', text: '±?' }
+        : { kind: 'stack', upper: '?', lower: '?' };
+    return label;
+  }
   if (!tol) {
     main.push({ kind: 'text', text: valueText });
     return label;
@@ -171,18 +198,17 @@ export function dimensionLabel(input: DimensionLabelInput): DimensionLabel {
   switch (tol.kind) {
     case 'symmetric':
       main.push({ kind: 'text', text: valueText });
-      label.tolerance = { kind: 'inline', text: `±${fmt(Math.abs(tol.value))}` };
+      label.tolerance = {
+        kind: 'inline',
+        text: `±${formatTolerance(Math.abs(tol.value), quantity, numbers, { least: precision })}`,
+      };
       break;
     case 'bilateral':
       main.push({ kind: 'text', text: valueText });
-      label.tolerance = { kind: 'stack', upper: fmt(tol.upper, true), lower: fmt(tol.lower, true) };
+      label.tolerance = { kind: 'stack', ...pair(tol.upper, tol.lower, true) };
       break;
     case 'limits':
-      label.tolerance = {
-        kind: 'stack',
-        upper: fmt(value + tol.upper),
-        lower: fmt(value + tol.lower),
-      };
+      label.tolerance = { kind: 'stack', ...pair(value + tol.upper, value + tol.lower, false) };
       break;
     case 'basic':
       main.push({ kind: 'text', text: valueText });
@@ -193,12 +219,7 @@ export function dimensionLabel(input: DimensionLabelInput): DimensionLabel {
       label.frame = 'parens';
       break;
     case 'fit': {
-      // ISO 286 deviations are given in micrometres: at the usual two decimals H7 on 20 mm
-      // (+0.021) reads +0.02 and g6's −0.007 reads −0.01. They get at least three decimals.
-      const fine = Math.max(precision ?? numbers.lengthPrecision, 3);
-      const fmtFit = (x: number, sign = false) =>
-        formatLength(x, numbers, { precision: fine, sign });
-      fitLabel(label, value, valueText, tol, fmtFit, input.fitDeviations);
+      fitLabel(label, value, valueText, tol, pair, input.fitDeviations);
       break;
     }
   }
@@ -210,7 +231,7 @@ function fitLabel(
   value: number,
   valueText: string,
   tol: Extract<ToleranceValue, { kind: 'fit' }>,
-  fmt: (x: number, sign?: boolean) => string,
+  pair: (upper: number, lower: number, sign: boolean) => { upper: string; lower: string },
   lookup: FitDeviationLookup | undefined,
 ): void {
   const symbol = [tol.hole, tol.shaft].filter(Boolean).join('/');
@@ -220,7 +241,6 @@ function fitLabel(
   const devs = classes.map((c) => lookup?.(c, value));
   const known = devs.every((d): d is FitDeviation => d !== undefined) && devs.length > 0;
   if (tol.show !== 'symbol' && !known) label.warnings.push('fitDeviationsUnknown');
-  const zeroOr = (x: number) => (Math.abs(x) < 5e-7 ? '0' : fmt(x, true));
 
   if (tol.show === 'symbol' || !known) {
     label.main.push({ kind: 'text', text: valueText });
@@ -235,16 +255,19 @@ function fitLabel(
       label.tolerance = {
         kind: 'stack',
         before: symbol,
-        upper: zeroOr(first.upper),
-        lower: zeroOr(first.lower),
+        ...pair(first.upper, first.lower, true),
         parens: true,
       };
     } else {
       // A pair shows hole over shaft; deviations stay with the symbols (`H7/g6` then each pair).
       const second = dev[1] as FitDeviation;
+      const text = (d: FitDeviation) => {
+        const t = pair(d.upper, d.lower, true);
+        return `${t.upper}/${t.lower}`;
+      };
       label.tolerance = {
         kind: 'inline',
-        text: `${symbol} (${zeroOr(first.upper)}/${zeroOr(first.lower)} ; ${zeroOr(second.upper)}/${zeroOr(second.lower)})`,
+        text: `${symbol} (${text(first)} ; ${text(second)})`,
       };
     }
     return;
@@ -252,8 +275,7 @@ function fitLabel(
   // limitsAndSymbol: a single class shows its limits; a pair shows the hole's (the feature's own).
   label.tolerance = {
     kind: 'stack',
-    upper: fmt(value + first.upper),
-    lower: fmt(value + first.lower),
+    ...pair(value + first.upper, value + first.lower, false),
     after: `(${symbol})`,
   };
 }

@@ -312,6 +312,8 @@ export interface AngularLayoutInput {
   extentA: number;
   extentB: number;
   radius: number;
+  /** Draw the arc the long way round (an angle over 180°). */
+  reflex?: boolean;
   label: TextBlock;
   style: DimensionStyle;
   h: number;
@@ -326,7 +328,7 @@ export function angularLayout(input: AngularLayoutInput): DimensionGeometry {
   let ext0 = input.extentA;
   let ext1 = input.extentB;
   let sweep = wrapAngle(a1 - a0);
-  if (sweep > Math.PI) {
+  if (sweep > Math.PI !== (input.reflex === true)) {
     [a0, a1] = [a1, a0];
     [ext0, ext1] = [ext1, ext0];
     sweep = TAU - sweep;

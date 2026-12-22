@@ -83,6 +83,8 @@ export interface SolveViewsInput {
   drawing: Drawing;
   /** Part 3D bounding box (`ShapeForDrawing.bounds`, ADR-084). */
   bounds: { min: Vec3; max: Vec3 };
+  /** The box of the configuration a view shows, when it is not the drawing's own (audit 2.8). */
+  boundsOf?: (view: DrawingView) => { min: Vec3; max: Vec3 } | undefined;
   evaluate: ExprEvaluator;
   resolveRef?: RefResolver;
 }
@@ -134,6 +136,8 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
   const sheets = new Map(drawing.sheets.map((s) => [s.id, s]));
   const out = new Map<Id, ViewSolution>();
   const visiting = new Set<Id>();
+  /** The box a view is centred on: an aligned view shares its parent's, so features stay in line. */
+  const centredOn = new Map<Id, { min: Vec3; max: Vec3 }>();
 
   const fail = (view: DrawingView, problems: ViewProblem[]): FailedView => {
     const f: FailedView = { view, ok: false, problems };
@@ -264,7 +268,11 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
       return fail(view, problems);
     }
 
-    const pb = projectBounds(frame, input.bounds);
+    const own = input.boundsOf?.(view) ?? input.bounds;
+    const pb = projectBounds(frame, own);
+    const centring =
+      (view.layout.kind === 'free' ? undefined : parent && centredOn.get(parent.view.id)) ?? own;
+    centredOn.set(view.id, centring);
     const bounds =
       clip !== undefined
         ? {
@@ -272,7 +280,7 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
             max: add2(clip.center, [clip.radius, clip.radius]),
           }
         : { min: pb.min, max: pb.max };
-    const center = centerOverride ?? pb.center;
+    const center = centerOverride ?? projectBounds(frame, centring).center;
 
     // Position: free, or aligned with the parent along the projection axis.
     let position: Vec2;

@@ -26,6 +26,7 @@ import type {
   HoleCalloutAnnotation,
   Id,
   LeaderAttach,
+  Tolerance,
   Vec2,
   Vec3,
 } from '@wren-cad/contracts';
@@ -52,7 +53,6 @@ import {
   type Box2,
   dist2,
   dot2,
-  dot3,
   lerp2,
   norm2,
   perp2,
@@ -65,22 +65,23 @@ import {
   dimensionLabel,
   evaluateTolerance,
   type FitDeviationLookup,
+  labelText,
   type SizeSymbol,
   type TextRun,
+  type ToleranceValue,
 } from '../annotation/tolerance';
 import { partToSheet, type SolvedView, viewOutline } from '../view/solve';
 import {
-  anchorDirection,
   attachPoint,
   extremePoint,
   isSurfaceFaceOn,
   projectCircle,
   projectedSegment,
   sheetPoints,
-  spanNormal,
   torusMeridian,
   viewDirection,
 } from './anchors';
+import { angleLegs, angleSector } from './angle';
 import {
   datumTriangleFilled,
   datumTriangleSize,
@@ -101,7 +102,13 @@ export type PlacementIssue =
     }
   | { kind: 'anchorsMissing' }
   | { kind: 'attachTargetMissing'; placementId: Id }
-  | { kind: 'directionMissing' };
+  | { kind: 'directionMissing' }
+  /** Something the annotation states could not be worked out: `?` is drawn for it. */
+  | { kind: 'valueUnknown'; what: string }
+  /** The stated or driving value is not what the model measures (mm or rad). */
+  | { kind: 'valueMismatch'; shown: number; measured: number; quantity: 'length' | 'angle' }
+  /** A fit's deviations are not in the table, so only its symbol is drawn (a warning). */
+  | { kind: 'fitDeviationsUnknown'; fit: string };
 
 export interface PlacedAnnotation {
   placementId: Id;
@@ -256,6 +263,11 @@ export function layoutPlacement(
     });
     b.attention = true;
   }
+  const mismatch = valueMismatch(annotation, res);
+  if (mismatch) {
+    b.issues.push(mismatch);
+    b.attention = true;
+  }
   const out =
     isDimension(annotation) && placement.layout.kind !== 'leader'
       ? dimensionGeometry(placement, annotation, res, ctx, b)
@@ -328,29 +340,83 @@ function anchorsOf(res: AnnotationResolution | undefined): (AnnotationAnchor | n
   return res?.anchors ?? [];
 }
 
+/** mm and rad: below what any drawing prints, above what solving a sketch leaves. */
+const MISMATCH = { length: 1e-4, angle: 1e-5 } as const;
+
+/**
+ * A stated or driving value that is not what the model measures. A hole callout and a chamfer are
+ * their feature's own numbers (a tapped hole's M6 on a Ø5 bore), so they are not compared.
+ */
+function valueMismatch(
+  a: Annotation,
+  res: AnnotationResolution | undefined,
+): Extract<PlacementIssue, { kind: 'valueMismatch' }> | undefined {
+  if (!isDimension(a) || a.kind === 'chamfer' || res?.state !== 'ok') return undefined;
+  const { value, measured } = res;
+  if (value === undefined || measured === undefined) return undefined;
+  const quantity = a.kind === 'angle' ? 'angle' : 'length';
+  // An angle's value picks its sector, so the neighbouring one and the reflex ones agree too.
+  const same =
+    quantity === 'angle'
+      ? [measured, Math.PI - measured, Math.PI + measured, 2 * Math.PI - measured]
+      : [Math.abs(measured)];
+  const shown = quantity === 'angle' ? value : Math.abs(value);
+  const tol = Math.max(MISMATCH[quantity], 1e-6 * Math.abs(shown));
+  if (same.some((m) => Math.abs(m - shown) <= tol)) return undefined;
+  return { kind: 'valueMismatch', shown: value, measured, quantity };
+}
+
+/** Raises "could not be worked out" once per thing. */
+function unknownValue(b: Builder, what: string): void {
+  b.attention = true;
+  if (!b.issues.some((i) => i.kind === 'valueUnknown' && i.what === what))
+    b.issues.push({ kind: 'valueUnknown', what });
+}
+
+/** An annotation's tolerance, evaluated; one that does not evaluate is flagged, never dropped. */
+function toleranceOf(
+  a: { tolerance?: Tolerance },
+  quantity: 'length' | 'angle',
+  ctx: PlacementContext,
+  b: Builder,
+): { tolerance?: ToleranceValue; toleranceUnknown?: Tolerance['kind'] } {
+  if (!a.tolerance) return {};
+  const tolerance = evaluateTolerance(a.tolerance, (e) => ctx.evaluate(e, quantity));
+  if (tolerance) return { tolerance };
+  unknownValue(b, 'its tolerance');
+  return { toleranceUnknown: a.tolerance.kind };
+}
+
 /** The label of a dimension (value only when the resolution is ok). */
 function labelFor(
-  a: DimensionAnnotation | HoleCalloutAnnotation,
+  a: DimensionAnnotation,
   res: AnnotationResolution | undefined,
   ctx: PlacementContext,
+  b: Builder,
   size?: SizeSymbol,
 ): TextBlock {
   const quantity = a.kind === 'angle' ? 'angle' : 'length';
-  const tol = a.tolerance
-    ? evaluateTolerance(a.tolerance, (e) => ctx.evaluate(e, quantity))
-    : undefined;
-  const value = res?.state === 'ok' ? res.value : undefined;
+  const ok = res?.state === 'ok';
+  const value = ok ? res.value : undefined;
   const label = dimensionLabel({
     ...(value !== undefined ? { value } : {}),
     quantity,
     ...(size ? { size } : {}),
-    ...(tol ? { tolerance: tol } : {}),
+    // A chamfer's tolerance is part of its value text.
+    ...(a.kind === 'chamfer'
+      ? { valueText: chamferCallout(a, res, ctx, b) }
+      : toleranceOf(a, quantity, ctx, b)),
     ...(a.text ? { text: a.text } : {}),
-    ...('inspection' in a && a.inspection ? { inspection: true } : {}),
-    ...(res?.state === 'ok' && res.count !== undefined ? { count: res.count } : {}),
+    ...(a.inspection ? { inspection: true } : {}),
+    ...(ok && res.count !== undefined ? { count: res.count } : {}),
     numbers: ctx.style.numbers,
     ...(ctx.fitDeviations ? { fitDeviations: ctx.fitDeviations } : {}),
   });
+  if (label.warnings.length > 0 && a.tolerance?.kind === 'fit')
+    b.issues.push({
+      kind: 'fitDeviationsUnknown',
+      fit: [a.tolerance.hole, a.tolerance.shaft].filter(Boolean).join('/'),
+    });
   return layoutDimensionLabel(label, ctx.style.text.dimension);
 }
 
@@ -483,8 +549,9 @@ function dimensionGeometry(
     const p1 = pick(pts[0] as Vec2[]);
     const p2 = pick(pts[1] as Vec2[]);
     if (Math.abs(dot2(sub2(p2, p1), u)) < 1e-9 && a.kind !== 'ordinate') return notMeasurable();
-    if (a.kind === 'ordinate') return ordinateGeometry(p2, u, across, labelFor(a, res, ctx), ctx);
-    return linearLayout({ p1, p2, dir: u, across, label: labelFor(a, res, ctx), ...common });
+    if (a.kind === 'ordinate')
+      return ordinateGeometry(p2, u, across, labelFor(a, res, ctx, b), ctx);
+    return linearLayout({ p1, p2, dir: u, across, label: labelFor(a, res, ctx, b), ...common });
   }
 
   if (a.kind === 'radius' || a.kind === 'diameter') {
@@ -505,7 +572,7 @@ function dimensionGeometry(
         angle: placement.layout.angle,
         distance: placement.layout.distance,
         kind: 'radius',
-        label: labelFor(a, res, ctx, 'radius'),
+        label: labelFor(a, res, ctx, b, 'radius'),
         style,
         h,
       });
@@ -538,7 +605,7 @@ function dimensionGeometry(
         angle: placement.layout.angle,
         distance: placement.layout.distance,
         kind: a.kind,
-        label: labelFor(a, res, ctx, size),
+        label: labelFor(a, res, ctx, b, size),
         style,
         h,
       });
@@ -550,59 +617,38 @@ function dimensionGeometry(
     const p2 = add2(pc.center, scale2(u, pc.radius));
     const across = dimensionLineAcross(placement, u, [p1, p2], ctx, b);
     if (across === undefined) return null;
-    return linearLayout({ p1, p2, dir: u, across, label: labelFor(a, res, ctx, size), ...common });
+    return linearLayout({
+      p1,
+      p2,
+      dir: u,
+      across,
+      label: labelFor(a, res, ctx, b, size),
+      ...common,
+    });
   }
 
   if (a.kind === 'angle') {
     if (placement.layout.kind !== 'arc') return null;
-    const s0 = anchors[0] ? projectedSegment(v, anchors[0]) : null;
-    const s1 = anchors[1] ? projectedSegment(v, anchors[1]) : null;
-    if (!anchors[0] || !anchors[1]) {
+    const [a0, a1] = anchors;
+    if (!a0 || !a1) {
       b.issues.push({ kind: 'anchorsMissing' });
       return null;
     }
-    if (!s0 || !s1) return notMeasurable();
-    // The angle must lie in the view plane to be seen true.
-    const d0 = anchorDirection(anchors[0]);
-    const d1 = anchorDirection(anchors[1]);
-    if (d0 && d1) {
-      const sn = spanNormal(d0, d1);
-      if (sn && Math.abs(Math.abs(dot3(sn, v.frame.n)) - 1) > 1e-6) return notMeasurable();
-    }
-    const vertex = intersect(s0, s1);
-    if (!vertex) return notMeasurable();
-    const ray = (s: [Vec2, Vec2]) => {
-      const far = dist2(s[0], vertex) > dist2(s[1], vertex) ? s[0] : s[1];
-      return { dir: norm2(sub2(far, vertex)), ext: dist2(far, vertex) };
-    };
-    let r0 = ray(s0);
-    let r1 = ray(s1);
-    // A planar face at `axis` is its normal (M4.1, a draft angle from the neutral face): that leg
-    // runs from where the two edge-on lines meet along the face's projected normal, on the side of
-    // the other leg (the drafted wall's side).
-    const legs = [r0, r1];
-    for (const i of [0, 1] as const) {
-      const an = anchors[i] as AnnotationAnchor;
-      if (a.at?.[i] !== 'axis' || an.kind !== 'plane') continue;
-      const n = viewDirection(v, an.normal);
-      if (!n) return notMeasurable();
-      const other = legs[1 - i] as { dir: Vec2 };
-      legs[i] = { dir: dot2(n, other.dir) < 0 ? scale2(n, -1) : n, ext: 0 };
-    }
-    [r0, r1] = legs as [typeof r0, typeof r1];
-    if (a.measure === 'supplement') r1 = { dir: scale2(r1.dir, -1), ext: 0 };
-    if (placement.layout.opposite) {
-      r0 = { dir: scale2(r0.dir, -1), ext: 0 };
-      r1 = { dir: scale2(r1.dir, -1), ext: 0 };
-    }
+    const found = angleLegs(v, [a0, a1], a.at);
+    if (!found) return notMeasurable();
+    // The sector whose opening is the printed value, so the arc never contradicts the number.
+    const value = res?.state === 'ok' ? res.value : undefined;
+    const sector = angleSector(found.legs, value, a.measure, placement.layout.opposite);
+    const [r0, r1] = sector.legs;
     return angularLayout({
-      vertex,
+      vertex: found.vertex,
       a: r0.dir,
       b: r1.dir,
       extentA: r0.ext,
       extentB: r1.ext,
       radius: placement.layout.radius,
-      label: labelFor(a, res, ctx),
+      ...(sector.reflex ? { reflex: true } : {}),
+      label: labelFor(a, res, ctx, b),
       style,
       h,
       ...(placement.text?.shift !== undefined ? { shift: placement.text.shift } : {}),
@@ -617,7 +663,7 @@ function dimensionGeometry(
     const u = canonical(norm2(sub2(seg[1], seg[0])));
     const across = dimensionLineAcross(placement, u, seg, ctx, b);
     if (across === undefined) return null;
-    const label = layoutLines([[{ kind: 'text', text: chamferCallout(a, res, ctx) }]], [0, 0], h);
+    const label = labelFor(a, res, ctx, b);
     return linearLayout({ p1: seg[0], p2: seg[1], dir: u, across, label, ...common });
   }
   return null;
@@ -626,16 +672,6 @@ function dimensionGeometry(
 function centroid(ps: Vec2[]): Vec2 {
   const s = ps.reduce((acc, p) => add2(acc, p), [0, 0] as Vec2);
   return scale2(s, 1 / Math.max(1, ps.length));
-}
-
-function intersect(a: [Vec2, Vec2], b: [Vec2, Vec2]): Vec2 | null {
-  const d1 = sub2(a[1], a[0]);
-  const d2 = sub2(b[1], b[0]);
-  const den = d1[0] * d2[1] - d1[1] * d2[0];
-  if (Math.abs(den) < 1e-12 * Math.max(1, Math.hypot(...d1) * Math.hypot(...d2))) return null;
-  const w = sub2(b[0], a[0]);
-  const t = (w[0] * d2[1] - w[1] * d2[0]) / den;
-  return add2(a[0], scale2(d1, t));
 }
 
 /** Ordinate: an extension line from the feature to the lane, the value at its end (no arrows). */
@@ -702,14 +738,32 @@ function movePrimLocal(p: Primitive, pt: (q: Vec2) => Vec2, angleDeg: number): P
   }
 }
 
+/** A chamfer's value text, `2 × 45°` or `2 ±0.1 × 45°`; the texts around it are the label's. */
 function chamferCallout(
   a: Extract<Annotation, { kind: 'chamfer' }>,
   res: AnnotationResolution | undefined,
   ctx: PlacementContext,
+  b: Builder,
 ): string {
   if (res?.state !== 'ok') return '?';
+  const { numbers } = ctx.style;
   const data = ctx.features?.chamfer?.(a) ?? { distance: res.value };
-  return `${a.text?.prefix ?? ''}${chamferText(a.form, data, ctx.style.numbers)}`;
+  const second =
+    a.form === 'distanceAngle' ? ('angle' in data ? data.angle : undefined) : undefined;
+  if (data.distance === undefined || (a.form === 'distanceAngle' && second === undefined))
+    unknownValue(b, 'its size');
+  const tol = toleranceOf(a, 'length', ctx, b);
+  const text = { ...(a.text?.precision !== undefined ? { precision: a.text.precision } : {}) };
+  const first = labelText(
+    dimensionLabel({
+      ...(data.distance !== undefined ? { value: data.distance } : {}),
+      quantity: 'length',
+      ...tol,
+      text,
+      numbers,
+    }),
+  );
+  return chamferText(a.form, data, numbers, first);
 }
 
 /** Leader-based annotations: notes, frames, datums, surface finish, hole and chamfer callouts. */
@@ -994,6 +1048,12 @@ function leaderContent(
         h,
       });
       if (f.incomplete) b.attention = true;
+      const zoneKnown =
+        value !== undefined &&
+        (z.perUnit === undefined || pu !== undefined) &&
+        (z.projected === undefined || projected !== undefined) &&
+        (z.unequal === undefined || unequal !== undefined);
+      if (!zoneKnown) unknownValue(b, 'its tolerance zone');
       return { ...f, firstBaseline: (f.height - h) / 2 };
     }
     case 'datumFeature': {
@@ -1013,7 +1073,7 @@ function leaderContent(
           : {}),
       };
       const s = layoutSurfaceFinish(a, values, numbers, h);
-      if (s.attention) b.attention = true;
+      if (s.attention) unknownValue(b, 'one of its values');
       return { ...s, firstBaseline: 0 };
     }
     case 'note':
@@ -1021,24 +1081,27 @@ function leaderContent(
     case 'holeCallout': {
       const data = res?.state === 'ok' ? ctx.features?.hole?.(a) : undefined;
       if (!data) {
+        if (res?.state === 'ok') unknownValue(b, 'the hole’s size');
         b.attention = true;
         return linesBlock([[{ kind: 'text', text: '?' }]], h);
       }
       const withCount = { ...data, count: res?.instances?.length ?? data.count };
-      const tol = a.tolerance ? evaluateTolerance(a.tolerance, ev) : undefined;
-      const lines = holeCalloutLines(
-        { ...withCount, ...(tol ? { tolerance: tol } : {}) },
-        numbers,
-        a.show ?? {},
-      );
+      const show = a.show ?? {};
+      const tol = toleranceOf(a, 'length', ctx, b);
+      if (show.depth !== false) {
+        if (data.depth === 'unknown') unknownValue(b, 'the hole’s depth');
+        if (data.thread?.depth === 'unknown' && show.thread !== false)
+          unknownValue(b, 'the thread’s depth');
+      }
+      const lines = holeCalloutLines({ ...withCount, ...tol }, numbers, show);
       return linesBlock(lines, h);
     }
     case 'chamfer':
-      return linesBlock([[{ kind: 'text', text: chamferCallout(a, res, ctx) }]], h);
+      return { ...labelFor(a, res, ctx, b), firstBaseline: 0 };
     default: {
       // A dimension placed with a leader (flagged by layoutFits): show its label.
       if (isDimension(a)) {
-        const lab = labelFor(a, res, ctx);
+        const lab = labelFor(a, res, ctx, b);
         return { ...lab, firstBaseline: 0 };
       }
       return linesBlock([[{ kind: 'text', text: '?' }]], h);
