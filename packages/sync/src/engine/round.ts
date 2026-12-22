@@ -89,7 +89,19 @@ export interface RoundDeps {
   onProgress?: (phase: SyncPhase, ratio: number | null) => void;
   /** Called with the working copy before sync replaces or deletes any local file (local history). */
   onBeforeOverwrite?: (files: ProjectFiles) => Promise<void> | void;
+  /**
+   * Asked right before local writes and before the push: a reason to stop (the project was closed,
+   * unlinked or deleted here meanwhile), or null to go on. Nothing more is written once it says so.
+   */
+  stopped?: () => string | null;
 }
+
+/**
+ * Deletions are only ever pushed from a working copy that is still a project: without its
+ * manifest, "every file is gone" means the copy itself is gone, not that the user deleted them.
+ */
+export const NO_LOCAL_PROJECT =
+  'This device’s copy of the project is missing, so nothing was deleted from the connected folder. Unlink the project, or open it again from the connected folder.';
 
 export type RoundResult =
   | {
@@ -180,6 +192,8 @@ export async function syncRound(
   // ------------------------------------------------------------ list
   progress('listing', null);
   const local0 = syncableFiles(await store.readFiles());
+  const hadManifest = (state0.bases[MANIFEST_FILE]?.hash ?? NO_BASE) !== NO_BASE;
+  if (hadManifest && !local0.has(MANIFEST_FILE)) return fail('NOT_FOUND', NO_LOCAL_PROJECT);
   let full = state0.cursor === null;
   let expired = false;
   let listed = await provider.list(
@@ -413,6 +427,8 @@ export async function syncRound(
   }
 
   // ------------------------------------------------------------ apply locally
+  const stoppedNow = deps.stopped?.() ?? null;
+  if (stoppedNow !== null) return fail('REMOTE', stoppedNow);
   if (writes.size) {
     const expected = new Map<string, Uint8Array | null>();
     for (const p of writes.keys()) expected.set(p, local0.get(p) ?? null);
@@ -435,6 +451,11 @@ export async function syncRound(
 
   // ------------------------------------------------------------ push
   const local1 = syncableFiles(await store.readFiles());
+  const stopPush = deps.stopped?.() ?? null;
+  if (stopPush !== null) return fail('REMOTE', stopPush);
+  // The working copy lost its manifest during the round (or has bases but no project at all).
+  if (!local1.has(MANIFEST_FILE) && (local0.has(MANIFEST_FILE) || bases.has(MANIFEST_FILE)))
+    return fail('NOT_FOUND', NO_LOCAL_PROJECT);
   for (const [p, b] of local1) localHash.set(p, await hashOf(b));
   for (const p of [...localHash.keys()]) if (!local1.has(p)) localHash.delete(p);
   const dirty = (p: string) => {
