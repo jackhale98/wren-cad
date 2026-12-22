@@ -147,6 +147,13 @@ describe('units & conversion', () => {
   });
 
   it('gives bare numbers the document default unit', () => {
+  it('evaluates a field that expects a pressure (its dimension has a time part)', () => {
+    expect(val('69 GPa', 'pressure')).toBeCloseTo(6.9e7, 0);
+    expect(val('200 N/mm^2', 'pressure')).toBeCloseTo(2e5, 6);
+    expect(engine.evaluate('5 mm', 'pressure', scope()).ok).toBe(false);
+    expect(engine.evaluate('5 kg/mm', 'pressure', scope()).ok).toBe(false);
+  });
+
     expect(val('25', 'length')).toBe(25);
     expect(val('1', 'length', scope({}, 'in'))).toBeCloseTo(25.4, 12);
     expect(val('90', 'angle')).toBeCloseTo(Math.PI / 2, 12);
