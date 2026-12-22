@@ -243,6 +243,9 @@ describe('M3 engine inputs: holes', () => {
 });
 
 describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
+  /** The calls that made the hole's drill solids alone, for a copy. */
+  const toolCallsOf = (k: FakeKernel) =>
+    k.callsFor(HOLE).filter((x) => (x.feature as { op?: string }).op === 'new');
   let t: ReturnType<typeof setup>;
   beforeEach(() => {
     t = setup();
@@ -254,9 +257,10 @@ describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
     const c = lastCall(t.kernel, PAT);
     const toolHandle = c?.inputs.shapes?.[`tool:${HOLE}`];
     expect(toolHandle).toBeDefined();
-    // The tool was built by the hole alone (no target).
-    const toolCalls = t.kernel.callsFor(HOLE).filter((x) => x.inputs.target === undefined);
+    // The tool is the hole's drill alone; it knows the body, to stop short of a ceiling above.
+    const toolCalls = toolCallsOf(t.kernel);
     expect(toolCalls).toHaveLength(1);
+    expect(toolCalls[0]?.inputs.target).toBeDefined();
     expect(c?.inputs.values).toMatchObject({ '/count': 3, '/spacing': 25, [`/ops/${HOLE}`]: 1 });
     close(must(must(c).inputs.frames?.axis).z, [1, 0, 0]);
     // The target is the drilled body.
@@ -270,7 +274,7 @@ describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
 
   it('editing the pattern reuses the cached tool; editing the hole rebuilds it', async () => {
     await t.regen([box(), holeSketch(), hole(), linear()]);
-    const tools = () => t.kernel.callsFor(HOLE).filter((x) => x.inputs.target === undefined).length;
+    const tools = () => toolCallsOf(t.kernel).length;
     expect(tools()).toBe(1);
     const r = await t.regen([box(), holeSketch(), hole(), linear({ count: '4' })]);
     expect(stateOf(r, HOLE)?.cached).toBe(true);
@@ -278,7 +282,7 @@ describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
     expect(tools()).toBe(1);
     await t.regen([box(), holeSketch(), hole({ diameter: '8 mm' }), linear({ count: '4' })]);
     expect(tools()).toBe(2);
-    // A longer box changes the drilled body but not the hole's own inputs: same tool.
+    // A longer box changes the drilled body, which decides how far above the face the tool starts.
     const longer = { ...box(), dx: '120 mm' };
     const r2 = await t.regen([
       longer,
@@ -288,7 +292,7 @@ describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
     ]);
     expect(stateOf(r2, SK)?.cached).toBe(true);
     expect(stateOf(r2, HOLE)?.cached).toBe(false);
-    expect(tools()).toBe(2);
+    expect(tools()).toBe(3);
     // A taller box moves the top face, the sketch on it and so the hole frames: a new tool.
     await t.regen([
       box(BOX, '25 mm'),
@@ -296,7 +300,7 @@ describe('M3 engine inputs: patterns, mirror and the tool-shape cache', () => {
       hole({ diameter: '8 mm' }),
       linear({ count: '4' }),
     ]);
-    expect(tools()).toBe(3);
+    expect(tools()).toBe(4);
   });
 
   it('instance names survive count changes and skips; removed instances need attention', async () => {

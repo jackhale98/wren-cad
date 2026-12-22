@@ -205,8 +205,9 @@ export class FakeKernel {
         return this.result(s, { frame });
       }
       case 'hole': {
+        // `op: 'new'`: the drill solids alone, for copies (the target only limits them).
         const s: FShape =
-          inputs.target === undefined
+          inputs.target === undefined || (feature as { op?: string }).op === 'new'
             ? { faces: [], edges: [], vertices: [], volume: 0 }
             : this.copy(inputs.target);
         const depth = inputs.values['/end/depth'] ?? 10;
