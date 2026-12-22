@@ -10,7 +10,10 @@
  *   primary    :=  number | identifier | identifier '(' args ')' | '(' additive ')'
  *
  * Unit suffixes are ordinary identifiers: `25mm` is `25 * mm`, `2.7 g/cm^3` is `(2.7 * g) / (cm ^ 3)`.
+ * Where only a unit makes sense (`isUnitSlot`) a unit name is the unit, whatever parameters exist.
  */
+
+import { UNITS } from './units';
 
 export type Span = [start: number, end: number];
 
@@ -26,7 +29,8 @@ export class ExprSyntaxError extends Error {
 
 export type Token =
   | { k: 'num'; v: number; s: number; e: number }
-  | { k: 'id'; name: string; s: number; e: number }
+  /** `mark`: written as an inch or foot mark (`"`, `'`), so it can only be the unit. */
+  | { k: 'id'; name: string; s: number; e: number; mark?: true }
   | { k: 'op'; op: '+' | '-' | '*' | '/' | '^' | '(' | ')' | ','; s: number; e: number }
   | { k: 'eof'; s: number; e: number };
 
@@ -69,12 +73,12 @@ export function tokenize(src: string): Token[] {
     }
     // Inch / foot marks are unit suffixes: 25" and 3'.
     if (ch === '"' || ch === '″' || ch === '”') {
-      out.push({ k: 'id', name: 'in', s: i, e: i + 1 });
+      out.push({ k: 'id', name: 'in', s: i, e: i + 1, mark: true });
       i++;
       continue;
     }
     if (ch === "'" || ch === '′' || ch === '’') {
-      out.push({ k: 'id', name: 'ft', s: i, e: i + 1 });
+      out.push({ k: 'id', name: 'ft', s: i, e: i + 1, mark: true });
       i++;
       continue;
     }
@@ -98,6 +102,36 @@ export function tokenize(src: string): Token[] {
   return out;
 }
 
+/** A mass or force unit: the numerator of a compound unit such as `g/cm^3` or `N/mm^2`. */
+const isCompoundNumerator = (t: Token | undefined): boolean =>
+  t?.k === 'id' && (UNITS.get(t.name)?.dim[1] ?? 0) === 1;
+
+/**
+ * Does the identifier at `toks[i]` stand where only a unit makes sense? A unit name there is the
+ * unit even when a parameter has the same name; anywhere else such a parameter wins. The evaluator
+ * and the rename refactor share this rule, so a rename can never change what an expression means.
+ *  - an inch or foot mark: `(1/8)"`;
+ *  - straight after a number: `25mm`, `2 m`;
+ *  - the length under a mass or force that follows a number, with its power: `2.7 g/cm^3`,
+ *    `200 N/mm^2`. (`100 mm / m` stays a division by the parameter `m`.)
+ */
+export function isUnitSlot(toks: readonly Token[], i: number): boolean {
+  const t = toks[i];
+  if (t?.k !== 'id') return false;
+  if (t.mark || toks[i - 1]?.k === 'num') return true;
+  const slash = toks[i - 1];
+  const caret = toks[i + 1];
+  return (
+    slash?.k === 'op' &&
+    slash.op === '/' &&
+    isCompoundNumerator(toks[i - 2]) &&
+    toks[i - 3]?.k === 'num' &&
+    caret?.k === 'op' &&
+    caret.op === '^' &&
+    toks[i + 2]?.k === 'num'
+  );
+}
+
 // ---------------------------------------------------------------------------------------------
 // AST
 // ---------------------------------------------------------------------------------------------
@@ -108,8 +142,10 @@ export type Node =
       t: 'id';
       name: string;
       span: Span;
-      /** Directly follows a number token (`25mm`): a unit is expected, so units win over params. */
+      /** Directly follows a number token (`25mm`): a unit is expected (for messages). */
       afterNumber: boolean;
+      /** Units win over parameters here (`isUnitSlot`). */
+      unitSlot: boolean;
     }
   | { t: 'unary'; op: '-' | '+'; x: Node; span: Span }
   | { t: 'bin'; op: '+' | '-' | '*' | '/' | '^'; a: Node; b: Node; span: Span; implicit: boolean }
@@ -239,6 +275,7 @@ class Parser {
           name: t.name,
           span: [t.s, t.e],
           afterNumber: prev !== undefined && prev.k === 'num',
+          unitSlot: isUnitSlot(this.toks, this.pos - 1),
         };
       }
       case 'op': {
@@ -304,14 +341,29 @@ export function parse(src: string): Node {
   return new Parser(tokenize(src), src).parseAll();
 }
 
+/** An identifier token of an expression. */
+export interface IdentifierSpan {
+  name: string;
+  span: Span;
+  /** Followed by `(`: a function name. */
+  call: boolean;
+  /** Reads as a unit here, never as a parameter of the same name. */
+  unit: boolean;
+}
+
 /** Identifier tokens of an expression (used for rename refactoring). */
-export function identifierSpans(src: string): { name: string; span: Span; call: boolean }[] {
+export function identifierSpans(src: string): IdentifierSpan[] {
   const toks = tokenize(src);
-  const out: { name: string; span: Span; call: boolean }[] = [];
+  const out: IdentifierSpan[] = [];
   toks.forEach((t, i) => {
     if (t.k !== 'id') return;
     const n = toks[i + 1];
-    out.push({ name: t.name, span: [t.s, t.e], call: n?.k === 'op' && n.op === '(' });
+    out.push({
+      name: t.name,
+      span: [t.s, t.e],
+      call: n?.k === 'op' && n.op === '(',
+      unit: UNITS.has(t.name) && isUnitSlot(toks, i),
+    });
   });
   return out;
 }

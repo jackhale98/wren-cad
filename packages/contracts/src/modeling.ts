@@ -223,6 +223,12 @@ export interface RegenResult {
    * has no preview: a result never carries the preview of other values.
    */
   preview?: FeaturePreview;
+  /**
+   * Problems of the part as a whole that no feature status can carry: a material density that does
+   * not evaluate, or an output (mass, reference geometry, annotations) that crashed the kernel and
+   * was left out. The model itself is complete.
+   */
+  warnings?: KernelError[];
 }
 
 /**

@@ -3,9 +3,9 @@
  * Unit table and dimension algebra for the expression engine.
  *
  * Canonical internal units: length mm, angle rad, mass kg, time s. Dimensions are exponent
- * vectors `[length, mass, angle, time]`. The contract's `DimensionVector` is the first three
- * entries; the fourth (time) exists so pressure units (MPa/GPa) used by material properties can
- * be parsed and checked. Everything user-visible in the contract (named dimensions) has time 0.
+ * vectors `[length, mass, angle, time]`, the contract's `DimensionVector`; the time entry exists
+ * so pressure units (MPa/GPa) used by material properties can
+ * be parsed and checked.
  */
 
 import { DIMENSIONS, type NamedDimension } from '@wren-cad/contracts';
@@ -100,13 +100,12 @@ export function dimPow(a: Dim, e: number): Dim {
   return [clean(a[0] * e), clean(a[1] * e), clean(a[2] * e), clean(a[3] * e)];
 }
 
-/** Contract dimension (3-vector) widened with time 0. */
+/** The contract's dimension vector, time included (only `pressure` has one). */
 export function namedDim(name: NamedDimension): Dim {
-  const v = DIMENSIONS[name];
-  return [v[0], v[1], v[2], 0];
+  return DIMENSIONS[name];
 }
 
-/** First three entries, as the contract's `DimensionVector`. */
+/** As the contract's `DimensionVector`. */
 export function toContractDim(d: Dim): readonly [number, number, number, number] {
   return [d[0], d[1], d[2], d[3]];
 }

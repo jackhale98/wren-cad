@@ -19,6 +19,7 @@ export * from './commands';
 export * from './configurations';
 export * from './drawing-hooks';
 export * from './evaluate';
+export * from './expr-sites';
 export * from './expressions';
 export * from './factory';
 export * from './feature-kinds';

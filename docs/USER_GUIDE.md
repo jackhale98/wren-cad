@@ -652,7 +652,10 @@ Parameters are named values you can reuse. They live in the **Params** tab.
 
 - **Add parameter** creates `param1`, `param2`, and so on, with the value 10 mm. Rename it, change
   the expression, or add a description.
-- **Rename a parameter** and every reference to it updates in one undo step.
+- **Rename a parameter** and every reference to it updates in one undo step: features, sketch and drawing
+  dimensions, configurations, and material densities. Units are left alone.
+- **Names.** Letters, digits and `_`, starting with a letter. A name must be free, not a unit (`m`, `mm`,
+  `in`, `g`) and not a built-in name (`sin`, `pi`); the reason shows under the field.
 - **Delete a parameter** that is in use asks you to confirm.
 
 ### Using a parameter in a value
@@ -703,8 +706,9 @@ Bare numbers take the default unit of what they stand for. In a document that us
 degrees, `5` as a length means 5 mm, and `30` as an angle means 30 degrees. Next to a value with a
 unit, a bare number takes that unit: `width + 5` means 5 mm when `width` is in millimetres.
 
-A name is a parameter, unless it comes straight after a number, where it is a unit. So `2 mm` is a
-length, but a parameter named `mm` would be confusing, so avoid that.
+A unit straight after a number is always the unit, so a parameter cannot take a unit's name. A document
+from an earlier version that has such a parameter (`m`, say) still opens and works: `2 m` and
+`2.7 g/cm^3` read as units, `2 * m` as the parameter. Rename it when you can; the units stay as they are.
 
 Document units are millimetres and degrees. The app has no control to change them yet.
 
@@ -716,7 +720,9 @@ With nothing selected, the inspector shows the part: its name, material and mass
 - The **Library** tab has 16 built-in materials, for example structural steel, aluminium 6061-T6,
   stainless steel 304, titanium Ti-6Al-4V, ABS, PLA, PETG and nylon PA12, and oak and pine. Search
   by name or category.
-- The **Custom** tab takes a name and a density expression, for example `1.2 g/cm^3`.
+- The **Custom** tab takes a name and a density expression, for example `1.2 g/cm^3`. If the density
+  stops working later, for example because you deleted a parameter it uses, a message says so, and the part
+  has no mass until you correct it.
 - Choose **Apply material**.
 
 The **Mass properties** section shows volume, surface area, mass and centre of mass. Without a
@@ -812,6 +818,11 @@ STEP file.
 
 Imported faces, edges and corners keep their names from one regeneration to the next, so a fillet
 or a sketch on an imported face stays attached.
+
+A damaged file can crash the geometry engine. The engine restarts by itself, the import says that the
+file could not be read, and the rest of the model stays usable. Export the file again from the other
+program, or try another format. A feature that crashes the engine is reported and left out the same way
+until you change it.
 
 ### Export
 

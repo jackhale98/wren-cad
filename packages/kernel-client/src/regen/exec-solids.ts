@@ -328,7 +328,8 @@ async function runSolid(
     produced = resultsOf(r.value, candidates);
     warnings = r.value.warnings;
   } else if (f.op === 'intersect' && scoped.mode !== 'bodies' && candidates.length > 1) {
-    // Some bbox candidate does not overlap: intersect body by body, skipping empty ones.
+    // Some bbox candidate does not overlap: intersect body by body, skipping those with nothing
+    // in common. A body whose intersection fails is not one of them: the feature fails.
     produced = new Map();
     warnings = [];
     for (const b of candidates) {
@@ -336,6 +337,9 @@ async function runSolid(
       if (one.ok) {
         produced.set(b.id, { shape: one.value.shape, naming: one.value.naming });
         warnings.push(...one.value.warnings);
+      } else if (!isEmptyIntersection(one.error)) {
+        for (const p of produced.values()) await core.releaseHandle(p.shape);
+        return fail(one.error);
       }
     }
     if (produced.size === 0) return fail(r.error);
@@ -370,6 +374,14 @@ async function runSolid(
   }
   return { result: { ok: true, set, remove: [], touched, warnings }, owned };
 }
+
+/**
+ * The kernel's answer for two solids with nothing in common, as opposed to an intersection it
+ * could not compute. The façade gives it no code of its own (whittle_modeling.cpp), so it is told
+ * by its message; crash.golden.test.ts holds the real kernel to it.
+ */
+export const isEmptyIntersection = (e: KernelError): boolean =>
+  e.code === 'OPERATION_FAILED' && e.message === 'The intersection is empty';
 
 /**
  * Same volume and topology counts: the boolean left the body unchanged. Cheap invariants first

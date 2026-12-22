@@ -74,15 +74,26 @@ export function isReservedName(name: string): boolean {
   return CONSTANTS.has(name) || FUNCTIONS.has(name);
 }
 
+/** A unit of the expression language (`m`, `in`, `g`): `7.5 m` is always 7.5 metres. */
+export function isUnitName(name: string): boolean {
+  return UNITS.has(name);
+}
+
 const PARAM_NAME = /^[\p{L}_][\p{L}\p{N}_]*$/u;
 
-/** `undefined` when `name` is a valid parameter name, else a human reason. */
+/**
+ * `undefined` when `name` can be given to a parameter, else a human reason. The one rule for the
+ * store commands, "Make parameter" and the Params table (packages/ui `logic/paramName.ts` mirrors
+ * the word lists; a test keeps them equal). Documents that already hold such a name still open:
+ * this is checked when a name is given, never when a document is read.
+ */
 export function validateParamName(name: string): string | undefined {
   if (name.length === 0) return 'A parameter needs a name';
   if (!PARAM_NAME.test(name)) {
     return `‘${name}’ is not a valid parameter name — use letters, digits and underscores, starting with a letter`;
   }
   if (isReservedName(name)) return `‘${name}’ is reserved for a built-in function or constant`;
+  if (isUnitName(name)) return `‘${name}’ is a unit; pick another name`;
   return undefined;
 }
 
@@ -225,8 +236,9 @@ function evalNode(n: Node, ctx: Ctx, deps: Set<string>): Quantity {
       if (k !== undefined) return { v: k, d: SCALAR };
       const unit = UNITS.get(n.name);
       const isParam = hasOwn(ctx.scope.params, n.name);
-      // `25N` is a unit; a bare `N` (not after a number) prefers a parameter of that name.
-      if (unit && (n.afterNumber || !isParam)) return { v: unit.factor, d: unit.dim };
+      // `25N` is a unit; a bare `N` prefers a parameter of that name (documents from before unit
+      // names were refused can have one).
+      if (unit && (n.unitSlot || !isParam)) return { v: unit.factor, d: unit.dim };
       if (isParam) {
         const r = evalParam(n.name, n.span, ctx);
         for (const x of r.deps) deps.add(x);
@@ -501,4 +513,4 @@ export function formatNumber(x: number): string {
 
 export const expressionEngine = new ExpressionEngineImpl();
 
-export { identifierSpans } from './parser';
+export { type IdentifierSpan, identifierSpans } from './parser';

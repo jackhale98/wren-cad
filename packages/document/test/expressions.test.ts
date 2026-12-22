@@ -9,6 +9,7 @@ import {
   parse,
   suggest,
   tokenize,
+  UNITS,
   validateParamName,
 } from '../src';
 
@@ -144,6 +145,13 @@ describe('units & conversion', () => {
     const mpa = engine.evaluateAny('250 MPa', scope());
     const pa = engine.evaluateAny('250e6 Pa', scope());
     expect(mpa.ok && pa.ok && mpa.value).toBeCloseTo(pa.ok ? pa.value : 0, 3);
+  });
+
+  it('evaluates a field that expects a pressure (its dimension has a time part)', () => {
+    expect(val('69 GPa', 'pressure')).toBeCloseTo(6.9e7, 0);
+    expect(val('200 N/mm^2', 'pressure')).toBeCloseTo(2e5, 6);
+    expect(engine.evaluate('5 mm', 'pressure', scope()).ok).toBe(false);
+    expect(engine.evaluate('5 kg/mm', 'pressure', scope()).ok).toBe(false);
   });
 
   it('gives bare numbers the document default unit', () => {
@@ -340,6 +348,8 @@ describe('parameters', () => {
     expect(validateParamName('sin')).toMatch(/reserved/);
     expect(validateParamName('pi')).toMatch(/reserved/);
     expect(validateParamName('')).toMatch(/needs a name/);
+    for (const u of UNITS.keys())
+      if (/^\p{L}/u.test(u)) expect(validateParamName(u)).toMatch(/is a unit/);
     expect(isReservedName('sqrt')).toBe(true);
     expect(isReservedName('mm')).toBe(false);
   });

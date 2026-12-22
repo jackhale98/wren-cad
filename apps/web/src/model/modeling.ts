@@ -23,7 +23,7 @@ import type {
   ShapeHandle,
   WrenDoc,
 } from '@wren-cad/contracts';
-import type { ExportResult, ImportedPmi } from '@wren-cad/kernel-client';
+import type { ExportResult, ImportedPmi, RegenOutput } from '@wren-cad/kernel-client';
 
 /** The calls the app needs. `Remote<ModelingApi>` (Comlink) and the fake both satisfy it. */
 export type ModelingPort = Pick<
@@ -50,6 +50,24 @@ export type ModelingPort = Pick<
     /** E2E only: stand in for the façade's PMI writer (`KernelLowLevelApi.debugPmiFacade`). */
     debugPmiFacade?(mode: 'off' | 'geometryOnly'): Promise<void>;
   };
+
+/**
+ * The kernel behind a port restarted after a crash: every shape handle and every attachment the
+ * engine had is gone. `engine.ts` says so (`engineRestarted`); regen loops on the port listen. Kept
+ * beside the port, not on it: the real port is a Comlink proxy that answers for any property.
+ */
+const restartListeners = new WeakMap<ModelingPort, Set<() => void>>();
+
+export function onEngineRestart(port: ModelingPort, listener: () => void): () => void {
+  const set = restartListeners.get(port) ?? new Set();
+  restartListeners.set(port, set);
+  set.add(listener);
+  return () => set.delete(listener);
+}
+
+export function engineRestarted(port: ModelingPort): void {
+  for (const fn of [...(restartListeners.get(port) ?? [])]) fn();
+}
 
 export interface RegenOutcome {
   result: RegenResult;
@@ -88,7 +106,11 @@ export interface RegenLoopOptions {
   /** Part to regenerate (M1: the document's first part). */
   partOf?(doc: WrenDoc): Id | null;
   onResult(outcome: RegenOutcome): void;
-  /** The engine threw (worker crashed, bad input). Regeneration continues on the next edit. */
+  /**
+   * The engine threw (worker crashed, bad input), or the part has a problem that no feature can
+   * show (`RegenOutput.warnings`, e.g. a density that does not evaluate; told once, until it
+   * changes). Regeneration continues on the next edit.
+   */
   onError?(error: KernelError): void;
   /**
    * Mass properties for the latest delivered result (ADR-084): the same outcome, with
@@ -216,7 +238,11 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
   let waiters: Array<() => void> = [];
   /** The latest delivered outcome while its bodies still lack mass properties. */
   let massFor: RegenOutcome | null = null;
-  /** Mass properties by shape handle (never reused) and density, pruned to the latest bodies. */
+  /** Engine restarts seen (`onEngineRestart`): whatever was asked before one is out of date. */
+  let restarts = 0;
+  /** Part-level warnings of the latest result, already told. */
+  let told = '';
+  /** Mass properties by shape handle (reused only after a restart) and density, latest bodies. */
   let massMemo = new Map<string, MassProperties>();
   const wantMass = options.onMass !== undefined && port.massProperties !== undefined;
   /** The caller's density, `undefined` when it cannot say (a throwing resolver never breaks a regen). */
@@ -237,12 +263,22 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
     for (const fn of w) fn();
   };
 
+  function tell(result: RegenOutput): void {
+    const warnings = result.warnings ?? [];
+    const now = warnings.map((w) => w.message).join('\n');
+    if (now === told) return;
+    const before = told.split('\n');
+    told = now;
+    for (const w of warnings) if (!before.includes(w.message)) onError?.(w);
+  }
+
   async function run(quality: MeshQuality, doc: WrenDoc): Promise<void> {
     const partId = partOf(doc);
     if (!partId) return;
     busy = true;
     calls++;
     const mySeq = ++seq;
+    const era = restarts;
     try {
       const fresh = (options.attachments?.(doc) ?? []).filter(
         (a) => !sent.has(`${partId}:${a.sha256}`),
@@ -262,8 +298,11 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
         ...(editing ? { preview: { featureId: editing } } : {}),
       });
       if (inline && wantMass && result.totalMs > INLINE_MASS_REGEN_MS) inlineMass = false;
-      for (const a of fresh) sent.add(`${partId}:${a.sha256}`);
       if (disposed) return;
+      // The engine restarted meanwhile: it may have lacked files sent before, so this result may
+      // miss imports. The restart asked for another one (from the engine's cache where it can).
+      if (era !== restarts) return;
+      for (const a of fresh) sent.add(`${partId}:${a.sha256}`);
       const stale =
         mySeq < lastDelivered ||
         result.revision <= (lastRevision.get(result.partId) ?? Number.NEGATIVE_INFINITY) ||
@@ -280,6 +319,7 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
         }
         massMemo = memo;
         onResult(outcome);
+        tell(result);
         massFor = wantMass && outcome.result.bodies.some(lacksMass) ? outcome : null;
       }
     } catch (err) {
@@ -293,6 +333,7 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
   async function runMass(o: RegenOutcome): Promise<void> {
     if (!port.massProperties) return;
     busy = true;
+    const era = restarts;
     try {
       const density = densityOf(o.doc, o.result.partId);
       const memo = new Map<string, MassProperties>();
@@ -308,7 +349,7 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
           continue;
         }
         // A new edit goes first; the rest waits for the next idle moment.
-        if (dirty || disposed) break;
+        if (dirty || disposed || era !== restarts) break;
         const t0 = performance.now();
         // A rejected call (worker gone) counts as a failed fetch: the result still settles.
         const r = await port.massProperties?.(b.shape, density).catch(() => null);
@@ -316,6 +357,8 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
         fetched++;
         if (r?.ok) memo.set(key, r.value);
       }
+      // Handles of before the restart mean nothing now; the next result brings its own.
+      if (era !== restarts) return;
       massMemo = memo;
       if (fetched > 0) inlineMass = spent <= INLINE_MASS_MS;
       if (disposed || dirty || fetched === 0) return;
@@ -372,12 +415,21 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
     settle();
   }
 
+  const request = () => {
+    if (disposed) return;
+    dirty = true;
+    pump();
+  };
+  const unlisten = onEngineRestart(port, () => {
+    restarts++;
+    sent.clear();
+    massMemo = new Map();
+    massFor = null;
+    request();
+  });
+
   return {
-    request() {
-      if (disposed) return;
-      dirty = true;
-      pump();
-    },
+    request,
     whenIdle() {
       if (!busy && !dirty && !finePendingFor && !massFor) return Promise.resolve();
       return new Promise((resolve) => waiters.push(resolve));
@@ -408,6 +460,7 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
     },
     dispose() {
       disposed = true;
+      unlisten();
       cancelFine?.();
       const w = waiters;
       waiters = [];

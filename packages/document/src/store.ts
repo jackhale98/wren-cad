@@ -49,7 +49,25 @@ interface Entry {
 
 type Listener = (doc: WrenDoc, change: { patches: JsonPatchOp[] }) => void;
 
-/** Merges two consecutive entries' ops; collapses pure `replace` runs so drags stay O(1). */
+/**
+ * Is one of these paths inside another (`/a` and `/a/0/x`)? Then the order of the writes matters
+ * and what the inner path means can change between them, so they must not be collapsed by path.
+ */
+function pathsOverlap(ops: readonly JsonPatchOp[]): boolean {
+  const paths = new Set(ops.map((o) => o.path));
+  for (const p of paths) {
+    for (let at = p.lastIndexOf('/'); at >= 0; at = p.lastIndexOf('/', at - 1)) {
+      if (paths.has(p.slice(0, at))) return true;
+      if (at === 0) break;
+    }
+  }
+  return false;
+}
+
+/**
+ * Merges two consecutive entries' ops. Runs of `replace` on separate places collapse to one op per
+ * path, so drags stay O(1); anything else is kept in order.
+ */
 function mergeOps(
   aP: JsonPatchOp[],
   bP: JsonPatchOp[],
@@ -57,7 +75,7 @@ function mergeOps(
   bI: JsonPatchOp[],
 ): { patches: JsonPatchOp[]; inverse: JsonPatchOp[] } {
   const all = [...aP, ...bP, ...aI, ...bI];
-  if (all.every((o) => o.op === 'replace')) {
+  if (all.every((o) => o.op === 'replace') && !pathsOverlap(all)) {
     const fwd = new Map<string, JsonPatchOp>();
     for (const o of [...aP, ...bP]) if (o.op === 'replace') fwd.set(o.path, o);
     const back = new Map<string, JsonPatchOp>();

@@ -26,6 +26,7 @@ import type { EditScope } from '../config/model';
 import type { MoveResult } from '../features/FeatureTree';
 import { defaultFormatValue, type FormatValue } from '../format';
 import { beginParamDrag, getParamDrag, subscribeParamDrag } from '../logic/paramDrag';
+import { validateNewParamName } from '../logic/paramName';
 import { useSpring } from '../motion';
 import { EmptyState } from '../shells/shared';
 
@@ -104,13 +105,13 @@ export interface ParamsTableProps {
   className?: string;
 }
 
-const NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
-function validateName(name: string, id: Id, params: readonly Param[]): string | null {
-  if (!name) return 'Give the parameter a name';
-  if (!NAME_RE.test(name)) return 'Use letters, digits and _, starting with a letter';
-  if (params.some((p) => p.id !== id && p.name === name)) return `“${name}” is already used`;
-  return null;
+/** The rule of "Make parameter". A name the parameter already has is fine (older documents). */
+function validateName(name: string, param: Param, params: readonly Param[]): string | null {
+  if (name === param.name) return null;
+  return validateNewParamName(
+    name,
+    params.filter((p) => p.id !== param.id).map((p) => p.name),
+  );
 }
 
 interface RowProps {
@@ -162,7 +163,7 @@ function ParamRow({
   const spring = useSpring('reject');
   const fmt = formatValue ?? defaultFormatValue;
   const name = nameDraft ?? param.name;
-  const nameError = nameDraft !== null ? validateName(nameDraft, param.id, params) : null;
+  const nameError = nameDraft !== null ? validateName(nameDraft, param, params) : null;
   const result = shown.trim() ? evaluate(shown) : undefined;
   const uses = props.usedBy?.[param.id];
   const used = uses ? uses.length : (usage?.[param.id] ?? 0);
@@ -172,7 +173,7 @@ function ParamRow({
 
   function commitName() {
     if (nameDraft === null) return;
-    const err = validateName(nameDraft, param.id, params);
+    const err = validateName(nameDraft, param, params);
     if (!err && nameDraft !== param.name) onUpdate?.(param.id, { name: nameDraft });
     if (!err) setNameDraft(null);
   }

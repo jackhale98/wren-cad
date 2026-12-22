@@ -20,10 +20,10 @@ import type {
 } from '@wren-cad/contracts';
 import { IoError, importMesh, meshToStl } from '@wren-cad/io';
 import type { EngineCore } from './core';
-import { sameSolid } from './exec-solids';
+import { isEmptyIntersection, sameSolid } from './exec-solids';
 import { boxDiagonal, boxesOverlap, emptyBox, extendBox } from './geometry';
 import { hashKey } from './hash';
-import { hasFreeEdges, kerr } from './helpers';
+import { hasFreeEdges, isVolatile, kerr } from './helpers';
 import {
   compareGeoKey,
   frameMatrix,
@@ -117,6 +117,9 @@ function afterYUp(m: Matrix34): Matrix34 {
   return [a, c, 0 - b, d, e, g, 0 - f, h, i, k, 0 - j, l];
 }
 
+/** `CrashBook` key of reading a file: the same file crashes whichever feature imports it. */
+export const importCrashKey = (sha: string): string => `import:${sha}`;
+
 /** The attachment's raw shapes/meshes: from the per-part cache by sha256, else from the request. */
 async function rawImport(
   core: EngineCore,
@@ -129,6 +132,25 @@ async function rawImport(
   if (cached && cached.format === format) return { ok: true, value: cached };
   const bytes = ctx.attachments[f.source.path];
   const label = f.source.fileName || f.source.path;
+  // Reading this very file crashed the kernel: never again in this session.
+  const crash = core.crashes.refused(importCrashKey(sha));
+  if (crash) {
+    return {
+      ok: false,
+      error: kerr(
+        'OPERATION_FAILED',
+        `${label} could not be read: it crashed the geometry engine`,
+        {
+          hint: 'The file is probably damaged. Export it again from the other program, or use another format.',
+          ...(crash.detail === undefined ? {} : { detail: crash.detail }),
+        },
+      ),
+    };
+  }
+  // A file the kernel or the mesh reader refused: the same answer without its bytes, which the app
+  // sends only once.
+  const unreadable = core.unreadable.get(`${format}:${sha}`);
+  if (unreadable) return { ok: false, error: unreadable };
   if (!bytes) {
     return {
       ok: false,
@@ -152,6 +174,10 @@ async function rawImport(
       ),
     };
   }
+  const refused = (error: KernelError): Result<RawImport> => {
+    if (!isVolatile(error)) core.unreadable.set(`${format}:${sha}`, error);
+    return { ok: false, error };
+  };
   const raw: RawImport = { sha, format, shapes: [], meshes: [], lastUsed: ctx.pc.tick };
   if (MESH_FORMATS.has(format)) {
     try {
@@ -162,19 +188,11 @@ async function rawImport(
         'z', // as in the file; planImport turns Y-up files by their placement
       ).map((x) => x.mesh);
     } catch (e) {
-      return {
-        ok: false,
-        error: kerr(
-          'INVALID_INPUT',
-          e instanceof IoError ? e.message : 'The mesh file could not be read',
-          {
-            detail: String(e),
-          },
-        ),
-      };
+      const message = e instanceof IoError ? e.message : 'The mesh file could not be read';
+      return refused(kerr('INVALID_INPUT', message, { detail: String(e) }));
     }
     if (raw.meshes.length === 0) {
-      return { ok: false, error: kerr('INVALID_INPUT', 'The mesh file contains no triangles') };
+      return refused(kerr('INVALID_INPUT', 'The mesh file contains no triangles'));
     }
   } else {
     // IGES (M3): the kernel sews loose faces; closed shells become solids, open ones stay
@@ -187,12 +205,15 @@ async function rawImport(
       : await core.kernel
           .importShapes(bytes, kind)
           .then((x) => (x.ok ? { ok: true as const, value: { bodies: x.value } } : x));
-    if (!r.ok) return r;
+    if (!r.ok) {
+      if (core.crashed()) ctx.crashKey = importCrashKey(sha);
+      return refused(r.error);
+    }
     if (r.value.pmi) raw.pmi = r.value.pmi;
     raw.shapes = r.value.bodies.map((b) => b.shape);
     for (const h of raw.shapes) core.ownedHandles.add(h);
     if (raw.shapes.length === 0) {
-      return { ok: false, error: kerr('INVALID_INPUT', 'The file contains no solids') };
+      return refused(kerr('INVALID_INPUT', 'The file contains no solids'));
     }
   }
   if (cached) await core.releaseRaw(cached);
@@ -449,13 +470,18 @@ async function runImport(
       ),
     );
   }
-  let firstError: KernelError | null = null;
+  /** Nothing in common with a body (skipped, implicit scope); any other error fails the feature. */
+  let empty: KernelError | null = null;
+  let failure: KernelError | null = null;
   for (const b of targets) {
     const r = await booleanWith(b);
     if (!r.ok) {
-      firstError ??= r.error;
-      if (scoped.mode === 'bodies' || f.op === 'add') break;
-      continue;
+      if (f.op === 'intersect' && scoped.mode !== 'bodies' && isEmptyIntersection(r.error)) {
+        empty ??= r.error;
+        continue;
+      }
+      failure = r.error;
+      break;
     }
     for (const extra of r.value.bodies ?? []) await core.releaseHandle(extra.shape);
     if (
@@ -472,9 +498,10 @@ async function runImport(
     warnings.push(...r.value.warnings);
   }
   await dropTools();
-  if (firstError && (scoped.mode === 'bodies' || f.op === 'add' || set.length === 0)) {
+  if (set.length === 0) failure ??= empty;
+  if (failure) {
     for (const h of owned) await core.releaseHandle(h);
-    return fail(firstError);
+    return fail(failure);
   }
   if (f.op === 'cut' && touched.length === 0) {
     warnings.push(kerr('OPERATION_FAILED', 'The imported shape does not touch any body'));

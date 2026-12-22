@@ -76,6 +76,26 @@ function optionAt(feature: Feature, pointer: string): ConfigurableOption | undef
 }
 
 /**
+ * The feature with only its option overrides applied (cheap; used to find reachable fields).
+ * Goes through the JSON-patch implementation, which refuses `__proto__` and never mutates.
+ */
+export function stageOptions(
+  feature: Feature,
+  fields: Readonly<Record<string, ConfiguredValue>> | undefined,
+): Feature {
+  let cur = feature;
+  for (const [path, value] of Object.entries(fields ?? {})) {
+    if (!CONFIGURABLE_OPTIONS[feature.type]?.some((o) => o.pointer === path)) continue;
+    try {
+      cur = applyPatch(cur, [{ op: existsAt(cur, path) ? 'replace' : 'add', path, value }]).doc;
+    } catch {
+      // An unusable option value is reported by its own validation.
+    }
+  }
+  return cur;
+}
+
+/**
  * Every field of `feature` a configuration may override: its `Expr` fields (not sketch dimensions,
  * not driven dimensions) and the option fields present on it. For the UI.
  */

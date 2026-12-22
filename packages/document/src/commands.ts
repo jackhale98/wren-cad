@@ -25,16 +25,16 @@ import type {
   SketchVisibility,
   WrenDoc,
 } from '@wren-cad/contracts';
-import { annotationExprFields } from './annotation-fields';
 import { type Compiled, err, usedIds } from './command-support';
 import { compileConfigCommand } from './config-commands';
 import { configurationPruneOps } from './configurations';
 import { DRAWING_SUPPORT_MISSING, drawingSupport } from './drawing-hooks';
-import { validateParamName } from './expressions';
-import { exprFields, featureReferences } from './features';
+import { documentExprSites } from './expr-sites';
+import { CONSTANTS, validateParamName } from './expressions';
+import { featureReferences } from './features';
 import { folderOps, foldersAfterPlace, foldersAfterRemove, normalizeFolders } from './folders';
 import { identifierSpans } from './parser';
-import { applyPatch, diff, escapePointerSegment, getAt } from './patch';
+import { applyPatch, diff } from './patch';
 
 export type { Compiled };
 
@@ -46,14 +46,22 @@ function findFeature(part: Part, featureId: string): number {
   return part.features.findIndex((f) => f.id === featureId);
 }
 
-/** Replaces identifier tokens `from` → `to` in an expression (not function names). */
+/**
+ * Replaces references to the parameter `from` by `to`. Function names, constants and unit
+ * positions (`7.5 m`, `2.7 g/cm^3`) are not references, even when `from` is spelled the same.
+ */
 export function renameInExpr(expr: string, from: string, to: string): string {
+  if (CONSTANTS.has(from)) return expr; // a constant always wins over a parameter of its name
   let out = expr;
   try {
     const spans = identifierSpans(expr)
-      .filter((s) => s.name === from && !s.call)
+      .filter((s) => s.name === from && !s.call && !s.unit)
       .reverse();
-    for (const s of spans) out = out.slice(0, s.span[0]) + to + out.slice(s.span[1]);
+    for (const s of spans) {
+      // `2width` → `2e3` would read as a number: keep the two apart.
+      const gap = /^[eE]\d/.test(to) && /[\d.]/.test(expr[s.span[0] - 1] ?? '') ? ' ' : '';
+      out = out.slice(0, s.span[0]) + gap + to + out.slice(s.span[1]);
+    }
   } catch {
     // Unparseable expressions are left alone.
   }
@@ -605,96 +613,14 @@ function compileUpdateParam(
       return err(`A parameter named ‘${cmd.name}’ already exists`);
     }
     ops.push({ op: 'replace', path: `/params/${i}/name`, value: cmd.name });
-    // Rename refactor: references in other parameters and in every feature follow the new name.
-    doc.params.forEach((p, k) => {
-      if (k === i) return;
-      const e = renameInExpr(p.expr, old.name, cmd.name as string);
-      if (e !== p.expr) ops.push({ op: 'replace', path: `/params/${k}/expr`, value: e });
-    });
-    // A self-reference (already an error) follows the rename so the message stays accurate.
-    if (cmd.expr === undefined) {
-      const own = renameInExpr(old.expr, old.name, cmd.name);
-      if (own !== old.expr) ops.push({ op: 'replace', path: `/params/${i}/expr`, value: own });
+    // Rename refactor: every stored expression follows the new name. The parameter's own (a
+    // self-reference, already an error) does too unless this command replaces it.
+    const own = `/params/${i}/expr`;
+    for (const { path, expr } of documentExprSites(doc)) {
+      if (path === own && cmd.expr !== undefined) continue;
+      const value = renameInExpr(expr, old.name, cmd.name);
+      if (value !== expr) ops.push({ op: 'replace', path, value });
     }
-    doc.parts.forEach((part, pi) => {
-      // Configuration overrides that are expressions follow the rename too.
-      (part.configurations ?? []).forEach((c, ci) => {
-        const at = `/parts/${pi}/configurations/${ci}`;
-        for (const [pid, e] of Object.entries(c.params ?? {})) {
-          const r = renameInExpr(e, old.name, cmd.name as string);
-          if (r !== e) {
-            ops.push({
-              op: 'replace',
-              path: `${at}/params/${escapePointerSegment(pid)}`,
-              value: r,
-            });
-          }
-        }
-        for (const [fid, ov] of Object.entries(c.features ?? {})) {
-          const feature = part.features.find((f) => f.id === fid);
-          if (!feature) continue;
-          const exprPointers = new Set(exprFields(feature).map((x) => x.pointer));
-          for (const [path, v] of Object.entries(ov.fields ?? {})) {
-            if (typeof v !== 'string' || !exprPointers.has(path)) continue;
-            const r = renameInExpr(v, old.name, cmd.name as string);
-            if (r !== v) {
-              ops.push({
-                op: 'replace',
-                path: `${at}/features/${escapePointerSegment(fid)}/fields/${escapePointerSegment(path)}`,
-                value: r,
-              });
-            }
-          }
-        }
-      });
-      // M4: annotation expression fields and their configuration overrides follow the rename.
-      (part.configurations ?? []).forEach((c, ci) => {
-        for (const [aid, ov] of Object.entries(c.annotations ?? {})) {
-          const annotation = part.annotations?.find((a) => a.id === aid);
-          if (!annotation) continue;
-          const exprPointers = new Set(annotationExprFields(annotation).map((x) => x.pointer));
-          for (const [path, v] of Object.entries(ov.fields ?? {})) {
-            if (typeof v !== 'string' || !exprPointers.has(path)) continue;
-            const r = renameInExpr(v, old.name, cmd.name as string);
-            if (r !== v) {
-              ops.push({
-                op: 'replace',
-                path: `/parts/${pi}/configurations/${ci}/annotations/${escapePointerSegment(aid)}/fields/${escapePointerSegment(path)}`,
-                value: r,
-              });
-            }
-          }
-        }
-      });
-      (part.annotations ?? []).forEach((a, ai) => {
-        for (const field of annotationExprFields(a)) {
-          const cur = getAt(a, field.pointer);
-          if (typeof cur !== 'string') continue;
-          const e = renameInExpr(cur, old.name, cmd.name as string);
-          if (e !== cur) {
-            ops.push({
-              op: 'replace',
-              path: `/parts/${pi}/annotations/${ai}${field.pointer}`,
-              value: e,
-            });
-          }
-        }
-      });
-      part.features.forEach((f, fi) => {
-        for (const field of exprFields(f)) {
-          const cur = getAt(f, field.pointer);
-          if (typeof cur !== 'string') continue;
-          const e = renameInExpr(cur, old.name, cmd.name as string);
-          if (e !== cur) {
-            ops.push({
-              op: 'replace',
-              path: `/parts/${pi}/features/${fi}${field.pointer}`,
-              value: e,
-            });
-          }
-        }
-      });
-    });
   }
   if (cmd.expr !== undefined && cmd.expr !== old.expr) {
     ops.push({ op: 'replace', path: `/params/${i}/expr`, value: cmd.expr });

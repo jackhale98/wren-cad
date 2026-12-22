@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { Command, Feature, JsonPatchOp, Part, WrenDoc } from '@wren-cad/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { createDocumentStore, newDoc, newPart, type StoreOptions, validateDoc } from '../src';
+import {
+  createDocumentStore,
+  expressionEngine,
+  exprFields,
+  getAt,
+  newDoc,
+  newPart,
+  renameInExpr,
+  type StoreOptions,
+  scopeOf,
+  validateDoc,
+} from '../src';
 import { box, extrude, fillet, id, sampleDoc, sketch } from './fixtures';
 
 function setup(opts: StoreOptions = {}) {
@@ -533,6 +544,74 @@ describe('moveFeature dependency checks', () => {
   });
 });
 
+describe('copied features are references', () => {
+  const pattern = (n: number, source: number): Feature =>
+    ({
+      id: id(n),
+      name: `Pattern ${n}`,
+      suppressed: false,
+      type: 'linearPattern',
+      source: { kind: 'features', features: [id(source)] },
+      direction: { name: 'origin:X', kind: 'edge' },
+      reverse: false,
+      count: '3',
+      spacing: '10mm',
+    }) as Feature;
+  const mirror = (n: number, source: number): Feature =>
+    ({
+      id: id(n),
+      name: `Mirror ${n}`,
+      suppressed: false,
+      type: 'mirror',
+      source: { kind: 'features', features: [id(source)] },
+      plane: { name: 'origin:XY', kind: 'face' },
+    }) as Feature;
+
+  it.each([
+    ['pattern', pattern],
+    ['mirror', mirror],
+  ])('a %s cannot move above the feature it copies, nor that feature below it', (_n, make) => {
+    const { store } = setup();
+    must(add(store, box(10)));
+    must(add(store, box(11)));
+    must(add(store, make(12, 11)));
+    const up = store.apply({ kind: 'moveFeature', partId: pid, featureId: id(12), toIndex: 0 });
+    expect(up.ok).toBe(false);
+    const down = store.apply({ kind: 'moveFeature', partId: pid, featureId: id(11), toIndex: 2 });
+    expect(down.ok).toBe(false);
+    expect(part(store).features.map((f) => f.id)).toEqual([id(10), id(11), id(12)]);
+    // An unrelated feature still moves freely.
+    must(store.apply({ kind: 'moveFeature', partId: pid, featureId: id(10), toIndex: 2 }));
+  });
+});
+
+describe('coalesced writes to nested paths', () => {
+  it('keep their order: undo and redo land on the exact documents', () => {
+    const { store } = setup();
+    must(add(store, sketch(11)));
+    must(add(store, extrude(12, 11, { end: { kind: 'blind', depth: '1mm' } })));
+    const d0 = store.getDoc();
+    const patch = (path: string, value: unknown) =>
+      must(
+        store.apply(
+          { kind: 'patch', ops: [{ op: 'replace', path: `/parts/0/features/1${path}`, value }] },
+          { coalesceKey: 'k' },
+        ),
+      );
+    patch('/end', { kind: 'blind', depth: '2mm' });
+    patch('/end/depth', '3mm');
+    patch('/end', { kind: 'blind', depth: '4mm' });
+    const d1 = store.getDoc();
+    expect(store.undo()).toBe(true);
+    expect(store.getDoc().parts).toEqual(d0.parts);
+    expect(store.redo()).toBe(true);
+    expect(store.getDoc().parts).toEqual(d1.parts);
+    // One undo step throughout.
+    store.undo();
+    expect(store.getDoc().parts).toEqual(d0.parts);
+  });
+});
+
 describe('parameters', () => {
   it('adds, updates and removes with validation', () => {
     const { store } = setup();
@@ -580,6 +659,75 @@ describe('parameters', () => {
     store.undo();
     expect(store.getDoc().params[1]?.expr).toBe('width / 2 + widthx');
     expect(store.getDoc().params[0]?.name).toBe('width');
+  });
+
+  it('refuses unit names and reserved words, when adding and when renaming', () => {
+    const { store } = setup();
+    must(store.apply({ kind: 'addParam', param: { id: id(50), name: 'thickness', expr: '2' } }));
+    must(add(store, box(11, { dx: '7.5 thickness' })));
+    const before = store.getDoc();
+    for (const name of ['m', 'mm', 'in', 'g', 's', 'N', 'MPa', 'deg']) {
+      const error = `‘${name}’ is a unit; pick another name`;
+      expect(store.apply({ kind: 'updateParam', paramId: id(50), name })).toEqual({
+        ok: false,
+        error,
+      });
+      expect(store.apply({ kind: 'addParam', param: { id: id(51), name, expr: '1' } })).toEqual({
+        ok: false,
+        error,
+      });
+    }
+    for (const name of ['pi', 'sqrt', 'max'])
+      expect(store.apply({ kind: 'updateParam', paramId: id(50), name }).ok).toBe(false);
+    expect(store.getDoc()).toBe(before);
+  });
+
+  it('opens a document whose parameter has a unit name; renaming it away leaves units alone', () => {
+    const { store } = setup();
+    const doc = structuredClone(store.getDoc());
+    doc.params = [
+      { id: id(50), name: 'm', expr: '3mm' },
+      { id: id(51), name: 'cm', expr: 'm' },
+    ];
+    (doc.parts[0] as Part).features = [
+      box(11, { dx: 'm + 2 m', dy: '2 * m', dz: '100 mm * m / m' }),
+      box(12, { dx: '2cm', dy: '3 * cm', dz: 'cm' }),
+    ];
+    (doc.parts[0] as Part).material = { name: 'Al', density: '2.7 g/cm^3' };
+    must(store.load(doc));
+    // Edits that do not touch the name still work.
+    must(store.apply({ kind: 'updateParam', paramId: id(50), expr: '4mm', name: 'm' }));
+    const values = () => {
+      const d = store.getDoc();
+      const scope = scopeOf(d);
+      return [
+        ...part(store).features.flatMap((f) =>
+          exprFields(f).map((x) =>
+            expressionEngine.evaluate(getAt(f, x.pointer) as string, 'length', scope),
+          ),
+        ),
+        expressionEngine.evaluate(part(store).material?.density ?? '', 'density', scope),
+      ].map((r) => (r.ok ? r.value : r.error.message));
+    };
+    const before = values();
+    must(store.apply({ kind: 'updateParam', paramId: id(50), name: 'wall' }));
+    must(store.apply({ kind: 'updateParam', paramId: id(51), name: 'rib' }));
+    expect(store.getDoc().params[1]?.expr).toBe('wall');
+    expect(part(store).features[0]).toMatchObject({
+      dx: 'wall + 2 m',
+      dy: '2 * wall',
+      dz: '100 mm * wall / wall',
+    });
+    expect(part(store).features[1]).toMatchObject({ dx: '2cm', dy: '3 * rib', dz: 'rib' });
+    expect(part(store).material?.density).toBe('2.7 g/cm^3');
+    expect(values()).toEqual(before);
+    expect(before.every((v) => typeof v === 'number')).toBe(true);
+  });
+
+  it('a rename never joins a number and the new name into another number', () => {
+    expect(renameInExpr('2width + width', 'width', 'e3')).toBe('2 e3 + e3');
+    expect(renameInExpr('2width', 'width', 'w')).toBe('2w');
+    expect(renameInExpr('pi * 2', 'pi', 'x')).toBe('pi * 2');
   });
 
   it('refuses renames that collide', () => {

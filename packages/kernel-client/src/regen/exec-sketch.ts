@@ -13,6 +13,7 @@ import type {
   SketchConstraint,
   SketchEntity,
   SketchFeature,
+  SketchSolveResult,
   UnresolvedRef,
   Vec2,
   Vec3,
@@ -84,8 +85,19 @@ export async function planSketch(
       key,
       involved,
       run: async () => {
-        core.solver ??= await core.solverLoader();
-        const solved = core.solver.solve({ entities, constraints, values: solveValues });
+        const solver = await core.loadSolver();
+        if (!solver.ok) return { result: solver, owned: [], transient: true };
+        let solved: SketchSolveResult;
+        try {
+          solved = solver.value.solve({ entities, constraints, values: solveValues });
+        } catch (e) {
+          core.dropSolver();
+          const error = kerr('INTERNAL', 'The sketch solver stopped on this sketch', {
+            hint: 'Undo the last change to the sketch, or change a dimension.',
+            detail: String(e),
+          });
+          return { result: { ok: false, error }, owned: [], transient: true };
+        }
         if (solved.status !== 'solved') {
           const c = solved.conflicts[0];
           const error =

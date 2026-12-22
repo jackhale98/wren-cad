@@ -1,7 +1,8 @@
 /**
  * Services shared by the engine and the feature executors: the kernel, the lazily loaded
  * sketch solver, linked-entity re-projection and the per-handle caches (fingerprints, mass
- * properties, meshes, probed geometry), which are dropped when a handle is released.
+ * properties, meshes, probed geometry), which are dropped when a handle is released, and what is
+ * known about inputs that crash the kernel.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -10,6 +11,7 @@ import type {
   Feature,
   FeatureInputs,
   FeatureResult,
+  KernelError,
   MassProperties,
   MeshBuffers,
   MeshQuality,
@@ -18,7 +20,9 @@ import type {
   ShapeHandle,
 } from '@wren-cad/contracts';
 import type { ShapeBounds, SubShapeGeometry } from '../kernel-api';
+import { CrashBook } from './crashes';
 import { edgeCircle, edgeEndpoints, edgeLine, faceAxis, type GeoQuery } from './datums';
+import { isVolatile } from './helpers';
 import { type ReprojectLinked, reprojectLinkedFallback } from './linked';
 import type { CacheEntry, RawImport } from './state';
 import {
@@ -31,7 +35,7 @@ import {
 export class EngineCore {
   readonly kernel: RegenEngineDeps['kernel'];
   readonly solverLoader: RegenEngineDeps['sketchSolver'];
-  solver: SketchSolve | null = null;
+  private solver: SketchSolve | null = null;
   readonly reproject: ReprojectLinked;
   /** Per-handle memo of probed geometry (lines, circles, axes, end points); dropped on release. */
   private readonly geoMemo = new Map<string, unknown>();
@@ -45,6 +49,15 @@ export class EngineCore {
   readonly ownedHandles = new Set<ShapeHandle>();
   /** False once the kernel reported it has no `subShapeGeometry` entry (a build before M4). */
   private exactAvailable = true;
+  /**
+   * Kernel calls that failed for a reason outside their inputs (`isVolatile`), counted. A memo or
+   * cache entry computed while this moved is not kept.
+   */
+  volatileFailures = 0;
+  /** Imported files that cannot be read, `<format>:<sha256>` → why. */
+  readonly unreadable = new Map<string, KernelError>();
+  /** Inputs that crashed the kernel. */
+  readonly crashes = new CrashBook();
 
   constructor(deps: RegenEngineDeps) {
     this.kernel = deps.kernel;
@@ -53,11 +66,63 @@ export class EngineCore {
     this.quality = { ...MESH_QUALITY, ...deps.options?.meshQuality };
   }
 
+  /** The kernel instance is gone (crash); nothing it returned can be used any more. */
+  crashed(): KernelError | null {
+    return this.kernel.crashed?.() ?? null;
+  }
+
+  /** Forgets everything that belongs to a kernel instance that is gone. Releases nothing. */
+  reset(): void {
+    this.fps.clear();
+    this.mass.clear();
+    this.bounds.clear();
+    this.meshes.clear();
+    this.geoMemo.clear();
+    this.ownedHandles.clear();
+    this.unreadable.clear();
+    this.exactAvailable = true;
+  }
+
+  /**
+   * The sketch solver, loaded on first use. A load that fails is an error of this call only: the
+   * next sketch that needs the solver loads it again.
+   */
+  async loadSolver(): Promise<Result<SketchSolve>> {
+    try {
+      this.solver ??= await this.solverLoader();
+      return { ok: true, value: this.solver };
+    } catch (e) {
+      this.volatileFailures++;
+      return {
+        ok: false,
+        error: {
+          code: 'NOT_INITIALISED',
+          message: 'The sketch solver could not be loaded',
+          hint: 'It is loaded again with your next edit. If this stays, check your connection and reload Wren.',
+          detail: String(e),
+        },
+      };
+    }
+  }
+
+  /** The solver threw: its Wasm instance cannot be trusted, the next sketch loads a fresh one. */
+  dropSolver(): void {
+    this.solver = null;
+    this.volatileFailures++;
+  }
+
+  /** Counts a failure that says nothing about the inputs; true when `r` may be remembered. */
+  private settled(r: Result<unknown>): boolean {
+    if (r.ok || !isVolatile(r.error)) return true;
+    this.volatileFailures++;
+    return false;
+  }
+
   async fingerprints(shape: ShapeHandle): Promise<ShapeFingerprints | null> {
     if (this.fps.has(shape)) return this.fps.get(shape) ?? null;
     const r = await this.kernel.fingerprints(shape);
     const v = r.ok ? r.value : null;
-    this.fps.set(shape, v);
+    if (this.settled(r)) this.fps.set(shape, v);
     return v;
   }
 
@@ -66,7 +131,7 @@ export class EngineCore {
     if (this.mass.has(k)) return this.mass.get(k) ?? null;
     const r = await this.kernel.massProperties(shape, density);
     const v = r.ok ? r.value : null;
-    this.mass.set(k, v);
+    if (this.settled(r)) this.mass.set(k, v);
     return v;
   }
 
@@ -80,14 +145,16 @@ export class EngineCore {
     if (cached !== undefined) return cached;
     const known = this.mass.get(`${shape}|0`);
     let v: ShapeBounds | null;
+    const before = this.volatileFailures;
     if (known) v = known;
     else if (this.kernel.bounds) {
       const r = await this.kernel.bounds(shape);
+      this.settled(r);
       v = r.ok ? r.value : null;
     } else {
       v = await this.massOf(shape);
     }
-    this.bounds.set(shape, v);
+    if (before === this.volatileFailures) this.bounds.set(shape, v);
     return v;
   }
 
@@ -113,7 +180,10 @@ export class EngineCore {
         ? { ...q, linearDeflection: q.linearDeflection * extent, relative: false }
         : { ...q, relative: true },
     );
-    if (!r.ok) return null;
+    if (!r.ok) {
+      this.settled(r);
+      return null;
+    }
     this.meshes.set(k, r.value);
     return r.value;
   }
@@ -149,14 +219,20 @@ export class EngineCore {
    * document names: the M1 translation of imported names, `F<id>:face:unnamed` → `F<id>:face`,
    * went with the kernel `import` feature, which names imported faces `F<id>:face#k` itself.)
    */
-  exec(feature: Feature, inputs: FeatureInputs): Promise<Result<FeatureResult>> {
-    return this.kernel.execFeature(feature, inputs);
+  async exec(feature: Feature, inputs: FeatureInputs): Promise<Result<FeatureResult>> {
+    const r = await this.kernel.execFeature(feature, inputs);
+    this.settled(r);
+    return r;
   }
 
   geo(): GeoQuery {
     return {
       fingerprints: (shape) => this.fingerprints(shape),
-      measure: (a, b) => this.kernel.measureShapes(a, b),
+      measure: async (a, b) => {
+        const r = await this.kernel.measureShapes(a, b);
+        this.settled(r);
+        return r;
+      },
     };
   }
 
@@ -164,8 +240,9 @@ export class EngineCore {
   async memo<T>(shape: ShapeHandle, what: string, fn: () => Promise<T>): Promise<T> {
     const k = `${shape}|${what}`;
     if (this.geoMemo.has(k)) return this.geoMemo.get(k) as T;
+    const before = this.volatileFailures;
     const v = await fn();
-    this.geoMemo.set(k, v);
+    if (before === this.volatileFailures) this.geoMemo.set(k, v);
     return v;
   }
 
@@ -183,6 +260,7 @@ export class EngineCore {
     if (!call || !this.exactAvailable) return null;
     return this.memo(t.shape, `exact:${t.kind}:${t.index}`, async () => {
       const r = await call.call(this.kernel, t.shape, t.kind, t.index);
+      this.settled(r);
       if (r.ok) return r.value;
       if (r.error.code === 'UNSUPPORTED_FEATURE' && r.error.detail === 'subShapeGeometry') {
         this.exactAvailable = false;

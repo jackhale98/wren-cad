@@ -12,7 +12,7 @@ import { mark } from '../app/timing';
 import { getDiagnostics } from '../platform/diagnostics';
 import { reportKernelVariant, whenIsolationSettled } from '../platform/runtime-state';
 import { regenBudgetFor } from '../platform/tier-policy';
-import { createModeling, type Modeling, type ModelingPort } from './modeling';
+import { createModeling, engineRestarted, type Modeling, type ModelingPort } from './modeling';
 
 /** The kernel worker exposes `ModelingApi` (regenerate, refFor, …). */
 export const REAL_ENGINE_AVAILABLE = true;
@@ -31,6 +31,18 @@ export interface EngineBoot {
   modeling: Promise<Modeling>;
   kind: EngineKind;
   dispose(): void;
+}
+
+/**
+ * Calls `restarted` each time the kernel becomes ready again. The worker restarts a crashed kernel
+ * by itself, which shows here as a further `ready`. Call once the kernel is ready.
+ */
+export function watchRestarts(status: KernelClient['status'], restarted: () => void): () => void {
+  let first = true; // subscribing replays the current status
+  return status.subscribe((s) => {
+    if (s.state === 'ready' && !first) restarted();
+    first = false;
+  });
 }
 
 /**
@@ -68,6 +80,7 @@ export function bootEngine(onStatus: (status: KernelStatus) => void): EngineBoot
       // The real engine: the kernel worker's Comlink surface is `Remote<ModelingWorkerApi>`.
       port = client.api;
     }
+    watchRestarts(client.status, () => engineRestarted(port));
     return createModeling(port);
   })();
 

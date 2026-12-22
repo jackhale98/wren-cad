@@ -22,15 +22,15 @@ import type {
 import { annotationExprFields, annotationOptionAt, describeAnnotation } from './annotation-fields';
 import type { Compiled } from './commands';
 import {
-  CONFIGURABLE_OPTIONS,
   configurableFields,
   isConfiguredValue,
   pruneConfiguration,
+  stageOptions,
 } from './configurations';
 import { scopeOf } from './evaluate';
 import { expressionEngine } from './expressions';
 import { tryResolveDensity } from './materials';
-import { applyPatch, diff, existsAt } from './patch';
+import { diff, existsAt } from './patch';
 
 export type ConfigCommand = Extract<
   Command,
@@ -530,26 +530,6 @@ function validateValue(
     default:
       return undefined;
   }
-}
-
-/**
- * The feature with only its option overrides applied (cheap; used to find reachable fields).
- * Goes through the JSON-patch implementation, which refuses `__proto__` and never mutates.
- */
-function stageOptions(
-  feature: Feature,
-  fields: Record<string, ConfiguredValue> | undefined,
-): Feature {
-  let cur = feature;
-  for (const [path, value] of Object.entries(fields ?? {})) {
-    if (!CONFIGURABLE_OPTIONS[feature.type]?.some((o) => o.pointer === path)) continue;
-    try {
-      cur = applyPatch(cur, [{ op: existsAt(cur, path) ? 'replace' : 'add', path, value }]).doc;
-    } catch {
-      // An unusable option value is reported by its own validation.
-    }
-  }
-  return cur;
 }
 
 // ---------------------------------------------------------------------------------------------

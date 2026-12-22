@@ -70,6 +70,15 @@ export function paramUsage(doc: Pick<WrenDoc, 'params' | 'parts'>): Record<Id, P
         }
       }
     }
+    // The material's density is part data too.
+    for (const name of paramRefs(part.material?.density ?? '', names)) {
+      add(name, {
+        key: `${part.id}:density`,
+        kind: 'feature',
+        label: `${part.name}: ${part.material?.name || 'material'}`,
+        detail: 'density',
+      });
+    }
     // M4: annotations are part data, so their expressions are listed under the part (the entry
     // names the annotation, and has no feature to jump to).
     for (const a of part.annotations ?? []) {
