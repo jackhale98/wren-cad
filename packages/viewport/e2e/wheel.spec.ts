@@ -59,6 +59,49 @@ const surface = (page: Page, x: number, y: number) =>
     [x, y],
   );
 
+test('a notch right after a view change zooms: the last hundredth of a millimetre of the move does not swallow it', async ({
+  page,
+}) => {
+  await open(page, '?backend=webgl2');
+  await settle(page);
+  // Every frame of the tail is tried: the camera is reported at rest within 0.01 mm of its goal, and
+  // eases on for a while after that.
+  const ratios = await page.evaluate(async () => {
+    const v = window.__viewport!.viewport;
+    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+    const r = canvas.getBoundingClientRect();
+    const frames = async (n: number) => {
+      for (let i = 0; i < n; i++) await new Promise((ok) => requestAnimationFrame(ok));
+    };
+    const still = async () => {
+      while (v.isCameraMoving()) await frames(1);
+    };
+    const out: number[] = [];
+    for (const wait of [0, 1, 2, 4, 8, 16]) {
+      v.setView(out.length % 2 ? 'front' : 'iso', true);
+      await frames(1);
+      await still();
+      await frames(wait);
+      const before = v.getCameraState().distance;
+      canvas.dispatchEvent(
+        new WheelEvent('wheel', {
+          deltaY: 100,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await frames(2);
+      await still();
+      out.push(v.getCameraState().distance / before);
+      await new Promise((ok) => setTimeout(ok, 500)); // a new gesture next time
+    }
+    return out;
+  });
+  for (const x of ratios) expect(x, JSON.stringify(ratios)).toBeGreaterThan(1.05);
+});
+
 test('perf probe: wheel burst on a 1M-triangle model has no long task and a steady zoom ratio', async ({
   page,
 }) => {

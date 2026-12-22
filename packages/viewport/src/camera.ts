@@ -69,6 +69,18 @@ export function worldToScreen(
   };
 }
 
+/**
+ * Puts the camera where it is heading, before a new gesture takes over from there. Not only while
+ * `controls.active`: that ends within `restThreshold` (0.01) of the goal, and the camera eases on
+ * for some frames after it.
+ */
+export function landCamera(vp: ViewportImpl): void {
+  const pos = vp.controls.getPosition(new Vector3(), true);
+  const tgt = vp.controls.getTarget(new Vector3(), true);
+  void vp.controls.setLookAt(pos.x, pos.y, pos.z, tgt.x, tgt.y, tgt.z, false);
+  vp.controls.update(0);
+}
+
 export function lookAtPlane(vp: ViewportImpl, plane: PlaneFrame, animate = true): void {
   const target = vp.controls.getTarget(new Vector3());
   const pos = vp.controls.getPosition(new Vector3());

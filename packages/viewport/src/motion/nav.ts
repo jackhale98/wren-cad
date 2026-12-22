@@ -10,7 +10,7 @@
  */
 
 import type { MotionSample, Vec3 } from '@wren-cad/contracts';
-import { Vector3 } from 'three/webgpu';
+import { landCamera } from '../camera';
 import { WHEEL_MAX_DISTANCE_RADII, WHEEL_MIN_DISTANCE_RADII } from '../constants';
 import {
   hidePivotMarker,
@@ -111,12 +111,7 @@ function beginMotion(vp: ViewportImpl): void {
     vp.controls.update(0);
   }
   vp.wheel = null;
-  if (vp.controls.active) {
-    const pos = vp.controls.getPosition(new Vector3(), true);
-    const tgt = vp.controls.getTarget(new Vector3(), true);
-    void vp.controls.setLookAt(pos.x, pos.y, pos.z, tgt.x, tgt.y, tgt.z, false);
-    vp.controls.update(0);
-  }
+  landCamera(vp);
   const w = vp.canvas.clientWidth || 1;
   const h = vp.canvas.clientHeight || 1;
   const cur = vp.cursor ?? { x: w / 2, y: h / 2 };

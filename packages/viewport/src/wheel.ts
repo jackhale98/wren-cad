@@ -1,6 +1,7 @@
 import type { Vec3 } from '@wren-cad/contracts';
 import { Vector3 } from 'three/webgpu';
 import { bodyBoundsList } from './bodies';
+import { landCamera } from './camera';
 import {
   WHEEL_MAX_DISTANCE_RADII,
   WHEEL_MIN_DISTANCE_RADII,
@@ -79,10 +80,7 @@ export function beginWheel(vp: ViewportImpl, x: number, y: number, now: number):
   const f: Vec3 = [fwd.x, fwd.y, fwd.z];
   const cam: Vec3 = [pos.x, pos.y, pos.z];
   const dist = pos.distanceTo(tgt);
-  if (vp.controls.active) {
-    void vp.controls.setLookAt(pos.x, pos.y, pos.z, tgt.x, tgt.y, tgt.z, false);
-    vp.controls.update(0);
-  }
+  landCamera(vp);
   const ray = rayAt(vp, x, y);
   const hit = navSurfaceHit(vp, x, y, WHEEL_SYNC_BVH_TRIANGLES);
   const centre = bodyBoundsList(vp).length > 0 ? boundsCenter(vp.sceneBounds) : null;
