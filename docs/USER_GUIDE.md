@@ -841,6 +841,15 @@ BREP export is not offered in the export menu yet.
 Wren saves your document to the library on this device about half a second after your last edit,
 and again when you leave the page. You do not need to save manually.
 
+If your edits cannot be saved (the browser blocks storage, or it is full), a **Not being saved** notice
+stays on screen until they are. Wren keeps trying; choose **Retry** to try now, or **Save a file** to keep
+your work as a `.wrencad` file.
+
+You can have the same document open in several tabs. When two tabs change different things, both changes
+are kept and Wren says so. When they change the same thing, nothing is overwritten: the tab that saved
+second goes on in its own library entry, named "Name (conflicting edits)", and its undo history starts
+again there.
+
 ### The library
 
 Open it with the **Library** button in the viewport, or with **Open library** in the palette. It lists
@@ -849,7 +858,8 @@ your documents with thumbnails. You can:
 - click a document to open it (the one open now is marked "Open now");
 - search by name;
 - rename a document with the pencil button;
-- delete a document with the trash button, then confirm with **Delete**.
+- delete a document with the trash button, then confirm with **Delete**. If the document is linked to a
+  connected folder or cloud, the files there stay; only the copy on this device goes.
 
 The library lives in your browser's storage on this device. Clearing the site's data removes it. If
 you need a copy, save a `.wrencad` file.
@@ -913,13 +923,17 @@ they wait until you finish. Offline edits queue up and upload when you're back o
 
 If both devices changed the same thing, the chip shows **Resolve**. The merge panel lists each
 conflict side by side: keep yours, take theirs, or type a value, with a 3D preview of each choice.
-Nothing is uploaded until you finish.
+Nothing is uploaded until you finish. If the project changed while you were choosing, Wren shows the
+conflicts again instead of using choices that no longer fit.
 
 ### Versions
 
 - **Save version** with a short message. Automatic snapshots are taken every 10 minutes while you
   edit (show them with the switch) and thinned out over time. Named versions are never removed.
-- **Try an idea** starts a branch; switch branches with the Branch menu.
+- **Try an idea** starts a branch; switch branches with the Branch menu. In a git project, save a version
+  first: Wren won't switch, branch or pull while there are edits that no version holds.
+- **Merge**, offered when another device saved versions too, combines them with the project as it is now,
+  including edits you have not saved as a version.
 - **Restore** brings an old version back as one undoable step.
 - **Mark as release** freezes a STEP export (AP214) into `releases/<name>/`. Releases are
   read-only. Restore a version first if you want to release an older one.
@@ -951,7 +965,7 @@ the app, your library and your documents without a connection. The first visit n
 ### Updates
 
 When a new version is ready, a banner says **Update available · Reload**. If you have not touched the
-page yet, Wren updates by itself. Wren checks for updates when you come back to the page and
+page yet, Wren updates by itself. If you update in one tab, other open tabs show the banner too. Wren checks for updates when you come back to the page and
 every 30 minutes. To check now, choose **Check for updates** in the palette.
 
 ## Drawings: tolerances and inspection dimensions
