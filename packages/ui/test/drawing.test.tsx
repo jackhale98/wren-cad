@@ -183,6 +183,44 @@ describe('SheetViewer', () => {
     expect(viewer.querySelector('text')?.textContent).toBe('?');
   });
 
+  it('follows the size of its box while it is fitted, not once it was zoomed (audit 4.10)', async () => {
+    let width = 1000;
+    let resized = () => {};
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, 0, width, 700));
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: () => void) {
+          resized = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      renderUI(
+        <SheetViewer model={model} sheet={{ w: 420, h: 297 }} fitKey="s1" label="Sheet 1" />,
+      );
+      const viewer = screen.getByRole('application', { name: 'Sheet 1' });
+      const sheet = () => screen.getByTestId('drawing-sheet-content').getAttribute('transform');
+      const first = sheet();
+      width = 700;
+      act(() => resized());
+      expect(viewer).toHaveAttribute('data-zoom', '100');
+      expect(sheet()).not.toBe(first);
+      await userEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+      const zoomed = sheet();
+      width = 900;
+      act(() => resized());
+      expect(sheet()).toBe(zoomed);
+    } finally {
+      rect.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   describe('drag previews (ADR-094)', () => {
     const hosted: SvgNode = {
       tag: 'svg',

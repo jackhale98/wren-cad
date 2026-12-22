@@ -220,6 +220,8 @@ export function SheetViewer({
   const fitRef = useRef(fit);
   fitRef.current = fit;
   const fitted = useRef('');
+  /** The fit last applied: the view is still that very object until it is panned or zoomed. */
+  const lastFit = useRef<View2D | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const modelLayer = useRef<SVGGElement>(null);
   const overlayLayer = useRef<SVGGElement>(null);
@@ -245,11 +247,14 @@ export function SheetViewer({
     return () => ro.disconnect();
   }, []);
 
-  // Fit when the sheet changes, and once the size is known.
+  // Fit when the sheet changes and once the size is known, and follow the viewer's size (the
+  // panels and the sheet tabs arrive after it) for as long as nobody panned or zoomed.
   useEffect(() => {
     if (!fit) return;
     const key = `${fitKey}|${sheet.w}x${sheet.h}`;
-    if (fitted.current === key) return;
+    const untouched = viewRef.current === lastFit.current;
+    lastFit.current = fit;
+    if (fitted.current === key && !untouched) return;
     fitted.current = key;
     setView(fit);
   }, [fit, fitKey, sheet.w, sheet.h]);
