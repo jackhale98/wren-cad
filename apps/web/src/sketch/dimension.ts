@@ -12,7 +12,13 @@ import {
   type SketchEntity,
   type Vec2,
 } from '@wren-cad/contracts';
-import { indexEntities, isSketchReference, newId, SKETCH_ORIGIN } from '@wren-cad/sketch';
+import {
+  entityPoints,
+  indexEntities,
+  isSketchReference,
+  newId,
+  SKETCH_ORIGIN,
+} from '@wren-cad/sketch';
 import type { SketchData } from './draw';
 import { entitiesWithReferences } from './references';
 
@@ -317,6 +323,40 @@ export function initialExpr(kind: DimensionDraft['kind'], value: number): string
   return `${Math.round(value * 100) / 100} mm`;
 }
 
+/**
+ * As `initialExpr`, but never moving the geometry: rounded only when the value is that round number,
+ * otherwise in full. For values the solver must agree with (a conflict fix, a reference that starts
+ * driving), where two decimals would leave the conflict in place.
+ */
+export function exactExpr(kind: DimensionDraft['kind'], value: number): string {
+  const v = kind === 'angle' ? (value * 180) / Math.PI : value;
+  const round = Math.round(v * 100) / 100;
+  const n = Math.abs(v - round) < 1e-9 ? round : Number(v.toPrecision(12));
+  return `${n} ${kind === 'angle' ? 'deg' : 'mm'}`;
+}
+
+/** Sizes that must stay above zero: at zero the geometry collapses and cannot be sized again. */
+export function needsPositive(c: DimensionConstraint): boolean {
+  return (
+    c.kind === 'length' || c.kind === 'distance' || c.kind === 'radius' || c.kind === 'diameter'
+  );
+}
+
+/**
+ * A reference dimension that starts driving: its measured value, so nothing moves. Horizontal and
+ * vertical distances are signed (b − a) and usually read positive, so a crossed one swaps its ends;
+ * a line's own (a = b) keeps its sign.
+ */
+export function drivingFromMeasured(c: DimensionConstraint, measured: number): DimensionConstraint {
+  if ((c.kind === 'hDistance' || c.kind === 'vDistance') && measured < 0 && c.a !== c.b)
+    return { ...c, a: c.b, b: c.a, driving: true, value: exactExpr(c.kind, -measured) };
+  return {
+    ...c,
+    driving: true,
+    value: exactExpr(c.kind, needsPositive(c) ? Math.abs(measured) : measured),
+  };
+}
+
 export function makeDimension(
   draft: DimensionDraft,
   value: string,
@@ -337,13 +377,68 @@ export function constraintEntities(c: SketchConstraint): Id[] {
   for (const [k, v] of Object.entries(c)) {
     if (k === 'id' || k === 'kind' || k === 'value' || k === 'driving' || k === 'label') continue;
     if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v)) out.push(...v.filter((x): x is Id => typeof x === 'string'));
   }
   return out;
 }
 
+/** Points a curve cannot exist without (a spline's through points only steer it). */
+function neededPoints(e: SketchEntity): readonly Id[] {
+  return e.kind === 'bspline' ? e.poles : entityPoints(e);
+}
+
+/** +1 when the target lies to the right of the source line, or outside the source arc; else −1. */
+function offsetSide(index: Index, source: Id, target: Id): number {
+  const s = lineEnds(index, source);
+  const t = lineEnds(index, target);
+  if (s && t) {
+    const d = sub(s[1], s[0]);
+    const v = sub(mid(t[0], t[1]), s[0]);
+    return d[0] * v[1] - d[1] * v[0] > 0 ? -1 : 1;
+  }
+  return (radiusOf(index, target) ?? 0) < (radiusOf(index, source) ?? 0) ? -1 : 1;
+}
+
+function negateExpr(expr: string): string {
+  const e = expr.trim();
+  const plain = /^-\s*([\d.]+\s*[a-z]*)$/i.exec(e);
+  if (plain) return plain[1] as string;
+  return /^[\d.]+\s*[a-z]*$/i.test(e) ? `-${e}` : `-(${e})`;
+}
+
 /**
- * Deleting entities also deletes what depends on them: lines/arcs/circles whose points are gone
- * and constraints that mention any removed entity. Points still used by others are kept.
+ * An offset dimension after some of its geometry went: the pairs that are left. Its sign reads on
+ * the first pair whose source is a curve (contracts/sketch.ts), so if that pair went and the next
+ * one runs the other way, the value is negated and every side stays where it is.
+ */
+function trimOffset(
+  c: Extract<DimensionConstraint, { kind: 'offset' }>,
+  gone: ReadonlySet<Id>,
+  index: Index,
+): DimensionConstraint | null {
+  const keep = c.sources.flatMap((s, i) => {
+    const t = c.targets[i];
+    return t === undefined || gone.has(s) || gone.has(t) ? [] : [i];
+  });
+  if (keep.length === c.sources.length) return c;
+  const isCurve = (i: number) => index.get(c.sources[i] as Id)?.kind !== 'point';
+  const next = keep.find(isCurve);
+  if (next === undefined) return null;
+  const first = c.sources.findIndex((_, i) => isCurve(i));
+  const side = (i: number) => offsetSide(index, c.sources[i] as Id, c.targets[i] as Id);
+  return {
+    ...c,
+    sources: keep.map((i) => c.sources[i] as Id),
+    targets: keep.map((i) => c.targets[i] as Id),
+    ...(side(first) !== side(next) ? { value: negateExpr(c.value) } : {}),
+  };
+}
+
+/**
+ * Deleting entities also deletes what depends on them: curves whose points are gone and
+ * constraints that mention any removed entity (an offset keeps the pairs that are left). Points
+ * still used by others are kept. A spline that loses a point it was drawn through keeps its shape
+ * and is held by its control points from then on.
  */
 export function removeEntities(sketch: SketchData, ids: readonly Id[]): SketchData {
   const gone = new Set(ids);
@@ -352,18 +447,9 @@ export function removeEntities(sketch: SketchData, ids: readonly Id[]): SketchDa
     const e = index.get(id);
     if (!e) continue;
     // Removing a curve removes its now-unused points.
-    const pts =
-      e.kind === 'line'
-        ? [e.start, e.end]
-        : e.kind === 'arc'
-          ? [e.center, e.start, e.end]
-          : e.kind === 'circle' || e.kind === 'ellipse'
-            ? [e.center]
-            : [];
-    for (const p of pts) {
+    for (const p of entityPoints(e)) {
       const usedElsewhere = sketch.entities.some(
-        (o) =>
-          !gone.has(o.id) && o.id !== e.id && o.kind !== 'point' && Object.values(o).includes(p),
+        (o) => !gone.has(o.id) && o.id !== e.id && entityPoints(o).includes(p),
       );
       if (!usedElsewhere) gone.add(p);
     }
@@ -374,16 +460,26 @@ export function removeEntities(sketch: SketchData, ids: readonly Id[]): SketchDa
     changed = false;
     for (const e of sketch.entities) {
       if (gone.has(e.id) || e.kind === 'point') continue;
-      if (Object.values(e).some((v) => typeof v === 'string' && gone.has(v))) {
+      if (neededPoints(e).some((p) => gone.has(p))) {
         gone.add(e.id);
         changed = true;
       }
     }
   }
   return {
-    entities: sketch.entities.filter((e) => !gone.has(e.id)),
-    constraints: sketch.constraints.filter(
-      (c) => !constraintEntities(c).some((id) => gone.has(id)),
-    ),
+    entities: sketch.entities
+      .filter((e) => !gone.has(e.id))
+      .map((e) => {
+        if (e.kind !== 'bspline' || !e.through?.some((p) => gone.has(p))) return e;
+        const { through: _, ...rest } = e;
+        return rest;
+      }),
+    constraints: sketch.constraints.flatMap((c): SketchConstraint[] => {
+      if (c.kind === 'offset') {
+        const kept = trimOffset(c, gone, index);
+        return kept ? [kept] : [];
+      }
+      return constraintEntities(c).some((id) => gone.has(id)) ? [] : [c];
+    }),
   };
 }

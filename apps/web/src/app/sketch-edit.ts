@@ -267,7 +267,7 @@ export class SketchEditTools {
         const picks = e.picks;
         const side = e.both ? 'both' : e.side;
         const ok = await this.run((m, cur) =>
-          m.offsetEntities(cur, picks, { distance: Math.abs(d), expr: e.value, side }),
+          m.offsetEntities(cur, picks, { distance: d, expr: e.value, side }),
         );
         if (ok) this.patch({ picks: [] });
         return;
@@ -276,14 +276,27 @@ export class SketchEditTools {
       case 'sketchChamfer': {
         const d = this.length(e.value);
         if (d === null) return;
-        let ok = true;
-        for (const corner of e.picks) {
-          ok &&= await this.run((m, cur) =>
-            e.tool === 'sketchFillet'
-              ? m.filletCorner(cur, corner, { radius: d, expr: e.value })
-              : m.chamferCorner(cur, corner, { distance: d, expr: e.value }),
-          );
-        }
+        // Every corner in one edit: one undo step, and a corner that is refused changes nothing.
+        const ok = await this.run((m, cur) => {
+          let sketch = cur;
+          let last: EditResult | null = null;
+          const notes = new Set<string>();
+          for (const corner of e.picks) {
+            last =
+              e.tool === 'sketchFillet'
+                ? m.filletCorner(sketch, corner, { radius: d, expr: e.value })
+                : m.chamferCorner(sketch, corner, { distance: d, expr: e.value });
+            if (!last.ok) return last;
+            for (const n of last.notes) notes.add(n);
+            sketch = {
+              entities: [...last.sketch.entities],
+              constraints: [...last.sketch.constraints],
+            };
+          }
+          return last?.ok
+            ? { ...last, notes: [...notes] }
+            : { ok: false, reason: 'Pick a corner.' };
+        });
         if (ok) this.patch({ picks: [] });
         return;
       }
@@ -321,7 +334,7 @@ export class SketchEditTools {
 
   private length(expr: string): number | null {
     const r = this.host.wb.evaluate(expr, 'length');
-    if (!r.ok || typeof r.value !== 'number' || !(Math.abs(r.value) > 0)) {
+    if (!r.ok || typeof r.value !== 'number' || !(r.value > 0)) {
       this.toast('Type a length greater than zero.');
       return null;
     }

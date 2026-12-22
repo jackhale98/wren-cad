@@ -180,3 +180,91 @@ describe('placed labels follow their geometry (owner bug: the leader swung round
     });
   });
 });
+
+describe('deleting splines and offsets (audit 3.7)', () => {
+  const p = (id: string, x: number, y: number): SketchEntity => ({
+    id,
+    kind: 'point',
+    construction: false,
+    x,
+    y,
+  });
+  const l = (id: string, start: string, end: string): SketchEntity => ({
+    id,
+    kind: 'line',
+    construction: false,
+    start,
+    end,
+  });
+  const spline = (through?: string[]): SketchEntity => ({
+    id: 'sp',
+    kind: 'bspline',
+    construction: false,
+    poles: ['b', 'p1', 'p2', 'p3'],
+    degree: 3,
+    periodic: false,
+    ...(through ? { through } : {}),
+  });
+  const poles = [p('b', 10, 0), p('p1', 15, 10), p('p2', 20, 5), p('p3', 30, 0)];
+  const ids = (s: { entities: readonly SketchEntity[] }) => s.entities.map((e) => e.id);
+
+  it('a line ending on a spline goes without taking the shared pole', () => {
+    const s = {
+      entities: [p('a', 0, 0), ...poles, l('ab', 'a', 'b'), spline()],
+      constraints: [],
+    };
+    expect(ids(removeEntities(s, ['ab']))).toEqual(['b', 'p1', 'p2', 'p3', 'sp']);
+  });
+  it('a spline takes its own points with it, and goes with a pole', () => {
+    const s = { entities: [...poles, spline()], constraints: [] };
+    expect(ids(removeEntities(s, ['sp']))).toEqual([]);
+    expect(ids(removeEntities(s, ['p1']))).not.toContain('sp');
+  });
+  it('a spline outlives a point it was drawn through', () => {
+    const s = {
+      entities: [...poles, p('t', 17, 8), spline(['t'])],
+      constraints: [{ id: 'on', kind: 'pointOn', point: 't', on: 'sp' } as const],
+    };
+    const r = removeEntities(s, ['t']);
+    expect(r.entities.find((e) => e.id === 'sp')).toEqual(spline());
+    expect(r.constraints).toEqual([]);
+  });
+  it('an offset keeps its other pairs; the sign follows the pair it is now read on', () => {
+    // Sources run opposite ways; both targets lie inside, between the two.
+    const s = {
+      entities: [
+        p('a', 0, 0),
+        p('b', 10, 0),
+        p('c', 0, 20),
+        p('d', 10, 20),
+        p('a1', 0, 5),
+        p('b1', 10, 5),
+        p('c1', 0, 15),
+        p('d1', 10, 15),
+        l('s1', 'a', 'b'),
+        l('s2', 'c', 'd'),
+        l('t1', 'a1', 'b1'),
+        l('t2', 'c1', 'd1'),
+      ],
+      constraints: [
+        {
+          id: 'o',
+          kind: 'offset',
+          sources: ['s1', 's2'],
+          targets: ['t1', 't2'],
+          value: '-5 mm',
+          driving: true,
+        } as const,
+      ],
+    };
+    expect(
+      removeEntities({ ...s, constraints: [...s.constraints] as never }, ['t1']).constraints,
+    ).toEqual([{ ...s.constraints[0], sources: ['s2'], targets: ['t2'], value: '5 mm' }]);
+    expect(
+      removeEntities({ ...s, constraints: [...s.constraints] as never }, ['t2']).constraints,
+    ).toEqual([{ ...s.constraints[0], sources: ['s1'], targets: ['t1'] }]);
+    expect(
+      removeEntities({ ...s, constraints: [...s.constraints] as never }, ['t1', 's2']).constraints,
+    ).toEqual([]);
+  });
+});

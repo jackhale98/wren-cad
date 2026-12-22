@@ -1262,7 +1262,9 @@ export class Workbench {
 
   async enterSketch(featureId: Id, isNew: boolean): Promise<void> {
     const mod = await this.loadSketch();
-    this.sketch?.dispose();
+    // Opening another sketch finishes the open one (a new one that stayed empty goes).
+    if (this.sketch && this.sketch.featureId !== featureId) this.sketch.exit(true);
+    else this.sketch?.dispose();
     this.patchUi({
       prompt: null,
       picking: null,

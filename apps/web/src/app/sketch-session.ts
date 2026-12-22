@@ -39,9 +39,12 @@ import {
   carryLabels,
   convertRadiusDiameter,
   dimensionAt,
+  drivingFromMeasured,
+  exactExpr,
   initialExpr,
   makeDimension,
   measure,
+  needsPositive,
   removeEntities,
 } from '../sketch/dimension';
 import {
@@ -51,6 +54,7 @@ import {
   finishShape as drawFinish,
   finishTool as drawFinishTool,
   move as drawMove,
+  dropStale,
   isSplineTool,
   preview,
   type SketchData,
@@ -276,6 +280,8 @@ export class SketchSession {
   }
 
   patch(p: Partial<SketchUi>): void {
+    // Edits still solving when the sketch closed land in the document, not in the next sketch's UI.
+    if (this.disposed) return;
     this.wb.ui.set((u) => (u.sketch ? { ...u, sketch: { ...u.sketch, ...p } } : u));
   }
 
@@ -320,22 +326,35 @@ export class SketchSession {
     void this.redraw();
   }
 
-  /** Leaves sketch mode. `finish`: remove a new sketch that stayed empty. */
+  /**
+   * Leaves sketch mode at once. Edits still being solved (the last click, a typed value, a drag's
+   * release) land in the document as soon as their solve is done. `finish`: then remove a new
+   * sketch that stayed empty.
+   */
   exit(finish = true): void {
-    const f = this.feature();
-    if (finish && f && this.isNew && f.entities.length === 0) {
-      const part = this.wb.part;
-      if (part)
-        this.wb.apply(
-          { kind: 'removeFeature', partId: part.id, featureId: f.id },
-          'Discard empty sketch',
-        );
-    }
+    this.endDrag(() => {});
+    if (this.pending === 0) this.discardIfEmpty(finish);
+    else void this.wb.track(this.whenIdle().then(() => this.discardIfEmpty(finish)));
     this.wb.commit();
     this.wb.viewport?.setSketch(this.featureId, null);
     this.wb.patchUi({ sketch: null, hover: null });
     this.dispose();
     this.wb.sketchClosed();
+  }
+
+  private async whenIdle(): Promise<void> {
+    while (this.pending > 0) await this.queue;
+  }
+
+  private discardIfEmpty(finish: boolean): void {
+    const f = this.feature();
+    const part = this.wb.part;
+    if (!finish || !f || !part || !this.isNew || f.entities.length > 0) return;
+    this.wb.apply(
+      { kind: 'removeFeature', partId: part.id, featureId: f.id },
+      'Discard empty sketch',
+    );
+    this.wb.commit();
   }
 
   dispose(): void {
@@ -442,6 +461,12 @@ export class SketchSession {
   onDocChange(): void {
     const f = this.feature();
     if (!f) return;
+    // Undo can remove the point a line chain or a first corner sits on.
+    const u = this.ui();
+    if (u?.draw) {
+      const draw = dropStale(u.draw, this.drawData());
+      if (draw !== u.draw) this.patch({ draw });
+    }
     this.scheduleOverlay();
     // The values in force changed (a parameter, an override, a configuration switch, undo/redo of
     // those): redraw from the solve, display only. A refit in flight does it itself.
@@ -647,7 +672,7 @@ export class SketchSession {
     return this.serial('commit', async () => {
       const f = this.feature();
       const part = this.wb.part;
-      if (!f || !part || this.disposed) return;
+      if (!f || !part) return;
       const next = edit(f);
       // An edit that changed nothing (a refused operation) is not an undo step.
       if (next.entities === f.entities && next.constraints === f.constraints) return;
@@ -796,6 +821,16 @@ export class SketchSession {
 
   updateDimension(id: Id, expr: string, mode: 'commit' | 'preview'): void {
     if (mode === 'commit') this.patch({ editDimension: null });
+    // Zero or less would collapse the geometry, and typing the old value again would not bring it
+    // back: the last good value stays. (While typing, "0.5" passes through "0": say nothing.)
+    const c = this.feature()?.constraints.find((k) => k.id === id);
+    if (c && isDimension(c) && needsPositive(c)) {
+      const r = this.wb.evaluate(expr, 'length');
+      if (r.ok && typeof r.value === 'number' && r.value <= 0) {
+        if (mode === 'commit') this.wb.toast('Type a value greater than zero.', 'info');
+        return;
+      }
+    }
     void this.commitEdit(
       (cur) => ({
         entities: cur.entities,
@@ -855,7 +890,7 @@ export class SketchSession {
           c.id === a.constraint && 'value' in c ? { ...c, driving: false } : c,
         );
       return cs.map((c) =>
-        c.id === a.constraint && 'value' in c ? { ...c, value: initialExpr(c.kind, a.value) } : c,
+        c.id === a.constraint && 'value' in c ? { ...c, value: exactExpr(c.kind, a.value) } : c,
       );
     };
     // The conflict card under the pointer unmounts with the fix, so it never sees mouseleave:
@@ -878,13 +913,7 @@ export class SketchSession {
           if (c.id !== id || !('value' in c)) return c;
           if (c.driving) return { ...c, driving: false };
           const measured = u?.solve?.driven[id] ?? measure(cur, c);
-          return {
-            ...c,
-            driving: true,
-            ...(measured !== null && measured !== undefined
-              ? { value: initialExpr(c.kind, Math.abs(measured)) }
-              : {}),
-          };
+          return measured === null ? { ...c, driving: true } : drivingFromMeasured(c, measured);
         }),
       }),
       'Toggle reference dimension',
@@ -1247,7 +1276,8 @@ export class SketchSession {
     }
     if (e.buttons !== 0 && !u.draw) return; // orbiting
     if (u.draw && at) {
-      const draw = drawMove(u.draw, this.drawData(), at, this.toleranceMm(e, at));
+      const base = this.drawData();
+      const draw = drawMove(dropStale(u.draw, base), base, at, this.toleranceMm(e, at));
       this.patch({ draw, cursor: draw.cursor });
       this.scheduleOverlay();
       return;
@@ -1343,6 +1373,10 @@ export class SketchSession {
       this.patch({ carrying: [] });
       return;
     }
+    // The drag solves the sketch as it was when it began. Something deleted or added since (an undo,
+    // a Delete still being solved) stays so: only the positions of what is there are taken.
+    const dragged = new Map(res.entities.map((e) => [e.id, e]));
+    const entities = f.entities.map((e) => dragged.get(e.id) ?? e);
     this.wb.apply(
       {
         kind: 'updateFeature',
@@ -1350,9 +1384,9 @@ export class SketchSession {
         featureId: f.id,
         feature: {
           ...f,
-          entities: res.entities,
+          entities,
           // Placed labels follow the dragged geometry.
-          constraints: [...carryLabels(f, { entities: res.entities, constraints: f.constraints })],
+          constraints: [...carryLabels(f, { entities, constraints: f.constraints })],
         },
       },
       'Drag sketch geometry',
@@ -1457,7 +1491,7 @@ export class SketchSession {
     const at = this.toSketch(e);
     if (!at) return;
     const base = this.drawData();
-    const state = drawMove(u.draw, base, at, this.toleranceMm(e, at));
+    const state = drawMove(dropStale(u.draw, base), base, at, this.toleranceMm(e, at));
     // A spline ends on a double-tap or double-click (open); its second tap adds no point.
     const prev = this.lastTap;
     this.lastTap = { t: performance.now(), x: e.clientX, y: e.clientY };

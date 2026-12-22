@@ -690,6 +690,43 @@ export function finishTool(state: DrawState): ClickResult | null {
   return next ? { state: next, edit: null } : null;
 }
 
+/**
+ * The drawing state after the sketch changed under it (undo, a delete): an anchor on a point that
+ * is gone stays where it was clicked but makes its own point, inferences about geometry that is
+ * gone are dropped, and a line chain whose end is gone is over. The same object when nothing was
+ * stale. Without this the next click refers to a point that no longer exists.
+ */
+export function dropStale(state: DrawState, sketch: SketchData): DrawState {
+  const ids = new Set(sketch.entities.map((e) => e.id));
+  const gone = (id: Id) => !ids.has(id) && !id.startsWith('@');
+  const refersToGone = (c: GeometricConstraintDraft) =>
+    Object.entries(c).some(([k, v]) => k !== 'kind' && typeof v === 'string' && gone(v));
+  const fresh = (a: Anchor): Anchor => {
+    const stale = [a.snap, a.dir, ...(a.align ?? [])].some((c) => c && refersToGone(c));
+    if (!stale && !(a.pointId && gone(a.pointId))) return a;
+    const { pointId, snap, dir, align, ...rest } = a;
+    const kept = align?.filter((c) => !refersToGone(c));
+    return {
+      ...rest,
+      ...(pointId && !gone(pointId) ? { pointId } : {}),
+      ...(snap && !refersToGone(snap) ? { snap } : {}),
+      ...(dir && !refersToGone(dir) ? { dir } : {}),
+      ...(kept?.length ? { align: kept } : {}),
+    };
+  };
+  const anchors = state.anchors.map(fresh);
+  const hover = state.hover && fresh(state.hover);
+  const chainGone = !!state.chainFrom?.pointId && gone(state.chainFrom.pointId);
+  if (!chainGone && hover === state.hover && anchors.every((a, i) => a === state.anchors[i]))
+    return state;
+  return {
+    ...state,
+    anchors,
+    hover,
+    ...(chainGone ? { chainFrom: null, candidates: [], glyphs: [] } : {}),
+  };
+}
+
 /** A click at the current (snapped) cursor. */
 export function click(state: DrawState, sketch: SketchData): ClickResult {
   const hover = state.hover ?? (state.cursor ? { at: state.cursor } : null);
