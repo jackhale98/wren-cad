@@ -163,6 +163,28 @@ KernelError warning(const char* code, std::string message, std::string hint = {}
   return w;
 }
 
+bool sameTopologyCounts(const TopoDS_Shape& a, const TopoDS_Shape& b) {
+  const Topo ta(a);
+  const Topo tb(b);
+  return ta.faces.Extent() == tb.faces.Extent() && ta.edges.Extent() == tb.edges.Extent() &&
+         ta.vertices.Extent() == tb.vertices.Extent();
+}
+
+// A boolean on a self-crossing tool can "succeed" with a body turned inside out. The volumes of a
+// real result are bounded by its inputs; anything outside the bounds is refused, never stored.
+// The slack covers the numeric integration on curved faces.
+void requireSaneVolume(BOPAlgo_Operation op, double body, double tool, double after) {
+  const double slack = 1e-6 + 1e-3 * std::max(std::fabs(body), std::fabs(tool));
+  bool sane = after > -slack;
+  if (op == BOPAlgo_FUSE) sane = sane && after >= std::max(body, tool) - slack;
+  if (op == BOPAlgo_CUT) sane = sane && after <= body + slack && after >= body - tool - slack;
+  if (op == BOPAlgo_COMMON) sane = sane && after <= std::min(body, tool) + slack;
+  if (!sane) {
+    raiseError("OPERATION_FAILED", "The result is not a valid solid",
+               "Check that the sketch region does not cross itself.");
+  }
+}
+
 // Applies a feature's body op with the named tool solid it built (extrude, revolve, primitive).
 std::string applyBodyOp(const NamedShape& tool, const std::string& op, const Json& inputs,
                         const std::string& tag, std::vector<KernelError> warnings,
@@ -190,6 +212,13 @@ std::string applyBodyOp(const NamedShape& tool, const std::string& op, const Jso
     std::vector<NamedInput> objects;
     for (const auto& b : bodies) objects.push_back(namedInputOf(*b.second));
     NamedShape result = booleanNamed(bopOp, objects, {toolInput}, nullptr, fallback);
+    double largest = 0;
+    bool allSolid = true;
+    for (const auto& b : bodies) {
+      allSolid = allSolid && countSolids(b.second->shape) > 0;
+      largest = std::max(largest, solidVolume(b.second->shape));
+    }
+    if (allSolid) requireSaneVolume(bopOp, largest, solidVolume(tool.shape), solidVolume(result.shape));
     const int solids = countSolids(result.shape);
     if (solids > 1) {
       warnings.push_back(warning("OPERATION_FAILED",
@@ -200,12 +229,17 @@ std::string applyBodyOp(const NamedShape& tool, const std::string& op, const Jso
     return storeResult(result, warnings, extraFields);
   }
 
+  const double toolVolume = solidVolume(tool.shape);
   std::vector<NamedShape> results;
   for (const auto& b : bodies) {
     const double before = solidVolume(b.second->shape);
     NamedShape r = booleanNamed(bopOp, {namedInputOf(*b.second)}, {toolInput}, nullptr, fallback);
     const double after = solidVolume(r.shape);
-    if (bopOp == BOPAlgo_CUT && std::fabs(after - before) <= 1e-9 * std::max(1.0, std::fabs(before))) {
+    if (countSolids(b.second->shape) > 0) requireSaneVolume(bopOp, before, toolVolume, after);
+    // A small cut in a big body changes the volume by less than its rounding: the face and edge
+    // counts must be unchanged too before the cut is said to miss.
+    if (bopOp == BOPAlgo_CUT && std::fabs(after - before) <= 1e-9 * std::max(1.0, std::fabs(before)) &&
+        sameTopologyCounts(b.second->shape, r.shape)) {
       warnings.push_back(warning("OPERATION_FAILED", "The cut does not touch the body",
                                  "Move the sketch, or extend the cut depth."));
     }
@@ -1085,6 +1119,27 @@ bool planeOf(const TopoDS_Face& face, gp_Pln& plane, gp_Dir& normal) {
   return true;
 }
 
+// A region bounded by a curve that crosses itself (a looped spline) is not a region: its sweep is a
+// solid turned inside out in places, and the booleans accept it. Straight and circular edges cannot
+// cross themselves and the sketch splits edges that cross each other, so only faces with a free-form
+// edge pay for the check.
+void requireSimpleRegion(const TopoDS_Face& face, const std::string& name) {
+  bool freeForm = false;
+  for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More() && !freeForm; ex.Next()) {
+    const GeomAbs_CurveType t = BRepAdaptor_Curve(TopoDS::Edge(ex.Current())).GetType();
+    freeForm = t != GeomAbs_Line && t != GeomAbs_Circle && t != GeomAbs_Ellipse;
+  }
+  if (!freeForm) return;
+  for (TopExp_Explorer ex(face, TopAbs_WIRE); ex.More(); ex.Next()) {
+    BRepCheck_Wire check(TopoDS::Wire(ex.Current()));
+    TopoDS_Edge e1, e2;
+    if (check.SelfIntersect(face, e1, e2) == BRepCheck_SelfIntersectingWire) {
+      raiseError("INVALID_INPUT", "The sketch region crosses itself",
+                 "Move the spline's points so its curve does not cross over.", {}, {name});
+    }
+  }
+}
+
 Profile collectProfile(const Json& inputs, const char* verb) {
   const std::vector<RefTarget> refs = refsAt(inputs, "/profile");
   if (refs.empty()) {
@@ -1115,6 +1170,7 @@ Profile collectProfile(const Json& inputs, const char* verb) {
       raiseError("INVALID_INPUT", "All profile regions must lie in parallel planes", {}, {},
                  {r.name});
     }
+    requireSimpleRegion(face, r.name);
     p.faces.push_back(face);
     const Topo& topo = r.record->topo();
     for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
@@ -1269,6 +1325,8 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
   double shift = 0;     // translation along n after sweeping (symmetric)
   bool halfSpace = false;
   gp_Pln stopPlane;
+  // Up to a parallel plane: each region's own distance (regions may lie in different planes).
+  std::vector<double> faceLengths;
   if (endKind == "blind") {
     length = requireValue(values, "/end/depth", "extrude depth");
     if (!(length > 1e-6)) {
@@ -1296,19 +1354,35 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
     const gp_Vec dir = n * sign;
     if (std::fabs(gp_Vec(pn).Dot(dir)) > 1 - 1e-12) {
       // Parallel: exact blind extrude to the plane.
-      length = gp_Vec(profile.origin, stopPlane.Location()).Dot(dir);
-      if (!(length > 1e-6)) {
-        raiseError("INVALID_INPUT", "The up-to face is behind the sketch",
-                   "Flip the extrude direction.", {}, {refName});
+      for (const TopoDS_Face& f : profile.faces) {
+        gp_Pln own;
+        gp_Dir ownNormal;
+        planeOf(f, own, ownNormal);
+        const double d = gp_Vec(own.Location(), stopPlane.Location()).Dot(dir);
+        if (!(d > 1e-6)) {
+          raiseError("INVALID_INPUT", "The up-to face is behind the sketch",
+                     "Flip the extrude direction.", {}, {refName});
+        }
+        faceLengths.push_back(d);
+        length = std::max(length, d);
       }
     } else {
       halfSpace = true;
+      // How far the profile itself is from the plane along the extrude: the sketch's origin says
+      // nothing about it. Measured on the profile's box in the plane's own frame.
+      gp_Trsf toPlane;
+      toPlane.SetTransformation(stopPlane.Position());
       Bnd_Box box;
-      for (const TopoDS_Face& f : profile.faces) BRepBndLib::Add(f, box);
-      const double diag = box.IsVoid() ? 1.0 : std::sqrt(box.SquareExtent());
-      const double reach =
-          std::fabs(stopPlane.Distance(profile.origin)) / std::max(1e-3, std::fabs(gp_Vec(pn).Dot(dir)));
-      length = 4 * (diag + reach) + 1;
+      for (const TopoDS_Face& f : profile.faces) BRepBndLib::Add(f.Moved(TopLoc_Location(toPlane)), box);
+      double x0, y0, z0, x1, y1, z1;
+      box.Get(x0, y0, z0, x1, y1, z1);
+      const double along = dir.Transformed(toPlane).Z();  // plane heights gained per mm of extrude
+      const double farthest = std::max(-z0 / along, -z1 / along);
+      if (!(farthest > 1e-6)) {
+        raiseError("INVALID_INPUT", "The up-to face is behind the sketch",
+                   "Flip the extrude direction.", {}, {refName});
+      }
+      length = farthest + std::sqrt(box.SquareExtent()) + 1;
     }
   } else {
     raiseError("INVALID_INPUT", "Extrude end must be blind, throughAll or upTo");
@@ -1318,9 +1392,12 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
   }
   const gp_Vec sweepVec = n * (sign * length);
 
+  size_t faceIndex = 0;
   NamedShape tool = sweepProfile<BRepPrimAPI_MakePrism>(
       profile, tag, true, [&](const TopoDS_Face& f) {
-        return std::make_unique<BRepPrimAPI_MakePrism>(f, sweepVec, false, true);
+        const size_t i = faceIndex++;  // sweepProfile visits the faces in order
+        const gp_Vec v = i < faceLengths.size() ? n * (sign * faceLengths[i]) : sweepVec;
+        return std::make_unique<BRepPrimAPI_MakePrism>(f, v, false, true);
       });
   if (shift != 0) {
     gp_Trsf t;
@@ -1328,11 +1405,11 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
     tool = movedNamed(std::move(tool), t);
   }
   if (halfSpace) {
-    // Keep the part of the long prism on the profile's side of the stop plane; the plane's face
-    // becomes the end cap.
+    // Keep the part of the long prism that comes before the stop plane along the extrude; the
+    // plane's face becomes the end cap.
     const double big = 1e6;
     const TopoDS_Face planeFace = BRepBuilderAPI_MakeFace(stopPlane, -big, big, -big, big).Face();
-    BRepPrimAPI_MakeHalfSpace hs(planeFace, profile.origin);
+    BRepPrimAPI_MakeHalfSpace hs(planeFace, stopPlane.Location().Translated(n * -sign));
     const TopoDS_Shape solid = hs.Solid();
     const Topo hsTopo(solid);
     NamedInput hsInput{solid, std::vector<std::string>(static_cast<size_t>(hsTopo.faces.Extent()),

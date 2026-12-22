@@ -280,8 +280,10 @@ std::string execCopies(const std::string& type, const Json& feature, const Json&
 // ---------------------------------------------------------------------------------------------
 // Hole wizard
 //
-// Each hole is a revolved profile in its frame (origin on the face, z into the material) with a
-// small extension above the face, so the cut never leaves a coincident skin. Named roles:
+// Each hole is a revolved profile in its frame (origin on the face, z into the material). On a flat
+// face it starts exactly there, so nothing above the face is touched (a slot's ceiling, a boss).
+// Elsewhere it extends above the origin to clear the rim, but never as far as the next material up
+// (holeClearance). Named roles:
 // F…:hole(<P>):wall, :bottom (flat blind end), :tip (drill point), :cbore.wall, :cbore.floor,
 // :csink. All holes are cut in one boolean (multi-tool argument).
 // ---------------------------------------------------------------------------------------------
@@ -296,10 +298,38 @@ struct HoleSpec {
   double csinkAngle = 0;
 };
 
+// How far above its origin the drill may start without cutting anything that is not the hole's rim:
+// 0 on a flat face square to the drill; otherwise the full extension, or half the way to the next
+// material above. A bare tool (no target) gets the full extension.
+double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecord* target) {
+  const double widest = std::max({spec.radius, spec.cboreRadius, spec.csinkRadius});
+  const double full = std::max(1.0, 2 * widest);
+  if (target == nullptr) return full;
+  const gp_Pnt o = frame.Location();
+  const gp_Dir into = frame.Direction();
+  const Topo& topo = target->topo();
+  for (int i = 1; i <= topo.faces.Extent(); ++i) {
+    const TopoDS_Face face = TopoDS::Face(topo.faces(i));
+    gp_Pln plane;
+    gp_Dir n;
+    if (!planeOf(face, plane, n)) continue;
+    if (gp_Vec(n).Dot(gp_Vec(into)) > -1 + 1e-12 || plane.Distance(o) > 1e-7) continue;
+    Bnd_Box box;  // the point may sit in an existing hole of the face: its box, not its inside
+    BRepBndLib::Add(face, box);
+    box.Enlarge(1e-6);
+    if (!box.IsOut(o)) return 0;
+  }
+  IntCurvesFace_ShapeIntersector up;
+  up.Load(target->shape, 1e-7);
+  up.Perform(gp_Lin(o, into.Reversed()), 1e-5, full * 2);
+  double nearest = full * 2;
+  for (int i = 1; i <= up.NbPnt(); ++i) nearest = std::min(nearest, up.WParameter(i));
+  return std::min(full, nearest / 2);
+}
+
 NamedShape holeTool(const HoleSpec& spec, const gp_Ax2& frame, double depth, bool through,
-                    const std::string& base) {
+                    double above, const std::string& base) {
   const double r = spec.radius;
-  const double above = std::max(1.0, 2 * std::max({r, spec.cboreRadius, spec.csinkRadius}));
   // (radius, depth) polyline, closed along the axis.
   struct P2 {
     double r;
@@ -312,15 +342,17 @@ NamedShape holeTool(const HoleSpec& spec, const gp_Ax2& frame, double depth, boo
   if (spec.kind == "counterbore") topR = spec.cboreRadius;
   if (spec.kind == "countersink") topR = spec.csinkRadius;
   pts.push_back({topR, -above});
-  roles.push_back("");  // top cap (outside the material)
+  roles.push_back("");  // top cap (on the face or outside the material)
   if (spec.kind == "counterbore") {
     pts.push_back({topR, spec.cboreDepth});
     roles.push_back("cbore.wall");
     pts.push_back({r, spec.cboreDepth});
     roles.push_back("cbore.floor");
   } else if (spec.kind == "countersink") {
-    pts.push_back({topR, 0});
-    roles.push_back("");  // above the face
+    if (above > 0) {
+      pts.push_back({topR, 0});
+      roles.push_back("");  // above the face
+    }
     const double zc = (topR - r) / std::tan(spec.csinkAngle / 2);
     pts.push_back({r, zc});
     roles.push_back("csink");
@@ -458,9 +490,14 @@ std::string execHole(const Json& feature, const Json& inputs, const std::string&
   const Json* points = feature.get("points");
   const std::string prefix = "F" + tag + ":hole(";
   std::vector<NamedInput> tools;
-  // One revolved tool per distinct depth, built in the world frame and moved to every hole
-  // (shared geometry: cheaper to build, and the boolean sees identical tools).
-  std::vector<std::pair<double, NamedShape>> canonical;
+  // One revolved tool per distinct depth and start, built in the world frame and moved to every
+  // hole (shared geometry: cheaper to build, and the boolean sees identical tools).
+  struct CanonicalTool {
+    double depth;
+    double above;
+    NamedShape shape;
+  };
+  std::vector<CanonicalTool> canonical;
   for (size_t i = 0; i < frames.size(); ++i) {
     const gp_Ax2& frame = frames[i].second;
     std::string point;
@@ -485,15 +522,21 @@ std::string execHole(const Json& feature, const Json& inputs, const std::string&
         (spec.csinkRadius - spec.radius) / std::tan(spec.csinkAngle / 2) >= depth - 1e-6) {
       raiseError("INVALID_INPUT", "The countersink is deeper than the hole");
     }
+    const double above = holeClearance(spec, frame, target.get());
     size_t ci = canonical.size();
     for (size_t c = 0; c < canonical.size(); ++c) {
-      if (std::fabs(canonical[c].first - depth) <= 1e-9 * std::max(1.0, depth)) ci = c;
+      if (std::fabs(canonical[c].depth - depth) <= 1e-9 * std::max(1.0, depth) &&
+          std::fabs(canonical[c].above - above) <= 1e-9) {
+        ci = c;
+      }
     }
-    if (ci == canonical.size()) canonical.emplace_back(depth, holeTool(spec, gp_Ax2(), depth, through, ""));
+    if (ci == canonical.size()) {
+      canonical.push_back({depth, above, holeTool(spec, gp_Ax2(), depth, through, above, "")});
+    }
     gp_Trsf place;
     place.SetDisplacement(gp_Ax3(), gp_Ax3(frame));
     const std::string base = prefix + point + ")";
-    tools.push_back(transformedNamed(namedInputOf(canonical[ci].second), place,
+    tools.push_back(transformedNamed(namedInputOf(canonical[ci].shape), place,
                                      [&base](const std::string& role) { return base + role; }));
   }
   const std::string fallback = "F" + tag + ":unnamed";
