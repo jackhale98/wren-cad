@@ -22,6 +22,7 @@ function scripted() {
       new Promise<RegenResult>((resolve, reject) => calls.push({ request, resolve, reject })),
     refFor: async () => null,
     exportPart: async () => ({ ok: true, bytes: new Uint8Array() }),
+    bodyMeshes: async () => ({ ok: true, value: [] }),
     importFile: async () => ({ ok: true, bodies: [] }),
     closePart: async () => {},
   };
@@ -254,6 +255,7 @@ describe('regen loop', () => {
       regenerate: (request) => new Promise((resolve) => calls.push({ request, resolve })),
       refFor: async () => null,
       exportPart: async () => ({ ok: true, bytes: new Uint8Array() }),
+      bodyMeshes: async () => ({ ok: true, value: [] }),
       importFile: async () => ({ ok: true, bodies: [] }),
       closePart: async () => {},
       massProperties: (shape) =>
@@ -351,6 +353,7 @@ describe('regen loop', () => {
       regenerate: (request) => new Promise((resolve) => calls.push({ request, resolve })),
       refFor: async () => null,
       exportPart: async () => ({ ok: true, bytes: new Uint8Array() }),
+      bodyMeshes: async () => ({ ok: true, value: [] }),
       importFile: async () => ({ ok: true, bodies: [] }),
       closePart: async () => {},
       massProperties: async (shape, d) => {
@@ -445,6 +448,7 @@ describe('regen loop', () => {
       regenerate: (request) => new Promise((resolve) => calls.push({ request, resolve })),
       refFor: async () => null,
       exportPart: async () => ({ ok: true, bytes: new Uint8Array() }),
+      bodyMeshes: async () => ({ ok: true, value: [] }),
       importFile: async () => ({ ok: true, bodies: [] }),
       closePart: async () => {},
       massProperties: () => Promise.reject(new Error('worker gone')),

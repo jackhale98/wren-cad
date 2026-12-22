@@ -840,8 +840,8 @@ Choose the export control in the top bar (on a phone, in the **Export** tab). Th
 For STL, 3MF and GLB, choose the tessellation quality: **Coarse** (0.1 mm), **Standard** (0.02 mm)
 or **Fine** (0.005 mm). If the part has several bodies, you can choose which ones to export.
 
-STEP and STL are made by the geometry kernel, so they need it to be ready. Until it is, the export
-says that the kernel is still loading.
+STEP, STL, 3MF and GLB are made by the geometry kernel, so they need it to be ready. Until it is, the
+export says that the kernel is still loading.
 
 BREP export is not offered in the export menu yet.
 

@@ -419,30 +419,19 @@ export async function exportDoc(wb: Workbench, request: ExportRequest): Promise<
     if (refuseMissing(wb) || (request.configurations !== 'all' && refuseIssues(wb))) return;
     if (request.configurations === 'all') return await exportAll(wb, request);
     const base = exportBase(wb);
-    if (request.target === '3mf' || request.target === 'glb') {
-      const bodies = (view?.result.bodies ?? []).filter(
-        (b) => !request.options.bodies || request.options.bodies.includes(b.id),
-      );
-      if (bodies.length === 0) return wb.toast('There is nothing to export yet.', 'info');
-      const { meshExporters } = await import('@wren-cad/io');
-      const color = wb.bodyColor();
-      const items = bodies.map((b, i) => ({
-        name: `Body ${i + 1}`,
-        mesh: b.mesh,
-        ...(color ? { color } : {}),
-      }));
-      const bytes =
-        request.target === '3mf'
-          ? meshExporters.to3mf(items, 'millimeter')
-          : meshExporters.toGlb(items);
-      await lib.saveFile(bytes, `${base}.${request.target}`, lib.MIME[request.target]);
-      wb.exports.set((n) => n + 1);
-      return;
-    }
-    // Exact formats need the kernel (phones boot it now).
+    // Every format needs the kernel (phones boot it now): the meshes on screen are only as fine as
+    // the view needs, not what the chosen quality promises.
     const live = view?.source === 'live' || (await wb.whenLive());
     const modeling = wb.modeling;
     if (!modeling || !live) return wb.toast('The geometry kernel is still loading.', 'info');
+    if (request.target === '3mf' || request.target === 'glb') {
+      const { exportMeshes } = await import('./config-export');
+      const m = await exportMeshes(modeling, part.id, request, wb.bodyColor());
+      if (!m.ok) return wb.toast(m.error.message, 'error');
+      await lib.saveFile(m.value, `${base}.${request.target}`, lib.MIME[request.target]);
+      wb.exports.set((n) => n + 1);
+      return;
+    }
     const r = await modeling.exportPart(part.id, request.target, request.options);
     if (!r.ok) return wb.toast(r.error.message, 'error');
     const ext = request.target === 'step' ? 'step' : request.target;

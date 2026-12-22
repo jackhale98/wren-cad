@@ -361,7 +361,7 @@ export interface ExportOptions {
   /** STL: one file per body (zip) instead of one merged file. */
   stlPerBody?: boolean;
   /**
-   * STL tessellation quality. UI presets: coarse (0.1 mm, 0.5 rad), standard (0.02 mm, 0.25 rad),
+   * Tessellation quality of STL (and of `bodyMeshes`, for 3MF and GLB). UI presets: coarse (0.1 mm, 0.5 rad), standard (0.02 mm, 0.25 rad),
    * fine (0.005 mm, 0.1 rad) — chord deviation in mm and angle in radians, independent of the
    * viewport meshing.
    */
@@ -444,6 +444,15 @@ export interface ModelingApi extends KernelApi {
   ): Promise<
     { ok: true; bytes: Uint8Array; pmi?: PmiExportReport } | { ok: false; error: KernelError }
   >;
+  /**
+   * Meshes of the latest regen's bodies at an export quality, for the mesh formats written outside
+   * the kernel (3MF, GLB): chord deviation in mm and angle in radians, as `ExportOptions` (default:
+   * standard). A mesh-only body returns its own triangles. Buffers are transferred.
+   */
+  bodyMeshes(
+    partId: Id,
+    options?: Pick<ExportOptions, 'bodies' | 'linearDeflection' | 'angularDeflection'>,
+  ): Promise<Result<{ id: string; mesh: MeshBuffers }[]>>;
   /**
    * Imports a STEP/BREP/STL file as reference bodies (M1: STEP → solids). M5: a STEP file's
    * semantic and presentation PMI come back in `pmi`, on the returned bodies' sub-shape indices.

@@ -28,7 +28,7 @@ import type { ExportResult, ImportedPmi, RegenOutput } from '@wren-cad/kernel-cl
 /** The calls the app needs. `Remote<ModelingApi>` (Comlink) and the fake both satisfy it. */
 export type ModelingPort = Pick<
   ModelingApi,
-  'regenerate' | 'refFor' | 'exportPart' | 'importFile' | 'closePart'
+  'regenerate' | 'refFor' | 'exportPart' | 'bodyMeshes' | 'importFile' | 'closePart'
 > &
   Partial<
     Pick<
@@ -475,6 +475,7 @@ export interface Modeling {
   refFor(partId: Id, query: EntityQuery): Promise<EntityRef | null>;
   /** With `options.pmi`: the PMI report too (M5a). */
   exportPart(partId: Id, format: ExportFormat, options?: ExportOptions): Promise<ExportResult>;
+  bodyMeshes: ModelingApi['bodyMeshes'];
   closePart(partId: Id): Promise<void>;
   /** Exact measurement on the latest regen (M2). */
   measure(partId: Id, a: MeasureTarget, b?: MeasureTarget): Promise<Result<Measurement>>;
@@ -505,6 +506,13 @@ export function createModeling(port: ModelingPort): Modeling {
     async exportPart(partId, format, options) {
       try {
         return await port.exportPart(partId, format, options);
+      } catch (err) {
+        return { ok: false, error: asKernelError(err) };
+      }
+    },
+    async bodyMeshes(partId, options) {
+      try {
+        return await port.bodyMeshes(partId, options);
       } catch (err) {
         return { ok: false, error: asKernelError(err) };
       }

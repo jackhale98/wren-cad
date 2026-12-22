@@ -190,6 +190,18 @@ describe('paramUsage of annotations (M4)', () => {
   });
 });
 
+describe('paramUsage of the material', () => {
+  it('lists a density that uses a parameter', () => {
+    const doc = docWith([['rho', '2.7 g/cm^3']], []);
+    const part = doc.parts[0];
+    if (!part) throw new Error('no part');
+    part.material = { name: 'Alloy', density: 'rho * 1.1' };
+    expect((paramUsage(doc).P1 ?? []).map((u) => [u.label, u.detail])).toEqual([
+      ['Part 1: Alloy', 'density'],
+    ]);
+  });
+});
+
 describe('the UI word lists match the document', () => {
   it('every unit the document knows is refused as a new parameter name', () => {
     for (const unit of UNITS.keys()) expect(UNIT_WORDS).toContain(unit);

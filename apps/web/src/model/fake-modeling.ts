@@ -31,6 +31,7 @@ import type {
   MeshBuffers,
   MeshOptions,
   MeshQuality,
+  ModelingApi,
   NamingMap,
   RegenRequest,
   RegenResult,
@@ -678,6 +679,23 @@ export function createFakeModeling(kernel: KernelPort, options: FakeModelingOpti
         if (!file)
           return { ok: false as const, error: err('INTERNAL', 'The export produced no file') };
         return { ok: true as const, bytes: file.bytes };
+      }),
+
+    bodyMeshes: (partId: Id, opts: Parameters<ModelingApi['bodyMeshes']>[1] = {}) =>
+      serial(async () => {
+        const bodies = (parts.get(partId)?.bodies ?? []).filter(
+          (b) => !opts.bodies || opts.bodies.includes(b.id),
+        );
+        const out: { id: string; mesh: MeshBuffers }[] = [];
+        for (const b of bodies) {
+          const m = await kernel.mesh(b.shape, {
+            linearDeflection: opts.linearDeflection ?? 0.02,
+            angularDeflection: opts.angularDeflection ?? 0.25,
+          });
+          if (!m.ok) return { ok: false as const, error: m.error };
+          out.push({ id: b.id, mesh: m.value });
+        }
+        return { ok: true as const, value: out };
       }),
 
     importFile: (bytes: Uint8Array, format: ExportFormat) =>

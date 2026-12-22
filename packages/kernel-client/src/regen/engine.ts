@@ -376,6 +376,34 @@ export class RegenEngine {
     return { shape: body.shape, kind: t.kind, index: t.index };
   }
 
+  /** `ModelingApi.bodyMeshes`: not cached, so an export never changes what the viewport shows. */
+  bodyMeshes(
+    partId: Id,
+    options: Pick<ExportOptions, 'bodies' | 'linearDeflection' | 'angularDeflection'> = {},
+  ): Promise<Result<{ id: string; mesh: MeshBuffers }[]>> {
+    const key = () => [this.contentOf(partId, 'main'), options];
+    return this.guarded('Exporting the part', key, async () => {
+      const wanted = options.bodies;
+      const bodies = (this.cache.slotCache(partId, 'main')?.latest?.bodies ?? []).filter(
+        (b) => wanted === undefined || wanted.includes(b.id),
+      );
+      if (bodies.length === 0) {
+        return { ok: false, error: kerr('INVALID_INPUT', 'There are no bodies to export') };
+      }
+      const out: { id: string; mesh: MeshBuffers }[] = [];
+      for (const b of bodies) {
+        const m = await this.core.kernel.mesh(b.shape, {
+          linearDeflection: options.linearDeflection ?? 0.02,
+          angularDeflection: options.angularDeflection ?? 0.25,
+          relative: false,
+        });
+        if (!m.ok) return m;
+        out.push({ id: b.id, mesh: m.value });
+      }
+      return { ok: true, value: out };
+    });
+  }
+
   exportPart(partId: Id, format: ExportFormat, options: ExportOptions = {}): Promise<ExportResult> {
     const key = () => [this.contentOf(partId, 'main'), format, options];
     return this.guarded('Exporting the part', key, async (): Promise<ExportResult> => {

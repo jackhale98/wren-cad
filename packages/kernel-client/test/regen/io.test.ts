@@ -133,6 +133,37 @@ describe.skipIf(!built)(`regen golden: materials, export, picking${skipNote}`, (
     for (const b of back.bodies) await api.release(b.shape);
   });
 
+  it('bodyMeshes follows the asked quality, encloses the B-rep volume, and leaves the view alone', async () => {
+    const v = r.bodies[0]?.massProperties?.volume ?? 0;
+    const meshed = async (linearDeflection: number, angularDeflection: number) => {
+      const out = await api.bodyMeshes(PART, { linearDeflection, angularDeflection });
+      if (!out.ok) throw new Error(JSON.stringify(out.error));
+      expect(out.value.map((b) => b.id)).toEqual(r.bodies.map((b) => b.id));
+      const m = out.value[0]?.mesh;
+      if (!m) throw new Error('no mesh');
+      let six = 0;
+      const p = (i: number) => [0, 1, 2].map((k) => m.positions[3 * (m.indices[i] ?? 0) + k] ?? 0);
+      for (let t = 0; t < m.indices.length; t += 3) {
+        const [a, b, c] = [p(t), p(t + 1), p(t + 2)] as [number[], number[], number[]];
+        const [ax, ay, az] = a as [number, number, number];
+        const [bx, by, bz] = b as [number, number, number];
+        const [cx, cy, cz] = c as [number, number, number];
+        six += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+      }
+      return { triangles: m.indices.length / 3, error: Math.abs(six / 6 / v - 1) };
+    };
+    const fine = await meshed(0.005, 0.1);
+    const coarse = await meshed(0.1, 0.5); // after the fine one: a finer mesh is never handed back
+    const standard = await meshed(0.02, 0.25);
+    expect(coarse.triangles).toBeLessThan(standard.triangles);
+    expect(standard.triangles).toBeLessThan(fine.triangles);
+    expect(fine.error).toBeLessThan(coarse.error);
+    expect(fine.error).toBeLessThan(5e-4);
+    const again = await api.regenerate({ doc: aluminiumBracket(), partId: PART, quality: 'fine' });
+    expect(again.bodies[0]?.mesh.indices.length).toBe(r.bodies[0]?.mesh.indices.length);
+    expect((await api.bodyMeshes(PART, { bodies: ['none'] })).ok).toBe(false);
+  });
+
   it('per-body STL is a zip; options.bodies filters', async () => {
     const MP = fid('MP2');
     const A = fid('XA');

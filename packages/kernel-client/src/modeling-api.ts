@@ -198,6 +198,10 @@ export function createModelingApi(deps: ModelingApiDeps): ModelingApiImpl {
       const r = await engine.exportPart(partId, format, options);
       return r.ok ? transfer(r, [r.bytes.buffer as ArrayBuffer]) : r;
     },
+    async bodyMeshes(partId, options) {
+      const r = await engine.bodyMeshes(partId, options);
+      return r.ok ? transfer(r, meshListTransferables(r.value.map((b) => b.mesh))) : r;
+    },
     importedPmi: (partId, featureId, slot) => engine.importedPmi(partId, featureId, slot),
     sketchGenerated: (partId, sketchId, entityId, slot) =>
       engine.sketchGenerated(partId, sketchId, entityId, slot),

@@ -5,9 +5,10 @@
  * written: files are never renamed or overwritten silently.
  */
 
-import type { ExportFormat, Id } from '@wren-cad/contracts';
+import type { ExportFormat, Id, Result } from '@wren-cad/contracts';
 import { exportFileNames, resolveConfiguration } from '@wren-cad/document';
 import type { ExportRequest } from '@wren-cad/ui';
+import type { Modeling } from '../model/modeling';
 import { activeIdOf, isMissingActive } from './config-model';
 import type { Workbench } from './workbench';
 import { fileBase } from './workbench-util';
@@ -62,6 +63,33 @@ function download(bytes: Uint8Array, name: string, mime: string): void {
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
+}
+
+/** A 3MF or GLB file of the latest regen's bodies, meshed at the quality that was chosen. */
+export async function exportMeshes(
+  modeling: Pick<Modeling, 'bodyMeshes'>,
+  partId: Id,
+  request: ExportRequest,
+  color: string | undefined,
+): Promise<Result<Uint8Array>> {
+  const { bodies, linearDeflection, angularDeflection } = request.options;
+  const r = await modeling.bodyMeshes(partId, {
+    ...(bodies ? { bodies } : {}),
+    ...(linearDeflection !== undefined ? { linearDeflection } : {}),
+    ...(angularDeflection !== undefined ? { angularDeflection } : {}),
+  });
+  if (!r.ok) return r;
+  const { meshExporters } = await import('@wren-cad/io');
+  const items = r.value.map((b, i) => ({
+    name: `Body ${i + 1}`,
+    mesh: b.mesh,
+    ...(color ? { color } : {}),
+  }));
+  const value =
+    request.target === '3mf'
+      ? meshExporters.to3mf(items, 'millimeter')
+      : meshExporters.toGlb(items);
+  return { ok: true, value };
 }
 
 /** "Export all": one file per configuration. */
@@ -175,21 +203,14 @@ export async function exportAll(wb: Workbench, request: ExportRequest): Promise<
               });
             }
           } else {
-            const bodies = result.bodies.filter(
-              (b) => !request.options.bodies || request.options.bodies.includes(b.id),
-            );
-            const { meshExporters } = await import('@wren-cad/io');
             const color =
               resolved.doc.parts[0]?.color ?? resolved.doc.parts[0]?.material?.appearance;
-            const items = bodies.map((b, i) => ({
-              name: `Body ${i + 1}`,
-              mesh: b.mesh,
-              ...(color ? { color } : {}),
-            }));
-            bytes =
-              target === '3mf'
-                ? meshExporters.to3mf(items, 'millimeter')
-                : meshExporters.toGlb(items);
+            const r = await guard(exportMeshes(modeling, part.id, request, color));
+            if (!r.ok) {
+              skipped.push(nameOf(f.configurationId));
+              continue;
+            }
+            bytes = r.value;
           }
           download(bytes, f.fileName, lib.MIME[target as keyof typeof lib.MIME]);
           saved.push(f.fileName);
