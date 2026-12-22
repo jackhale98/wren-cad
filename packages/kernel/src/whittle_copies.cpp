@@ -300,15 +300,17 @@ struct HoleSpec {
 
 // How far above its origin the drill may start without cutting anything that is not the hole's rim:
 // 0 on a flat face square to the drill; otherwise the full extension, or half the way to the next
-// material above. A bare tool (no target) gets the full extension.
-double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecord* target) {
+// material above. `forCopies`: the tool a mirror or pattern places elsewhere, where the face may be
+// a little higher, so it keeps an extension that only the material above the source hole limits.
+// Without a target nothing is known and the extension is the full one.
+double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecord* target, bool forCopies) {
   const double widest = std::max({spec.radius, spec.cboreRadius, spec.csinkRadius});
   const double full = std::max(1.0, 2 * widest);
   if (target == nullptr) return full;
   const gp_Pnt o = frame.Location();
   const gp_Dir into = frame.Direction();
   const Topo& topo = target->topo();
-  for (int i = 1; i <= topo.faces.Extent(); ++i) {
+  for (int i = 1; i <= topo.faces.Extent() && !forCopies; ++i) {
     const TopoDS_Face face = TopoDS::Face(topo.faces(i));
     gp_Pln plane;
     gp_Dir n;
@@ -470,9 +472,9 @@ std::string execHole(const Json& feature, const Json& inputs, const std::string&
   }
   double throughDepth = 0;
   if (through) {
-    // Sized by the body when there is one; a bare tool is 10 m deep (longer than any part).
+    // Sized by the body it cuts; a tool for copies is 10 m deep (longer than any part).
     throughDepth = 1e4;
-    if (target) {
+    if (target && op == "cut") {
       Bnd_Box box;
       BRepBndLib::Add(target->shape, box);
       if (!box.IsVoid()) throughDepth = 2 * std::sqrt(box.SquareExtent()) + 1;
@@ -522,7 +524,7 @@ std::string execHole(const Json& feature, const Json& inputs, const std::string&
         (spec.csinkRadius - spec.radius) / std::tan(spec.csinkAngle / 2) >= depth - 1e-6) {
       raiseError("INVALID_INPUT", "The countersink is deeper than the hole");
     }
-    const double above = holeClearance(spec, frame, target.get());
+    const double above = holeClearance(spec, frame, target.get(), op == "new");
     size_t ci = canonical.size();
     for (size_t c = 0; c < canonical.size(); ++c) {
       if (std::fabs(canonical[c].depth - depth) <= 1e-9 * std::max(1.0, depth) &&

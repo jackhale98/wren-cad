@@ -239,6 +239,72 @@ describe.skipIf(!m3)(`regen golden (M3): edit upstream${note}`, () => {
     relClose(totalVolume(wide.bodies) - totalVolume(f0.bodies), (100 - 80) * 50 * 10, 1e-6);
   }, 120_000);
 
+  it('holes patterned along a slot’s floor leave its ceiling whole', async () => {
+    const B0 = fid('MSB');
+    const B1 = fid('MSC');
+    const box = (
+      id: string,
+      op: 'new' | 'cut',
+      at: [number, number, number],
+      d: [string, string, string],
+    ): Feature => ({
+      id,
+      type: 'primitive',
+      name: op === 'new' ? 'Block' : 'Slot',
+      suppressed: false,
+      op,
+      shape: 'box',
+      dx: d[0],
+      dy: d[1],
+      dz: d[2],
+      frame: { origin: at, z: [0, 0, 1], x: [1, 0, 0] },
+    });
+    const floor = `F${B1}:face.zmin`;
+    const s = new Sk();
+    s.point('p', 15, 20);
+    s.dim({ kind: 'hDistance', a: '@origin', b: 'p' }, '15 mm');
+    s.dim({ kind: 'vDistance', a: '@origin', b: 'p' }, '20 mm');
+    const hole: HoleFeature = {
+      id: H,
+      type: 'hole',
+      name: 'Hole',
+      suppressed: false,
+      points: [{ name: `S${S2}:p(p)`, kind: 'vertex' }],
+      face: face(floor),
+      standard: 'ISO',
+      kind: 'simple',
+      size: 'M6',
+      fit: 'normal',
+      end: { kind: 'blind', depth: '5 mm' },
+    };
+    const pattern: LinearPatternFeature = {
+      id: P,
+      type: 'linearPattern',
+      name: 'Holes',
+      suppressed: false,
+      source: { kind: 'features', features: [H] },
+      direction: edge('origin:X'),
+      reverse: false,
+      count: '3',
+      spacing: '12 mm',
+    };
+    const doc = (gap: string) =>
+      makeDoc({ gap }, [
+        box(B0, 'new', [0, 0, 0], ['60 mm', '40 mm', '30 mm']),
+        box(B1, 'cut', [-1, -1, 10], ['62 mm', '42 mm', 'gap']),
+        s.feature(S2, face(floor), 'Hole points'),
+        hole,
+        pattern,
+      ]);
+    // Two gaps, both lower than the 6.6 mm a free-standing drill starts above its face; the second
+    // edit must not reuse the tool cached for the first.
+    for (const gap of [5, 2]) {
+      const r = await regen(doc(`${gap} mm`));
+      expect(states(r), describeFailures(r)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
+      relClose(totalVolume(r.bodies), 60 * 40 * (30 - gap) - 3 * Math.PI * 3.3 ** 2 * 5, 1e-6);
+    }
+  });
+
   it('through-all cuts are patterned (with a skip) and mirrored, through upstream edits', async () => {
     // Regression (rp10-comb-plate): the tool of a through-all extrude was built as the feature
     // alone with op `new`, which the kernel refuses ("Through all needs a body to go through"),

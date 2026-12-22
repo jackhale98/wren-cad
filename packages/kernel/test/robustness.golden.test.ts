@@ -323,6 +323,24 @@ for (const { variant } of VARIANTS) {
         relClose(ss.mass(r.shape).volume, 16_000 + 7_200 - PI * 25 * 5, 1e-7);
       });
 
+      it('the tool that patterns copy stops short of the ceiling too', () => {
+        const ss = session();
+        const body = slotted(ss, 8);
+        const at = [down(15, 20, 10)];
+        const tool = ss.exec(
+          hole(at, { op: 'new' }),
+          holeInputs(body.shape, at, { '/diameter': 10, '/end/depth': 5 }),
+        );
+        // Half the 8 mm gap, not the 10 mm a free-standing tool gets.
+        relClose(ss.mass(tool.shape).volume, PI * 25 * (5 + 4), 1e-7);
+        const open = ss.exec(boxFeature(BOX), boxValues(60, 40, 10));
+        const free = ss.exec(
+          hole(at, { op: 'new' }),
+          holeInputs(open.shape, at, { '/diameter': 10, '/end/depth': 5 }),
+        );
+        relClose(ss.mass(free.shape).volume, PI * 25 * (5 + 10), 1e-7);
+      });
+
       it('on a cylinder it still clears the rim', () => {
         const ss = session();
         const cyl = ss.exec(

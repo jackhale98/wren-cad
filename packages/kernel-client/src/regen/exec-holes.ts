@@ -177,10 +177,19 @@ export async function planHole(
       run: () => runOnBody(core, f, target, toolInputs, key),
       tool: {
         featureId: f.id,
-        key: hashKey({ t: 'tool', def: definition(f), values: kv, frames, refs: refKeys }),
+        key: hashKey({
+          t: 'tool',
+          def: definition(f),
+          values: kv,
+          frames,
+          refs: refKeys,
+          body: [body.id, body.key],
+        }),
         op: 1,
-        // Without `target` the kernel returns the drill solids alone (proposed in ADR-036).
-        build: () => core.exec(f, toolInputs),
+        // `op: 'new'` returns the drill solids alone; the target tells the kernel how far above the
+        // face they may start without reaching other material (a slot's ceiling).
+        build: () =>
+          core.exec({ ...f, op: 'new' } as HoleFeature, { ...toolInputs, target: target.shape }),
       },
     },
   };
