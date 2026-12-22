@@ -111,3 +111,31 @@ test('⌘K → "Check for updates" reports up to date, or offers the update', as
   await page.getByText('Check for updates').click();
   await expect(page.getByTestId('update-available')).toBeVisible({ timeout: 15_000 });
 });
+
+test('an update applied in one tab can still be taken in another (audit 5.4)', async ({
+  page,
+  context,
+}) => {
+  const other = await context.newPage();
+  for (const p of [page, other]) {
+    await p.goto(BASE);
+    await p.waitForFunction(() => window.crossOriginIsolated === true);
+    await p.mouse.click(5, 300);
+  }
+  deployNewServiceWorker();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByTestId('update-available')).toBeVisible({ timeout: 15_000 });
+  const origin = (p: typeof page) => p.evaluate(() => performance.timeOrigin);
+  const [mine, theirs] = [await origin(page), await origin(other)];
+
+  await page.getByTestId('update-available').click();
+  await page.waitForFunction((t0) => performance.timeOrigin !== t0, mine, { timeout: 15_000 });
+
+  // The other tab was not reloaded under its user, and its button works.
+  const button = other.getByTestId('update-available');
+  await expect(button).toBeVisible({ timeout: 15_000 });
+  expect(await origin(other)).toBe(theirs);
+  await button.click();
+  await other.waitForFunction((t0) => performance.timeOrigin !== t0, theirs, { timeout: 15_000 });
+  await expect(button).toHaveCount(0);
+});
