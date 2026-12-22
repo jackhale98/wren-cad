@@ -62,6 +62,16 @@ describe('ParamsTable', () => {
     expect(vals).toEqual(['60 mm', '40 mm', '5 mm', '8.175 mm', '15°', '—']);
   });
 
+  it('shows the value beside the name only when it says more than the expression', () => {
+    setup();
+    const hidden = screen
+      .getAllByTestId('param-value')
+      .map((n) => [n.textContent, n.classList.contains('sr-only')]);
+    expect(hidden).toContainEqual(['60 mm', true]); // typed as "60 mm"
+    expect(hidden).toContainEqual(['8.175 mm', false]);
+    expect(hidden).toContainEqual(['—', false]);
+  });
+
   it('shows expression errors inline with the offending span underlined', () => {
     setup();
     const field = screen.getByRole('textbox', { name: 'Expression for bad' });

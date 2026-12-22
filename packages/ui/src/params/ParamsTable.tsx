@@ -168,6 +168,10 @@ function ParamRow({
   const uses = props.usedBy?.[param.id];
   const used = uses ? uses.length : (usage?.[param.id] ?? 0);
   const [showUses, setShowUses] = useState(false);
+  const canDescribe = structural && !param.description && !describing;
+  const value = result?.ok ? fmt(result.value, result.dimension) : '—';
+  /** `80 mm` in the field needs no `80 mm` beside it (still read out, and in the row's text). */
+  const sameAsTyped = value.replace(/\s/g, '') === shown.replace(/\s/g, '');
   const usesId = useId();
   const hintId = useId();
 
@@ -199,7 +203,7 @@ function ParamRow({
         animate={{ x: 0 }}
         transition={spring}
         className={cn(
-          'flex gap-1.5 rounded-[10px] p-2 transition-colors duration-fast hover:bg-surface-2/70 focus-within:bg-surface-2/70',
+          'flex gap-1.5 rounded-[10px] px-2 py-1.5 transition-colors duration-fast hover:bg-surface-2/70 focus-within:bg-surface-2/70',
           dragging && 'bg-surface shadow-float',
           shaking > 0 && 'bg-danger-soft',
         )}
@@ -222,7 +226,7 @@ function ParamRow({
             <GripVertical className="size-4" />
           </span>
         ) : null}
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1">
               {structural ? (
@@ -294,10 +298,11 @@ function ParamRow({
               data-testid="param-value"
               className={cn(
                 'tnum shrink-0 text-right text-ui font-medium',
+                sameAsTyped && 'sr-only',
                 result?.ok ? 'text-fg' : 'text-fg-subtle',
               )}
             >
-              {result?.ok ? fmt(result.value, result.dimension) : '—'}
+              {value}
             </span>
             {onRemove ? (
               <IconButton
@@ -315,66 +320,6 @@ function ParamRow({
               />
             ) : null}
           </div>
-          {props.usedBy ? (
-            <div>
-              <button
-                type="button"
-                data-testid="param-used-by"
-                aria-expanded={used > 0 ? showUses : undefined}
-                aria-controls={used > 0 ? usesId : undefined}
-                disabled={used === 0}
-                onClick={() => setShowUses((v) => !v)}
-                className={cn(
-                  'flex items-center gap-1 rounded-[7px] px-1.5 text-2xs font-medium text-fg-muted enabled:hover:text-fg',
-                  touch ? 'min-h-11' : 'h-6',
-                )}
-              >
-                {used > 0 ? (
-                  <ChevronRight
-                    className={cn(
-                      'size-3.5 transition-transform duration-fast',
-                      showUses && 'rotate-90',
-                    )}
-                    aria-hidden
-                  />
-                ) : null}
-                {used === 0 ? 'Not used yet' : `Used by ${used}`}
-              </button>
-              {showUses && uses && used > 0 ? (
-                <ul id={usesId} aria-label={`Used by, ${param.name}`} className="m-0 list-none p-0">
-                  {uses.map((u) => (
-                    <li key={u.key}>
-                      <button
-                        type="button"
-                        data-testid="param-use"
-                        onClick={() =>
-                          u.kind === 'param' && !u.configurationId
-                            ? onFocusParam(u.paramId ?? '')
-                            : props.onSelectUse?.(u)
-                        }
-                        className={cn(
-                          'flex w-full items-center gap-2 rounded-[7px] px-1.5 text-left text-ui hover:bg-surface-3',
-                          touch ? 'min-h-11' : 'min-h-7',
-                        )}
-                      >
-                        {u.kind === 'dimension' ? (
-                          <PencilRuler className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                        ) : u.kind === 'param' ? (
-                          <Variable className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                        ) : (
-                          <Box className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">{u.label}</span>
-                        {u.detail ? (
-                          <span className="shrink-0 text-2xs text-fg-muted">{u.detail}</span>
-                        ) : null}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </div>
-          ) : null}
           {nameError ? (
             <p role="alert" className="px-1.5 text-2xs text-danger-text">
               {nameError}
@@ -442,20 +387,83 @@ function ParamRow({
                 touch ? 'h-11' : 'h-6',
               )}
             />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setDescribing(true)}
-              className={cn(
-                'self-start rounded-[7px] px-1.5 text-2xs font-medium text-fg-subtle hover:text-fg',
-                touch ? 'h-11 min-w-11' : 'h-5',
-                !touch &&
-                  'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 group-focus-within/row:opacity-100',
-              )}
-            >
-              Add description
-            </button>
-          )}
+          ) : null}
+          {props.usedBy || canDescribe ? (
+            <div className="flex items-center gap-2">
+              {props.usedBy ? (
+                <button
+                  type="button"
+                  data-testid="param-used-by"
+                  aria-expanded={used > 0 ? showUses : undefined}
+                  aria-controls={used > 0 ? usesId : undefined}
+                  disabled={used === 0}
+                  onClick={() => setShowUses((v) => !v)}
+                  className={cn(
+                    'flex items-center gap-1 rounded-[7px] px-1.5 text-2xs font-medium text-fg-muted enabled:hover:text-fg',
+                    touch ? 'min-h-11' : 'h-6',
+                  )}
+                >
+                  {used > 0 ? (
+                    <ChevronRight
+                      className={cn(
+                        'size-3.5 transition-transform duration-fast',
+                        showUses && 'rotate-90',
+                      )}
+                      aria-hidden
+                    />
+                  ) : null}
+                  {used === 0 ? 'Not used yet' : `Used by ${used}`}
+                </button>
+              ) : null}
+              {canDescribe ? (
+                <button
+                  type="button"
+                  onClick={() => setDescribing(true)}
+                  className={cn(
+                    'rounded-[7px] px-1.5 text-2xs font-medium text-fg-subtle hover:text-fg',
+                    touch ? 'h-11 min-w-11' : 'h-6',
+                    !touch &&
+                      'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 group-focus-within/row:opacity-100',
+                  )}
+                >
+                  Add description
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+          {props.usedBy && showUses && uses && used > 0 ? (
+            <ul id={usesId} aria-label={`Used by, ${param.name}`} className="m-0 list-none p-0">
+              {uses.map((u) => (
+                <li key={u.key}>
+                  <button
+                    type="button"
+                    data-testid="param-use"
+                    onClick={() =>
+                      u.kind === 'param' && !u.configurationId
+                        ? onFocusParam(u.paramId ?? '')
+                        : props.onSelectUse?.(u)
+                    }
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-[7px] px-1.5 text-left text-ui hover:bg-surface-3',
+                      touch ? 'min-h-11' : 'min-h-7',
+                    )}
+                  >
+                    {u.kind === 'dimension' ? (
+                      <PencilRuler className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                    ) : u.kind === 'param' ? (
+                      <Variable className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                    ) : (
+                      <Box className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{u.label}</span>
+                    {u.detail ? (
+                      <span className="shrink-0 text-2xs text-fg-muted">{u.detail}</span>
+                    ) : null}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {confirmRemove ? (
             <div
               role="alert"
