@@ -1057,6 +1057,88 @@ describe('AnnotationInspector', () => {
   });
 });
 
+describe('texts of an annotation are typed as a draft (audit 2.12)', () => {
+  it('one change per edit, on Enter or blur; Escape puts the stored text back', async () => {
+    const onChange = vi.fn();
+    renderUI(<AnnotationInspector {...inspector({ onChange })} />);
+    const before = screen.getByRole('textbox', { name: 'Text before the value' });
+    await userEvent.type(before, '4x ');
+    expect(before).toHaveValue('4x ');
+    expect(onChange).not.toHaveBeenCalled();
+    await userEvent.tab();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ ...dim, text: { prefix: '4x ' } });
+    const after = screen.getByRole('textbox', { name: 'Text after the value' });
+    await userEvent.type(after, 'TYP{Enter}');
+    await userEvent.tab();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenLastCalledWith({ ...dim, text: { suffix: 'TYP' } });
+    await userEvent.type(after, 'no{Escape}');
+    expect(after).toHaveValue('');
+    await userEvent.tab();
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('a note keeps its lines with Shift+Enter; a datum letter is checked while typed', async () => {
+    const onChange = vi.fn();
+    const note: Annotation = {
+      id: 'N1',
+      kind: 'note',
+      origin: { kind: 'drawing', drawingId: 'D' },
+      refs: [{ name: 'e1', kind: 'edge' }],
+      text: 'A',
+    };
+    const { rerender } = renderUI(
+      <AnnotationInspector {...inspector({ annotation: note, onChange, valueText: undefined })} />,
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Note text' }),
+      '{Shift>}{Enter}{/Shift}B{Enter}',
+    );
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith({ ...note, text: 'A\nB' });
+    const datum: Annotation = { ...note, id: 'D9', kind: 'datumFeature', label: 'A' } as Annotation;
+    rerender(
+      <AnnotationInspector {...inspector({ annotation: datum, onChange, valueText: undefined })} />,
+    );
+    const letter = screen.getByLabelText('Datum letter');
+    await userEvent.clear(letter);
+    await userEvent.type(letter, 'i');
+    expect(letter).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(/not used as datum letters/)).toBeVisible();
+    expect(onChange).toHaveBeenCalledTimes(1);
+    await userEvent.type(letter, '{Backspace}c{Enter}');
+    expect(onChange).toHaveBeenLastCalledWith({ ...datum, label: 'C' });
+  });
+});
+
+describe('what a dimension shows', () => {
+  it('its decimals are chosen inline; empty is the drawing’s style (audit 2.2)', async () => {
+    const onChange = vi.fn();
+    const { rerender } = renderUI(<AnnotationInspector {...inspector({ onChange })} />);
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Decimals' }), '3');
+    expect(onChange).toHaveBeenLastCalledWith({ ...dim, text: { precision: 3 } });
+    const three = { ...dim, text: { precision: 3 } } as Annotation;
+    rerender(<AnnotationInspector {...inspector({ onChange, annotation: three })} />);
+    expect(screen.getByRole('combobox', { name: 'Decimals' })).toHaveValue('3');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Decimals' }), '');
+    expect(onChange).toHaveBeenLastCalledWith({ ...dim, text: {} });
+  });
+  it('a measured angle offers both sectors by their angles (audit 2.4)', async () => {
+    const onChange = vi.fn();
+    const angleSector = {
+      value: 'between' as const,
+      between: '60°',
+      supplement: '120°',
+      onChange,
+    };
+    renderUI(<AnnotationInspector {...inspector({ angleSector })} />);
+    expect(screen.getByRole('radio', { name: '60°' })).toBeChecked();
+    await userEvent.click(screen.getByRole('radio', { name: '120°' }));
+    expect(onChange).toHaveBeenCalledWith('supplement');
+  });
+});
+
 describe('ImportPanel', () => {
   const rows = [
     {
@@ -1322,6 +1404,22 @@ describe('DrawingList', () => {
 });
 
 describe('DrawingExportPanel', () => {
+  it('names the characters the drawing font cannot draw, before exporting (audit 2.11)', () => {
+    renderUI(
+      <DrawingExportPanel
+        sheetName="Sheet 1"
+        sheetCount={1}
+        busy={null}
+        attentionCount={0}
+        missingCharacters={[{ sheet: 'Sheet 1', characters: ['図', '面'] }]}
+        onExport={() => {}}
+      />,
+    );
+    expect(screen.getByTestId('export-missing-characters')).toHaveTextContent(
+      'cannot draw 図 面 (Sheet 1)',
+    );
+  });
+
   it('offers PDF, SVG and both DXF profiles, says when items need attention, and disables while busy', async () => {
     const onExport = vi.fn();
     const { rerender } = renderUI(
@@ -1361,6 +1459,52 @@ describe('DrawingExportPanel', () => {
 });
 
 describe('SheetSettings', () => {
+  it('deletes a sheet only after saying what goes with it (audit 2.10)', async () => {
+    const onRemoveSheet = vi.fn();
+    renderUI(
+      <SheetSettings
+        drawingName="Plate"
+        onRename={() => {}}
+        family="iso"
+        gps="ISO 1101:2017"
+        surfaceFinish="ISO 21920-1:2021"
+        generalTolerance=""
+        onGeneralTolerance={() => {}}
+        projection="first"
+        onProjection={() => {}}
+        sheet={{
+          id: 's',
+          name: 'Sheet 1',
+          format: { size: 'A3', orientation: 'landscape' },
+          scale: '1',
+        }}
+        sheets={[
+          { id: 's', name: 'Sheet 1' },
+          { id: 't', name: 'Details' },
+        ]}
+        onFormat={() => {}}
+        onSheetScale={() => {}}
+        evaluateScale={evalOk}
+        onAddSheet={() => {}}
+        onRemoveSheet={onRemoveSheet}
+        sheetContents={(id) => (id === 's' ? '2 views, with a view on other sheets' : '')}
+        template={{ id: 'iso-5457', version: 1, latest: 1 }}
+        onReapplyTemplate={() => {}}
+        configuration={{ value: null, options: [{ id: null, name: 'Default' }] }}
+        onConfiguration={() => {}}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Sheet 1' }));
+    expect(onRemoveSheet).not.toHaveBeenCalled();
+    expect(screen.getByTestId('sheet-settings-delete-confirm')).toHaveTextContent(
+      'Delete Sheet 1 and its 2 views, with a view on other sheets?',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Sheet 1' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onRemoveSheet).toHaveBeenCalledWith('s');
+  });
+
   it('switches the projection explicitly and changes the sheet size within the standard', async () => {
     const onProjection = vi.fn();
     const onFormat = vi.fn();

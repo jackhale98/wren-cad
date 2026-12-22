@@ -15,9 +15,11 @@ import type {
   Tolerance,
 } from '@wren-cad/contracts';
 import { Link2Off, Trash2, TriangleAlert } from 'lucide-react';
+import { useState } from 'react';
 import { Field, Section, Segmented, Switch } from '../components/controls';
 import { ExpressionInput } from '../components/ExpressionInput';
 import { Button, cn } from '../components/primitives';
+import { DraftTextField } from './DraftTextField';
 import { SheetValueField } from './SheetValueField';
 import { type LabelStyle, ToleranceEditor } from './ToleranceEditor';
 import type { FitSupport } from './toleranceModel';
@@ -99,6 +101,16 @@ export interface AnnotationInspectorProps {
    * at ['self', 'axis']) or between the faces themselves.
    */
   fromNormal?: { checked: boolean; onChange(on: boolean): void };
+  /**
+   * A measured angle: which of the two sectors it states, each with its angle as text. The arc on
+   * the sheet moves with it.
+   */
+  angleSector?: {
+    value: 'between' | 'supplement';
+    between: string;
+    supplement: string;
+    onChange(measure: 'between' | 'supplement'): void;
+  };
   size?: 'md' | 'touch';
 }
 
@@ -395,6 +407,15 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
     touch ? 'h-11 text-sm' : 'h-8',
   );
   const set = <T extends Annotation>(next: T) => p.onChange(next);
+  /** Changes one of a dimension's texts; undefined takes it away. */
+  const setText = <K extends keyof DimensionText>(
+    d: DimensionAnnotation,
+    key: K,
+    value: DimensionText[K] | undefined,
+  ) => {
+    const { [key]: _was, ...rest } = d.text ?? {};
+    set({ ...d, text: value === undefined ? rest : { ...rest, [key]: value } } as Annotation);
+  };
 
   return (
     <div data-testid="annotation-inspector" data-state={p.state} className="flex flex-col">
@@ -545,44 +566,65 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
               }}
             />
           ) : null}
+          {p.angleSector ? (
+            <Field label="Angle shown" hint="The arc on the sheet moves to the angle you choose.">
+              <Segmented
+                label="Angle shown"
+                size={sz}
+                value={p.angleSector.value}
+                onChange={p.angleSector.onChange}
+                options={[
+                  { value: 'between', label: p.angleSector.between },
+                  { value: 'supplement', label: p.angleSector.supplement },
+                ]}
+              />
+            </Field>
+          ) : null}
+          <Field
+            label="Decimals"
+            hint="Of the value. A tolerance always shows as many as it needs."
+          >
+            <select
+              aria-label="Decimals"
+              value={a.text?.precision ?? ''}
+              onChange={(e) =>
+                setText(a, 'precision', e.target.value === '' ? undefined : Number(e.target.value))
+              }
+              className={input}
+            >
+              <option value="">From the drawing’s style</option>
+              {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Text before">
-              <input
-                aria-label="Text before the value"
+              <DraftTextField
+                key={`before:${a.id}`}
+                label="Text before the value"
                 value={a.text?.prefix ?? ''}
                 placeholder="4×"
-                onChange={(e) => {
-                  const text: DimensionText = { ...(a.text ?? {}) };
-                  if (e.target.value === '') delete text.prefix;
-                  else text.prefix = e.target.value;
-                  set({ ...a, text });
-                }}
+                onCommit={(t) => setText(a, 'prefix', t === '' ? undefined : t)}
                 className={input}
               />
             </Field>
             <Field label="Text after">
-              <input
-                aria-label="Text after the value"
+              <DraftTextField
+                key={`after:${a.id}`}
+                label="Text after the value"
                 value={a.text?.suffix ?? ''}
                 placeholder="TYP"
-                onChange={(e) => {
-                  const text: DimensionText = { ...(a.text ?? {}) };
-                  if (e.target.value === '') delete text.suffix;
-                  else text.suffix = e.target.value;
-                  set({ ...a, text });
-                }}
+                onCommit={(t) => setText(a, 'suffix', t === '' ? undefined : t)}
                 className={input}
               />
             </Field>
           </div>
           <Switch
             checked={a.text?.count === true}
-            onChange={(on) => {
-              const text: DimensionText = { ...(a.text ?? {}) };
-              if (on) text.count = true;
-              else delete text.count;
-              set({ ...a, text });
-            }}
+            onChange={(on) => setText(a, 'count', on ? true : undefined)}
             label="Instance count (N×), from the model"
           />
         </Section>
@@ -590,19 +632,7 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
 
       {a.kind === 'datumFeature' ? (
         <Section title="Datum">
-          <Field
-            label="Letter"
-            hint={p.datumLabelProblem(a.label, a.id) ?? 'Never I, O or Q; unique in the part.'}
-          >
-            <input
-              aria-label="Datum letter"
-              value={a.label}
-              maxLength={3}
-              onChange={(e) => set({ ...a, label: e.target.value.toUpperCase() })}
-              aria-invalid={p.datumLabelProblem(a.label, a.id) !== undefined || undefined}
-              className={cn(input, 'w-24')}
-            />
-          </Field>
+          <DatumLetter key={a.id} a={a} p={p} set={set} input={input} />
           {p.appliesTo ? <AppliesTo {...p.appliesTo} /> : null}
         </Section>
       ) : null}
@@ -624,12 +654,13 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
 
       {a.kind === 'note' ? (
         <Section title="Note">
-          <Field label="Text">
-            <textarea
-              aria-label="Note text"
+          <Field label="Text" hint="Enter or leaving the field stores it; Shift+Enter: new line.">
+            <DraftTextField
+              key={a.id}
+              label="Note text"
               value={a.text}
               rows={3}
-              onChange={(e) => set({ ...a, text: e.target.value })}
+              onCommit={(text) => set({ ...a, text })}
               className={cn(input, 'h-auto py-1.5')}
             />
           </Field>
@@ -692,6 +723,31 @@ type FieldProps<T extends Annotation> = {
   sz: 'md' | 'touch';
   input: string;
 };
+
+/** The datum letter: refused letters say why while they are typed. */
+function DatumLetter({
+  a,
+  p,
+  set,
+  input,
+}: Omit<FieldProps<Extract<Annotation, { kind: 'datumFeature' }>>, 'sz'>) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const problem = p.datumLabelProblem(draft ?? a.label, a.id);
+  return (
+    <Field label="Letter" hint={problem ?? 'Never I, O or Q; unique in the part.'}>
+      <DraftTextField
+        label="Datum letter"
+        value={a.label}
+        maxLength={3}
+        transform={(t) => t.toUpperCase()}
+        onDraft={setDraft}
+        onCommit={(label) => set({ ...a, label })}
+        invalid={problem !== undefined}
+        className={cn(input, 'w-24')}
+      />
+    </Field>
+  );
+}
 
 function FrameFields({ a, p, set, sz }: FieldProps<GeometricToleranceAnnotation>) {
   const cond: { value: MaterialCondition | 'none'; label: string }[] = [
@@ -859,15 +915,14 @@ function FinishFields({ a, p, set, sz, input }: FieldProps<SurfaceFinishAnnotati
         </Field>
       </div>
       <Field label="Method">
-        <input
-          aria-label="Manufacturing method"
+        <DraftTextField
+          key={a.id}
+          label="Manufacturing method"
           value={a.method ?? ''}
           placeholder="ground"
-          onChange={(e) => {
-            const next = { ...a };
-            if (e.target.value === '') delete next.method;
-            else next.method = e.target.value;
-            set(next);
+          onCommit={(method) => {
+            const { method: _m, ...rest } = a;
+            set(method === '' ? rest : { ...rest, method });
           }}
           className={input}
         />

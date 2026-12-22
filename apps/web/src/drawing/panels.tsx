@@ -14,6 +14,7 @@ import type {
   SheetFormat,
 } from '@wren-cad/contracts';
 import { LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
+import { missingCharacters } from '@wren-cad/drawing/annotation';
 import { Button } from '@wren-cad/ui';
 import {
   AnnotationInspector,
@@ -74,7 +75,7 @@ import {
   setAngleSector,
   setDiameterForm,
 } from './ops-forms';
-import { addSheet, deleteSheet, moveViewToSheet, planViewMove } from './ops-sheets';
+import { addSheet, deleteSheet, moveViewToSheet, planViewMove, sheetContents } from './ops-sheets';
 import { removeTable, updateTable } from './ops-tables';
 import {
   addBaseView,
@@ -711,6 +712,7 @@ export function SheetPanelBody({ c, b, size }: { c: DrawingController; b: Built;
       }
       evaluateScale={(t) => evalRatio(b, t)}
       onAddSheet={() => void addSheet(c)}
+      sheetContents={(id) => sheetContents(d, id)}
       onRemoveSheet={(id) => void deleteSheet(c, id)}
       template={{ id: tpl.id, version: tpl.version, latest: LATEST_TEMPLATE_VERSION[tpl.id] }}
       onReapplyTemplate={() =>
@@ -756,6 +758,13 @@ export function ExportPanelBody({
         ? { unavailable: 'The model is updating. Export is available in a moment.' }
         : {})}
       attentionCount={b.build.attention.filter((e) => e.severity === 'attention').length}
+      missingCharacters={b.build.sheets.flatMap((s) => {
+        const characters = missingCharacters(
+          s.list.items.flatMap((i) => (i.kind === 'text' ? [i.text] : [])),
+        );
+        const name = b.drawing.sheets.find((x) => x.id === s.sheetId)?.name ?? 'Sheet';
+        return characters.length > 0 ? [{ sheet: name, characters }] : [];
+      })}
       onExport={(format, scope) => void exportDrawing(c, format, scope)}
       onPrint={(scope) => void printDrawing(c, scope)}
       size={size}

@@ -42,6 +42,8 @@ export interface DrawingExportPanelProps {
   unavailable?: string;
   /** Needs-attention items: a drawing with open items still exports, and says so. */
   attentionCount: number;
+  /** Characters the drawing font cannot draw, per sheet that has any. */
+  missingCharacters?: readonly { sheet: string; characters: readonly string[] }[];
   onExport(format: DrawingExportFormat, scope: 'sheet' | 'all'): void;
   /** Print at true scale through the browser's own print dialog. */
   onPrint?(scope: 'sheet' | 'all'): void;
@@ -58,6 +60,7 @@ export function DrawingExportPanel({
   busy,
   unavailable,
   attentionCount,
+  missingCharacters = [],
   onExport,
   onPrint,
   size = 'md',
@@ -89,7 +92,18 @@ export function DrawingExportPanel({
       {attentionCount > 0 ? (
         <p className="rounded-control bg-warning-soft p-2.5 text-xs text-warning-text" role="note">
           {attentionCount} item{attentionCount === 1 ? '' : 's'} still need attention. They export
-          in the attention style, without a value.
+          in the attention style: check them before anything is made from this drawing.
+        </p>
+      ) : null}
+      {missingCharacters.length > 0 ? (
+        <p
+          className="rounded-control bg-warning-soft p-2.5 text-xs text-warning-text"
+          role="note"
+          data-testid="export-missing-characters"
+        >
+          The drawing font cannot draw{' '}
+          {missingCharacters.map((m) => `${m.characters.join(' ')} (${m.sheet})`).join(', ')}. An
+          empty box would be exported in their place: change those texts first.
         </p>
       ) : null}
       {unavailable ? <p className="text-xs text-fg-muted">{unavailable}</p> : null}
