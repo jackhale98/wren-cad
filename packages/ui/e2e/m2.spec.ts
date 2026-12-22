@@ -470,12 +470,12 @@ test.describe('phone viewer panels', () => {
     await page.getByRole('button', { name: 'Section', exact: true }).tap();
     const slider = page.getByRole('slider', { name: 'Section offset' });
     const value = page.getByRole('textbox', { name: 'Section offset value' });
-    await expect(value).toHaveValue('12.00mm');
+    await expect(value).toHaveValue('12 mm');
     const box = await slider.boundingBox();
     if (!box) throw new Error('no slider');
     expect(box.height).toBeGreaterThanOrEqual(44);
     await page.touchscreen.tap(box.x + box.width * 0.5, box.y + box.height / 2);
-    await expect(value).not.toHaveValue('12.00mm');
+    await expect(value).not.toHaveValue('12 mm');
     const v = Number.parseFloat(await value.inputValue());
     expect(v).toBeGreaterThan(20);
     expect(v).toBeLessThan(40);
@@ -487,7 +487,7 @@ test.describe('phone viewer panels', () => {
     await pad.getByRole('button', { name: '1', exact: true }).tap();
     await pad.getByRole('button', { name: 'in (inches)' }).tap();
     await pad.getByRole('button', { name: 'Enter' }).tap();
-    await expect(value).toHaveValue('25.40mm');
+    await expect(value).toHaveValue('25.4 mm');
     expect(Number(await slider.inputValue())).toBeCloseTo(25.4, 1);
   });
 });

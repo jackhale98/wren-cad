@@ -68,10 +68,10 @@ for (const theme of themes) {
       await open(page, tier, theme, 'section-panel');
       const u = page.getByTestId('section-panel-axis').getByTestId('section-tilt-u');
       const field = u.getByRole('textbox');
-      await expect(field).toHaveValue('15deg');
+      await expect(field).toHaveValue('15 deg');
       await field.fill('0.2rad');
       await field.press('Enter');
-      await expect(field).toHaveValue('11.46deg');
+      await expect(field).toHaveValue('11.46 deg');
       await field.fill('banana');
       await expect(page.getByTestId('section-panel-axis')).toHaveScreenshot(
         `section-${tier}-${theme}-tilt-invalid.png`,
