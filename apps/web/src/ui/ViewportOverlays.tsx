@@ -523,7 +523,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
       >
         {sk && session ? (
           // The toolbar wraps at half the window, or at the free part of the view if that is less.
-          <div className="max-w-[min(100%,max(50vw,40rem))]">
+          <div className="@container flex w-full max-w-[min(100%,max(50vw,40rem))] justify-center">
             <Suspense fallback={null}>
               <SketchToolbarPane wb={wb} session={session} sk={sk} touch={touch} />
             </Suspense>

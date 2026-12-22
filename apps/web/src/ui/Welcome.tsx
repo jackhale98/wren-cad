@@ -112,7 +112,8 @@ export default function Welcome({ wb }: { wb: Workbench }) {
   return (
     // Centred in the free part of the view: under the top bar and over the sheet or command bar.
     <div
-      className="absolute right-[calc(var(--cover-right,0px)+0.75rem)] left-[calc(var(--cover-left,0px)+0.75rem)] flex items-center justify-center"
+      // Its own layer: a panel opened over the card covers all of it, the close button too.
+      className="absolute isolate right-[calc(var(--cover-right,0px)+0.75rem)] left-[calc(var(--cover-left,0px)+0.75rem)] flex items-center justify-center"
       style={{
         top: 'var(--chrome-top, 3.5rem)',
         bottom: 'calc(var(--chrome-bottom, 80px) + 0.75rem)',

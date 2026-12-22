@@ -36,6 +36,35 @@ const covered = (page: Page, sel: string) =>
     sel,
   );
 
+test.describe('1280 px with both panels open', () => {
+  test.use({ viewport: { width: 1280, height: 720 } });
+
+  test('the sketch tools stay on one row and leave the canvas free', async ({ page }) => {
+    await boot(page);
+    await page.keyboard.press('s');
+    await page.getByTestId('plane-chooser').getByRole('button', { name: /Top/ }).click();
+    const bar = '[aria-label="Sketch tools"]';
+    await expect(page.locator(bar)).toBeVisible();
+    await expect.poll(() => covered(page, bar)).toEqual([]);
+    expect((await box(page, bar)).height).toBeLessThan(60);
+  });
+
+  test('a panel opened over the welcome card covers all of it', async ({ browser }) => {
+    const ctx = await browser.newContext({
+      ...phone,
+      userAgent: devices['iPad Pro 11'].userAgent,
+      viewport: devices['iPad Pro 11'].viewport,
+    });
+    const page = await ctx.newPage();
+    await boot(page);
+    await expect(page.getByTestId('welcome')).toBeVisible();
+    await page.getByTestId('versions-button').tap();
+    await page.getByTestId('project-panel').getByRole('radio', { name: 'Connections' }).tap();
+    await expect.poll(() => covered(page, '[data-testid="project-panel"]')).toEqual([]);
+    await ctx.close();
+  });
+});
+
 test.describe('1024 px with both panels open', () => {
   test.use({ viewport: { width: 1024, height: 700 } });
 

@@ -369,8 +369,10 @@ export function SketchToolbar({
     ? ([...sketchTools, ...curveTools, ...sketchEditTools].find((t) => t.id === activeTool)
         ?.label ?? null)
     : null;
-  const size = touch ? 'h-14 w-16 flex-col gap-0.5' : rail ? 'size-11' : 'size-10';
-  const wide = touch ? size : rail ? size : 'h-10 w-12 gap-0.5';
+  // In a container under 44rem (a laptop with both panels open) the mouse bar tightens to stay on
+  // one row; the canvas needs the height. Below what that fits, it wraps.
+  const size = touch ? 'h-14 w-16 flex-col gap-0.5' : rail ? 'size-11' : 'size-10 @max-[44rem]:w-9';
+  const wide = touch ? size : rail ? size : 'h-10 w-12 gap-0.5 @max-[44rem]:w-11';
   const lbl = (t: string) =>
     touch ? (
       <span aria-hidden data-testid="tool-label" className="text-2xs leading-3 font-medium">
@@ -420,6 +422,7 @@ export function SketchToolbar({
         className={cn(
           'w-panel pointer-events-auto flex items-center gap-0.5 rounded-panel p-1.5',
           !rail && 'max-w-full flex-wrap justify-center',
+          !rail && !touch && '@max-[44rem]:gap-0',
           rail && 'flex-col',
           className,
         )}
