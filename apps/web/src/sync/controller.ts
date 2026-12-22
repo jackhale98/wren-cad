@@ -64,6 +64,7 @@ import {
   gitRemoteHeads,
   type HistoryFiles,
   hashProjectFiles,
+  isModelPath,
   type LocalGitRepo,
   loadFolderHandle,
   mergeNotes,
@@ -120,9 +121,13 @@ import {
   patchTo,
   projectFiles,
   restoredExtra,
+  sameBytes,
   sameModel,
   splitProject,
 } from './working-copy';
+
+/** Project files only this device has: ignored ones, or the content of a Git LFS `pointer`. */
+type LocalFiles = Map<string, { bytes: Uint8Array; pointer?: Uint8Array }>;
 
 /** A project sync just wrote to the library, and the entry's new revision. */
 export interface RemoteResult {
@@ -1148,6 +1153,14 @@ export class SyncController {
         throw new Error(errText(r));
       }
       if (h.backend === 'snapshot') await this.host.persist();
+      const ignored =
+        this.view.get().project.kind === 'git' ? ((await this.composedNow())?.ignored ?? []) : [];
+      this.patchProject({
+        notice:
+          ignored.length > 0
+            ? `Not in this version, because the repository’s .gitignore leaves ${ignored.length === 1 ? 'it' : 'them'} out: ${ignored.join(', ')}. Other devices won’t get ${ignored.length === 1 ? 'it' : 'them'}.`
+            : null,
+      });
       await this.refreshHistory();
       if (this.view.get().project.kind === 'git') void this.gitFetchStatus();
     } finally {
@@ -1161,14 +1174,19 @@ export class SyncController {
     const r = await h.read(versionId);
     if (!r.ok) return this.fail(r);
     const v = this.view.get().project.history?.versions.find((x) => x.id === versionId);
-    const files = this.withHistory(r.value);
+    const files = this.withHistory(r.value, await this.localFiles());
     if (this.applyFiles(files, `Restore “${v?.message ?? 'version'}”`))
       this.host.toast('Restored. Undo brings your previous state back.');
   }
 
   /** Version files plus this working copy's own history (never rolled back by a restore). */
-  private withHistory(version: ProjectFiles): ProjectFiles {
+  private withHistory(version: ProjectFiles, local: LocalFiles = new Map()): ProjectFiles {
     const extra = restoredExtra(this.host.extra(), version);
+    // Files only this device has stay, as a git checkout leaves them.
+    for (const [p, f] of local) {
+      const theirs = version.get(p);
+      if (theirs ? f.pointer && sameBytes(theirs, f.pointer) : !f.pointer) extra.set(p, f.bytes);
+    }
     const out: ProjectFiles = new Map();
     for (const [p, b] of version) if (!extra.has(p)) out.set(p, b);
     for (const [p, b] of extra) out.set(p, b);
@@ -1176,15 +1194,45 @@ export class SyncController {
     return out;
   }
 
+  /** What a git version of the project as it is now would hold; null: it can't be saved. */
+  private async composedNow() {
+    const now = await this.currentFiles();
+    const h = this.history;
+    if (!now || h?.backend !== 'git') return null;
+    const r = await (h as GitHistory).composed(now);
+    return r.ok ? { now, ...r.value } : null;
+  }
+
+  /**
+   * Hosted git: the files of the project that no commit holds as they are here, because the
+   * repository ignores them or stores a Git LFS pointer in their place. Read before the branch moves.
+   */
+  private async localFiles(): Promise<LocalFiles> {
+    const out: LocalFiles = new Map();
+    if (this.view.get().project.kind !== 'git') return out;
+    const c = await this.composedNow();
+    for (const p of c?.ignored ?? []) {
+      const bytes = c?.now.get(p);
+      if (bytes && !isModelPath(p)) out.set(p, { bytes });
+    }
+    for (const [p, pointer] of c?.files ?? []) {
+      const bytes = c?.now.get(p);
+      if (bytes && !isModelPath(p) && !sameBytes(bytes, pointer)) out.set(p, { bytes, pointer });
+    }
+    return out;
+  }
+
   /** Git: the open project has edits no commit holds (a switch or pull would replace them). */
   private async uncommitted(): Promise<boolean> {
     const kind = this.view.get().project.kind;
     if (kind === 'git') {
-      const now = await this.currentFiles();
+      // Compared as a commit would hold it: ignored files and frozen releases are not edits.
+      const now = await this.composedNow();
       const head = await this.currentHead();
       if (!now || !head) return true; // nothing committed yet, so nothing to go back to
+      if (now.ignored.some(isModelPath)) return true; // part of the model itself is ignored
       const r = await (this.history as GitHistory).read(head);
-      return !r.ok || !sameModel(now, r.value);
+      return !r.ok || !sameModel(now.files, r.value);
     }
     if (kind !== 'localGit') return false;
     if (this.engine) await this.engine.syncNow();
@@ -1213,12 +1261,13 @@ export class SyncController {
       if (files)
         await h.saveVersion(files, `Before switching to ${name}`, { author: AUTHOR, auto: true });
     }
+    const mine = await this.localFiles();
     const r = await h.switchBranch(name);
     if (!r.ok) return this.fail(r);
     if (this.view.get().project.kind === 'localGit') {
       // The checkout rewrote the project folder; sync brings it into the open document.
       await this.engine?.syncNow();
-    } else this.applyFiles(this.withHistory(r.value), `Switch to ${name}`);
+    } else this.applyFiles(this.withHistory(r.value, mine), `Switch to ${name}`);
     if (h.backend === 'snapshot') await this.host.persist();
     this.patchProject({ notice: null });
     await this.refreshHistory();
@@ -1273,8 +1322,23 @@ export class SyncController {
     if (!r.ok) return this.fail(r);
     if (h.backend === 'snapshot') await this.host.persist();
     else if (this.engine) await this.engine.syncNow();
+    else await this.adoptRelease(r.value.files);
     this.host.toast(`${name} released: ${r.value.files.join(', ')}`);
     await this.refreshHistory();
+  }
+
+  /** Hosted git: the frozen exports were committed; the project here gets them too. */
+  private async adoptRelease(paths: readonly string[]): Promise<void> {
+    const head = await this.currentHead();
+    const r = head ? await this.history?.read(head) : null;
+    if (!r?.ok) return;
+    const files = new Map<string, Uint8Array>();
+    for (const p of paths) {
+      const b = r.value.get(p);
+      if (b) files.set(p, b);
+    }
+    this.host.setExtraFiles(files);
+    await this.host.persist();
   }
 
   async addCacheToGitignore(): Promise<void> {
@@ -1317,12 +1381,13 @@ export class SyncController {
       });
     this.patchProject({ busy: 'Pulling…', notice: null });
     try {
+      const mine = await this.localFiles();
       const r = await h.pull();
       if (!r.ok) return this.fail(r);
       const local = this.view.get().project.kind === 'localGit';
       if (r.value.kind === 'fastForward' || r.value.kind === 'merged') {
         if (local) await this.engine?.syncNow();
-        else this.applyFiles(this.withHistory(r.value.files), 'Pull');
+        else this.applyFiles(this.withHistory(r.value.files, mine), 'Pull');
       } else if (r.value.kind === 'conflicts') {
         const { merge, theirs } = r.value;
         const ours = await this.currentHead();
@@ -1339,7 +1404,7 @@ export class SyncController {
           const files = resolveProjectFiles(merge, res);
           if (!ours) return { ok: false, error: { code: 'REMOTE', message: 'No current version' } };
           const v = await h.commitMerge(files, 'Merge', [ours, theirs], AUTHOR);
-          if (v.ok) this.applyFiles(this.withHistory(files), 'Merge');
+          if (v.ok) this.applyFiles(this.withHistory(files, mine), 'Merge');
           return v;
         });
       }

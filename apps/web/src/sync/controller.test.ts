@@ -317,4 +317,65 @@ describe('hosted git never discards edits no version holds (audit 1.6)', () => {
     await ctl.pull();
     expect(pull).toHaveBeenCalledOnce();
   });
+
+  const bytes = (t: string) => new TextEncoder().encode(t);
+  const headFiles = async (history: GitHistory) => {
+    const head = (await history.branches()).find((b) => b.current)?.head as string;
+    const r = await history.read(head);
+    return r.ok ? r.value : new Map<string, Uint8Array>();
+  };
+  const addFile = async (wb: Awaited<ReturnType<typeof openTab>>, path: string, text: string) => {
+    wb.extra.set(path, bytes(text));
+    wb.extraDirty = true;
+    await wb.saveToLibrary(wb.doc);
+  };
+
+  it('a release is not an edit, and later versions keep its files', async () => {
+    const { wb, ctl, history } = await hosted();
+    const host = (ctl as unknown as { host: { modeling: unknown } }).host;
+    host.modeling = async () => ({ exportPart: async () => ({ ok: true, bytes: bytes('STEP') }) });
+    await ctl.release(projectView(ctl).history?.versions[0]?.id as string, 'R1');
+    const frozen = [...(await headFiles(history)).keys()].filter((p) => p.startsWith('releases/'));
+    expect(frozen).toHaveLength(1);
+    expect(wb.extra.has(frozen[0] as string)).toBe(true);
+    await ctl.createBranch('idea');
+    expect(projectView(ctl).notice).toBeNull();
+    edit(wb, 'width', '66 mm');
+    await ctl.saveVersion('wider');
+    expect([...(await headFiles(history)).keys()]).toContain(frozen[0]);
+    // A copy from before this fix, without the files: still no edit, and they stay in the repository.
+    wb.extra.delete(frozen[0] as string);
+    wb.extraDirty = true;
+    edit(wb, 'width', '67 mm');
+    await ctl.saveVersion('wider still');
+    expect([...(await headFiles(history)).keys()]).toContain(frozen[0]);
+    await ctl.createBranch('idea2');
+    expect(projectView(ctl).notice).toBeNull();
+  });
+
+  it('a file the repository ignores: said on saving, no obstacle, and kept through a switch', async () => {
+    const { wb, ctl, history } = await hosted();
+    const main = projectView(ctl).history?.branches.find((b) => b.current)?.name as string;
+    // The ignore rule is in the repository, as a git tool would have committed it.
+    await addFile(wb, '.gitignore', '*.step\n');
+    await ctl.saveVersion('ignore exports');
+    expect(projectView(ctl).notice).toBeNull();
+    await addFile(wb, 'previews/x.step', 'ISO-10303-21');
+    edit(wb, 'width', '66 mm');
+    await ctl.saveVersion('with an export');
+    expect(projectView(ctl).notice).toMatch(/\.gitignore.*previews\/x\.step/);
+    expect([...(await headFiles(history)).keys()]).not.toContain('previews/x.step');
+    await ctl.createBranch('idea');
+    expect(projectView(ctl).notice).toBeNull();
+    edit(wb, 'width', '70 mm');
+    await ctl.saveVersion('idea');
+    await ctl.switchBranch(main);
+    expect(projectView(ctl).notice).toBeNull();
+    expect(params(wb.doc).width).toBe('66 mm');
+    expect(wb.extra.get('previews/x.step')).toEqual(bytes('ISO-10303-21'));
+    // Edits are still edits.
+    edit(wb, 'width', '71 mm');
+    await ctl.switchBranch('idea');
+    expect(projectView(ctl).notice).toMatch(/uncommitted changes/);
+  });
 });
