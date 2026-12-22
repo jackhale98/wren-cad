@@ -93,6 +93,34 @@ describe('ParamsTable', () => {
     expect(p.onUpdate).toHaveBeenCalledWith('P2', { name: 'depth' });
   });
 
+  it('refuses unit names and built-in words inline (`7.5 m` is always metres)', async () => {
+    const p = setup();
+    const name = screen.getByRole('textbox', { name: 'Name of parameter height' });
+    for (const [word, why] of [
+      ['m', '“m” is a unit; pick another name'],
+      ['in', '“in” is a unit; pick another name'],
+      ['pi', '“pi” is a built-in function or constant'],
+      ['sqrt', '“sqrt” is a built-in function or constant'],
+    ] as const) {
+      await userEvent.clear(name);
+      await userEvent.type(name, `${word}{Enter}`);
+      expect(screen.getByText(why)).toBeInTheDocument();
+    }
+    expect(p.onUpdate).not.toHaveBeenCalled();
+  });
+
+  it('keeps a unit name an older document already has, until it is changed', async () => {
+    const p = setup({ params: [{ id: 'P1', name: 'm', expr: '60mm' }] });
+    const name = screen.getByRole('textbox', { name: 'Name of parameter m' });
+    await userEvent.click(name);
+    await userEvent.keyboard('x{Backspace}{Enter}');
+    expect(screen.queryByText(/is a unit/)).toBeNull();
+    expect(p.onUpdate).not.toHaveBeenCalled();
+    await userEvent.clear(name);
+    await userEvent.type(name, 'wall{Enter}');
+    expect(p.onUpdate).toHaveBeenCalledWith('P1', { name: 'wall' });
+  });
+
   it('edits and adds descriptions', async () => {
     const p = setup();
     await userEvent.click(

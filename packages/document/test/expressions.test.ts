@@ -9,6 +9,7 @@ import {
   parse,
   suggest,
   tokenize,
+  UNITS,
   validateParamName,
 } from '../src';
 
@@ -146,7 +147,6 @@ describe('units & conversion', () => {
     expect(mpa.ok && pa.ok && mpa.value).toBeCloseTo(pa.ok ? pa.value : 0, 3);
   });
 
-  it('gives bare numbers the document default unit', () => {
   it('evaluates a field that expects a pressure (its dimension has a time part)', () => {
     expect(val('69 GPa', 'pressure')).toBeCloseTo(6.9e7, 0);
     expect(val('200 N/mm^2', 'pressure')).toBeCloseTo(2e5, 6);
@@ -154,6 +154,7 @@ describe('units & conversion', () => {
     expect(engine.evaluate('5 kg/mm', 'pressure', scope()).ok).toBe(false);
   });
 
+  it('gives bare numbers the document default unit', () => {
     expect(val('25', 'length')).toBe(25);
     expect(val('1', 'length', scope({}, 'in'))).toBeCloseTo(25.4, 12);
     expect(val('90', 'angle')).toBeCloseTo(Math.PI / 2, 12);
@@ -347,6 +348,8 @@ describe('parameters', () => {
     expect(validateParamName('sin')).toMatch(/reserved/);
     expect(validateParamName('pi')).toMatch(/reserved/);
     expect(validateParamName('')).toMatch(/needs a name/);
+    for (const u of UNITS.keys())
+      if (/^\p{L}/u.test(u)) expect(validateParamName(u)).toMatch(/is a unit/);
     expect(isReservedName('sqrt')).toBe(true);
     expect(isReservedName('mm')).toBe(false);
   });
