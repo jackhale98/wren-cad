@@ -28,7 +28,14 @@ import { describe, expect, it } from 'vitest';
 import type { DrawingController } from './controller';
 import { CIRCLE_WAIT, edgeAt, onPick } from './interact-pick';
 import { pickEdge, planAngle, planDimension } from './ops-annot';
-import { diameterFormOf, fromNormalOf, setAngleFromNormal, setDiameterForm } from './ops-forms';
+import {
+  angleSectorOf,
+  diameterFormOf,
+  fromNormalOf,
+  setAngleFromNormal,
+  setAngleSector,
+  setDiameterForm,
+} from './ops-forms';
 import type { Built } from './pipeline';
 import { type DrawingUiState, type EdgePick, initialDrawingUi } from './state';
 
@@ -543,6 +550,61 @@ describe('a draft angle: from the neutral face’s normal', () => {
     expect(planAngle(f.c, [wall, edge], true)).toMatchObject({
       ok: false,
       message: expect.stringMatching(/cut edge/),
+    });
+  });
+});
+
+describe('a new angle is in the sector that was picked (audit 2.4)', () => {
+  // Two edges a fillet separates, 120° apart: the regen measures them as 60°.
+  const s3 = Math.sqrt(3) / 2;
+  const curves = [
+    line('edge(low)', [5, 0], [35, 0]),
+    line('edge(high)', [-2.5, 5 * s3], [-17.5, 35 * s3]),
+  ];
+  // The view's centre is the middle of the part's box, (40, 24) in the view.
+  const to3 = (p: Vec2): [number, number, number] => [p[0], 0, p[1]];
+  const answers = (q: AnchorQuery): AnnotationAnchor =>
+    q.ref.name === 'edge(low)'
+      ? { kind: 'line', a: to3([5, 0]), b: to3([35, 0]) }
+      : { kind: 'line', a: to3([-2.5, 5 * s3]), b: to3([-17.5, 35 * s3]) };
+
+  it('120° between the picked points is stored as the other sector', async () => {
+    const f = fake(curves, { answers });
+    f.c.ui.set((s) => ({ ...s, tool: 'angle' }));
+    await click(f, [20, 0]);
+    await click(f, [-10, 20 * s3]);
+    expect(added(f)[0]).toMatchObject({ kind: 'angle', measure: 'supplement' });
+    expect(layouts(f)[0]).not.toHaveProperty('opposite');
+  });
+
+  it('without an answer from the worker it is the usual sector', async () => {
+    const f = fake(curves);
+    f.c.ui.set((s) => ({ ...s, tool: 'angle' }));
+    await click(f, [20, 0]);
+    await click(f, [-10, 20 * s3]);
+    expect(added(f)[0]).not.toHaveProperty('measure');
+  });
+
+  it('the inspector offers both sectors of a measured angle, and only then', () => {
+    const a: Annotation = {
+      id: 'G',
+      kind: 'angle',
+      origin: { kind: 'drawing', drawingId: 'D' },
+      refs: [
+        { name: 'a', kind: 'edge' },
+        { name: 'b', kind: 'edge' },
+      ],
+    };
+    const res = { annotationId: 'G', state: 'ok' as const, value: Math.PI / 3 };
+    expect(angleSectorOf(a, res)).toMatchObject({ measure: 'between', between: Math.PI / 3 });
+    expect(angleSectorOf({ ...a, nominal: '60 deg' }, res)).toBeUndefined();
+    expect(angleSectorOf(a, { ...res, value: Math.PI / 2 })).toBeUndefined();
+    const f = fake([], { annotations: [a] });
+    expect(setAngleSector(f.c, 'G', 'between')).toBe(false);
+    expect(setAngleSector(f.c, 'G', 'supplement')).toBe(true);
+    expect((cmdAt(f, 0) as Extract<Command, { kind: 'updateAnnotation' }>).annotation).toEqual({
+      ...a,
+      measure: 'supplement',
     });
   });
 });

@@ -66,10 +66,12 @@ import {
   updatePlacement,
 } from './ops-annot';
 import {
+  angleSectorOf,
   type DiameterForm,
   diameterFormOf,
   fromNormalOf,
   setAngleFromNormal,
+  setAngleSector,
   setDiameterForm,
 } from './ops-forms';
 import { addSheet, deleteSheet, moveViewToSheet, planViewMove } from './ops-sheets';
@@ -82,7 +84,7 @@ import {
   removeView,
   updateView,
 } from './ops-views';
-import type { Built } from './pipeline';
+import { type Built, viewData } from './pipeline';
 import { printDrawing } from './print';
 import type { DrawingUiState } from './state';
 
@@ -316,7 +318,7 @@ export function AnnotationPanelBody({
     (x) => x.id === placement.annotationId,
   );
   if (!a) return null;
-  const res = b.main.resolutions.get(a.id);
+  const res = viewData(b, placement.viewId)?.resolutions.get(a.id);
   const state = res?.state ?? 'needsAttention';
   const problems = problemsOf(b, a.id);
   // The size the tolerance editor works from is the value the sheet draws (`res.value`: the
@@ -333,10 +335,11 @@ export function AnnotationPanelBody({
   // A leader is edited as drawn (a datum the layout moved off a dimension's text end).
   const placed = b.build.placed.find((p) => p.placementId === placement.id);
   const shown = { ...placement, layout: drawnLeaderLayout(placement.layout, placed) };
-  const applies = appliesToInfo(b, a);
+  const applies = appliesToInfo(b, a, placement.viewId);
   // M4.1: a diameter's linear form, and an angle from its second face's normal.
   const form = 'source' in a && a.source ? undefined : diameterFormOf(b, a, placement);
   const fromNormal = fromNormalOf(a);
+  const sector = angleSectorOf(a, res);
   return (
     <AnnotationInspector
       {...(form !== undefined
@@ -352,6 +355,16 @@ export function AnnotationPanelBody({
             fromNormal: {
               checked: fromNormal,
               onChange: (on: boolean) => setAngleFromNormal(c, a.id, on),
+            },
+          }
+        : {})}
+      {...(sector
+        ? {
+            angleSector: {
+              value: sector.measure,
+              between: degreesText(sector.between),
+              supplement: degreesText(sector.supplement),
+              onChange: (m: 'between' | 'supplement') => setAngleSector(c, a.id, m),
             },
           }
         : {})}
@@ -388,16 +401,19 @@ export function AnnotationPanelBody({
   );
 }
 
+const degreesText = (rad: number) => `${Number(((rad * 180) / Math.PI).toFixed(2))}°`;
+
 /** The size dimension a datum or a frame applies to, in words (ADR-094). */
 function appliesToInfo(
   b: Built,
   a: Annotation,
+  viewId: Id,
 ): { dimension: string; feature?: string; missing?: boolean } | undefined {
   if ((a.kind !== 'datumFeature' && a.kind !== 'geometricTolerance') || !a.appliesTo)
     return undefined;
   const dim = (b.part.annotations ?? []).find((x) => x.id === a.appliesTo);
   if (!dim) return { dimension: '', missing: true };
-  const res = b.main.resolutions.get(dim.id);
+  const res = viewData(b, viewId)?.resolutions.get(dim.id);
   const value = res?.state === 'ok' ? res.value : undefined;
   const n = value !== undefined ? `${Math.round(value * 1000) / 1000} ` : '';
   const what = dim.kind === 'diameter' ? `the Ø${n}diameter` : `the ${n}width`;

@@ -12,6 +12,7 @@ import type {
   Annotation,
   AnnotationAnchor,
   AnnotationPlacement,
+  AnnotationResolution,
   Id,
   PlacementLayout,
   Vec3,
@@ -19,9 +20,8 @@ import type {
 import { partToSheet, projectCircle, type SolvedView } from '@wren-cad/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
-import { laneBeside, refOf, updateAnnotation, updatePlacement } from './ops-annot';
-import { faceAnchors } from './ops-gdt';
-import type { Built } from './pipeline';
+import { laneBeside, refAnchors, refOf, updateAnnotation, updatePlacement } from './ops-annot';
+import { type Built, viewData } from './pipeline';
 import type { EdgePick } from './state';
 
 export type DiameterForm = 'diameter' | 'x' | 'y';
@@ -77,7 +77,7 @@ export function setDiameterForm(
   if (!sv || now === undefined || now === form) return false;
   const ref = a.refs[0];
   if (!ref) return false;
-  const anchor = b.main.resolutions.get(a.id)?.anchors?.[0] ?? null;
+  const anchor = viewData(b, pl.viewId)?.resolutions.get(a.id)?.anchors?.[0] ?? null;
   const centre = anchorSheetCentre(sv, anchor) ?? sv.position;
   let next: Annotation;
   let layout: PlacementLayout;
@@ -146,6 +146,39 @@ export function setAngleFromNormal(c: DrawingController, annotationId: Id, on: b
   );
 }
 
+/**
+ * The two sectors a measured angle can state, φ and 180° − φ (audit 2.4). Undefined for anything
+ * else, for a value that is stated or driven (it says its own angle), and for a right angle.
+ */
+export function angleSectorOf(
+  a: Annotation,
+  res: AnnotationResolution | undefined,
+): { measure: 'between' | 'supplement'; between: number; supplement: number } | undefined {
+  if (a.kind !== 'angle' || a.source || a.nominal !== undefined) return undefined;
+  if (res?.state !== 'ok' || res.value === undefined) return undefined;
+  const other = Math.PI - res.value;
+  if (Math.abs(other - res.value) < 1e-6) return undefined;
+  return a.measure === 'supplement'
+    ? { measure: 'supplement', between: other, supplement: res.value }
+    : { measure: 'between', between: res.value, supplement: other };
+}
+
+/** States the other sector: the arc moves with the number. */
+export function setAngleSector(
+  c: DrawingController,
+  annotationId: Id,
+  measure: 'between' | 'supplement',
+): boolean {
+  const a = (c.built()?.part.annotations ?? []).find((x) => x.id === annotationId);
+  if (a?.kind !== 'angle' || (a.measure ?? 'between') === measure) return false;
+  const { measure: _m, ...rest } = a;
+  return updateAnnotation(
+    c,
+    measure === 'supplement' ? { ...rest, measure } : rest,
+    'Measure the other angle',
+  );
+}
+
 const SHAPE_WORDS: Partial<Record<AnnotationAnchor['kind'], string>> = {
   plane: 'flat',
   axis: 'a cylinder or a cone seen along its side',
@@ -171,7 +204,7 @@ export async function addRadiusOnFace(
     return false;
   }
   const ref = await refOf(c, face, 'face');
-  const anchors = await faceAnchors(c, [{ ref, annotationKind: 'radius' }]);
+  const anchors = await refAnchors(c, [{ ref, annotationKind: 'radius' }]);
   if (!anchors) {
     c.toast('The model is still loading. Try again in a moment.', 'error');
     return false;

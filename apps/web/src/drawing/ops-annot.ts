@@ -7,6 +7,7 @@
 
 import type {
   Annotation,
+  AnnotationAnchor,
   AnnotationPlacement,
   EntityRef,
   Id,
@@ -20,6 +21,7 @@ import type {
 } from '@wren-cad/contracts';
 import {
   anchorLookup,
+  angleChoiceAt,
   curveRole,
   importAnchorQueries,
   importCommands,
@@ -164,6 +166,32 @@ export async function refOf(
       : plain;
   }
   return plain;
+}
+
+/** Anchors of refs in the drawing configuration's regen (one modelling-worker query). */
+export async function refAnchors(
+  c: DrawingController,
+  refs: readonly { ref: EntityRef; annotationKind?: Annotation['kind'] }[],
+): Promise<(AnnotationAnchor | null)[] | null> {
+  const b = c.built();
+  const modeling = c.wb.modeling;
+  if (!b || !modeling?.port.annotationAnchors) return null;
+  const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
+  const cfg = b.drawing.configurationId ?? null;
+  const slot = cfg === host.activeIdOf(part) ? 'main' : host.slotOf(cfg);
+  try {
+    const r = await modeling.port.annotationAnchors(
+      part.id,
+      refs.map((q) => ({
+        ref: q.ref,
+        ...(q.annotationKind ? { annotationKind: q.annotationKind } : {}),
+      })),
+      slot,
+    );
+    return r.ok ? r.value.map((x) => x.anchor) : null;
+  } catch {
+    return null;
+  }
 }
 
 const sub = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]];
@@ -506,6 +534,30 @@ export interface DimensionMode {
   fromNormal?: boolean;
 }
 
+/**
+ * The sector a new angle is drawn in: the one between the two points that were picked (audit 2.4).
+ * Undefined when the worker cannot say where the edges are; the angle is then the usual one, and
+ * the inspector offers the other sector.
+ */
+async function angleSectorPicked(
+  c: DrawingController,
+  picks: EdgePick[],
+  refs: EntityRef[],
+  plan: Extract<DimensionPlan, { ok: true }>,
+) {
+  const [first, second] = picks;
+  if (!first || !second) return undefined;
+  const anchors = await refAnchors(
+    c,
+    refs.map((ref) => ({ ref, annotationKind: 'angle' as const })),
+  );
+  const sv = c.built()?.build.views.get(plan.viewId);
+  const [a, b] = anchors ?? [];
+  if (!a || !b || !sv?.ok) return undefined;
+  const at = 'at' in plan.annotation ? plan.annotation.at : undefined;
+  return angleChoiceAt(sv, [a, b], at, [first.at, second.at]) ?? undefined;
+}
+
 /** Creates the dimension for `picks` (one undo step: the annotation and its placement). */
 export async function createDimension(
   c: DrawingController,
@@ -535,12 +587,22 @@ export async function createDimension(
     ? [await refOf(c, plan.faceRef, 'face')]
     : await Promise.all(names.map((n, i) => refOf(c, n, kinds[i])));
   const id = host.ulid();
-  const annotation = { ...plan.annotation, id, refs } as Annotation;
+  const sector =
+    plan.annotation.kind === 'angle' ? await angleSectorPicked(c, picks, refs, plan) : undefined;
+  const annotation = {
+    ...plan.annotation,
+    ...(sector?.measure ? { measure: sector.measure } : {}),
+    id,
+    refs,
+  } as Annotation;
   const placement: AnnotationPlacement = {
     id: host.ulid(),
     viewId: plan.viewId,
     annotationId: id,
-    layout: plan.layout,
+    layout:
+      sector?.opposite && plan.layout.kind === 'arc'
+        ? { ...plan.layout, opposite: true }
+        : plan.layout,
   };
   const ok = c.apply(
     {
