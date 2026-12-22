@@ -508,6 +508,11 @@ export type GitPushResult =
 export interface GitHistory extends HistoryStore {
   readonly backend: 'git';
   /**
+   * What `saveVersion(files)` would commit now, and the files it would leave out because the
+   * repository ignores them. Fails where saving would (a changed Git LFS file).
+   */
+  composed(files: ProjectFiles): Promise<StorageResult<{ files: ProjectFiles; ignored: string[] }>>;
+  /**
    * Project files that differ from the current commit (uncommitted, e.g. saved by Wren or
    * edited outside it). Local git repo mode shows them as "Uncommitted changes".
    */

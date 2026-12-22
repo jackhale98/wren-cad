@@ -439,12 +439,18 @@ class GitHistoryImpl implements GitHistory {
    * The project a commit of `files` records: the caller's files, plus every file of `head` in the
    * project folder Wren doesn't own (a README, CI config), left exactly as it is. An LFS
    * pointer stays the pointer when the content matches it. New files the repository ignores are
-   * left out, as `git add` would.
+   * left out, as `git add` would (their paths go to `ignored`). Release exports are frozen: a
+   * working copy without them doesn't delete them.
    */
-  private async compose(files: ProjectFiles, head: string | null): Promise<ProjectFiles> {
+  private async compose(
+    files: ProjectFiles,
+    head: string | null,
+    ignored: string[] = [],
+  ): Promise<ProjectFiles> {
     const out = new Map(versionedFiles(files));
     const before = head ? await this.filesAt(head) : new Map<string, Uint8Array>();
-    for (const [p, b] of before) if (!ownedPath(p) && !out.has(p)) out.set(p, b);
+    for (const [p, b] of before)
+      if ((!ownedPath(p) || p.startsWith('releases/')) && !out.has(p)) out.set(p, b);
     for (const [p, b] of [...out]) {
       const was = before.get(p);
       if (was && !sameBytes(was, b) && lfsPointer(was)) {
@@ -457,7 +463,10 @@ class GitHistoryImpl implements GitHistory {
           );
         }
       }
-      if (!was && (await this.ignored(this.scope.toRepo(p)))) out.delete(p);
+      if (!was && (await this.ignored(this.scope.toRepo(p)))) {
+        out.delete(p);
+        ignored.push(p);
+      }
     }
     return versionedFiles(out);
   }
@@ -1222,6 +1231,22 @@ class GitHistoryImpl implements GitHistory {
       ...new Set(c.commit.parent.map(rewrite).filter((p): p is string => p !== null)),
     ];
     return { commits, parentsOf };
+  }
+
+  /**
+   * What `saveVersion(files)` would commit now, and which files it would leave out because the
+   * repository ignores them. Fails where saving would (a changed Git LFS file).
+   */
+  composed(
+    files: ProjectFiles,
+  ): Promise<StorageResult<{ files: ProjectFiles; ignored: string[] }>> {
+    return this.serial(() =>
+      this.guard(async () => {
+        const ignored: string[] = [];
+        const out = await this.compose(files, await this.head(), ignored);
+        return ok({ files: out, ignored });
+      }),
+    );
   }
 
   saveVersion(
