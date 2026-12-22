@@ -23,7 +23,7 @@ import { zlibSync } from 'fflate';
 import type { DisplayItem, DisplayList } from '../annotation/display';
 import { flattenBSpline } from '../annotation/flatten';
 import { roleStroke } from '../annotation/strokes';
-import { textWidth } from '../annotation/text';
+import { normalizeText, textWidth } from '../annotation/text';
 import { parseTrueType, subsetTrueType, type TrueTypeFont } from './ttf';
 
 export { closeGlyphs, parseTrueType, subsetTrueType, type TrueTypeFont } from './ttf';
@@ -104,13 +104,14 @@ function textOps(item: Extract<DisplayItem, { kind: 'text' }>, fu: FontUse): str
   const f = fu.font;
   const size = (item.height * f.unitsPerEm) / (f.capHeight || f.unitsPerEm * 0.7);
   let hex = '';
-  for (const ch of item.text) {
+  const text = normalizeText(item.text);
+  for (const ch of text) {
     const cp = ch.codePointAt(0) ?? 0;
     const gid = f.cmap.get(cp) ?? 0;
     if (!fu.used.has(gid)) fu.used.set(gid, cp);
     hex += gid.toString(16).padStart(4, '0');
   }
-  const w = textWidth(item.text, item.height);
+  const w = textWidth(text, item.height);
   const dx = item.align === 'left' ? 0 : item.align === 'center' ? -w / 2 : -w;
   const dy =
     item.baseline === 'middle' ? -item.height / 2 : item.baseline === 'top' ? -item.height : 0;
