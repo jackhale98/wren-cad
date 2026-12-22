@@ -14,6 +14,8 @@ interface Accessor {
   sparse?: unknown;
 }
 interface Gltf {
+  asset?: { generator?: string };
+  extensionsRequired?: string[];
   scene?: number;
   scenes?: { nodes?: number[] }[];
   nodes?: {
@@ -27,7 +29,12 @@ interface Gltf {
   }[];
   meshes?: {
     name?: string;
-    primitives: { attributes: Record<string, number>; indices?: number; mode?: number }[];
+    primitives: {
+      attributes: Record<string, number>;
+      indices?: number;
+      mode?: number;
+      extensions?: Record<string, unknown>;
+    }[];
   }[];
   accessors?: Accessor[];
   bufferViews?: { buffer: number; byteOffset?: number; byteLength: number; byteStride?: number }[];
@@ -78,16 +85,21 @@ function trs(t: number[] = [0, 0, 0], q: number[] = [0, 0, 0, 1], s: number[] = 
   ];
 }
 
+/** glTF's Y-up to Wren's Z-up: (x, y, z) → (x, −z, y). */
+const Y_UP: M4 = [1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1];
+
+/** Extensions that pack the triangles themselves; without a decoder there is nothing to read. */
+const PACKED: Record<string, string> = {
+  KHR_draco_mesh_compression: 'Draco',
+  EXT_meshopt_compression: 'meshopt',
+  KHR_meshopt_compression: 'meshopt',
+};
+
 const COMP_SIZE: Record<number, number> = { 5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4 };
 const TYPE_N: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
 
-/** GLB (binary glTF 2.0) to reference bodies: one per mesh-bearing node, transforms applied, mm. */
-export function importGlb(
-  bytes: Uint8Array,
-  options: { limits?: Partial<ImportLimits> } = {},
-): { name: string; mesh: MeshBuffers }[] {
-  const limits = resolveLimits(options.limits);
-  checkSize(bytes, limits, 'GLB file');
+/** The JSON and binary chunks of a GLB file. */
+function readChunks(bytes: Uint8Array): { json: Gltf; bin: Uint8Array | undefined } {
   if (bytes.byteLength < 20) throw new IoError('malformed', 'Not a valid GLB file: too short.');
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 0x46546c67)
@@ -115,10 +127,46 @@ export function importGlb(
     p = start + ((len + 3) & ~3);
   }
   if (!json || typeof json !== 'object') throw new IoError('malformed', 'GLB has no JSON chunk.');
-  const g = json;
+  return { json, bin };
+}
+
+const upAxisOf = (g: Gltf): 'y' | 'z' => (g.asset?.generator === 'Wren' ? 'z' : 'y');
+
+/** The file's up axis: Y by the glTF rule, Z for files Wren wrote before it followed that rule. */
+export function glbUpAxis(bytes: Uint8Array): 'y' | 'z' {
+  try {
+    return upAxisOf(readChunks(bytes).json);
+  } catch {
+    return 'y'; // unreadable: the import itself reports why
+  }
+}
+
+/**
+ * GLB (binary glTF 2.0) to reference bodies: one per mesh-bearing node, transforms applied, mm,
+ * turned from glTF's Y-up to Z-up. `upAxis: 'z'` reads the coordinates as they are: documents that
+ * imported a GLB before the turn existed keep their geometry. So do files Wren itself wrote then.
+ */
+export function importGlb(
+  bytes: Uint8Array,
+  options: { limits?: Partial<ImportLimits>; upAxis?: 'y' | 'z' } = {},
+): { name: string; mesh: MeshBuffers }[] {
+  const limits = resolveLimits(options.limits);
+  checkSize(bytes, limits, 'GLB file');
+  const { json: g, bin } = readChunks(bytes);
   if (g.buffers?.some((b, i) => b.uri !== undefined && i === 0)) {
     throw new IoError('unsupported', 'GLB files with external buffers are not supported.');
   }
+
+  const root = (options.upAxis ?? upAxisOf(g)) === 'z' ? I4 : Y_UP;
+  const refusePacked = (names: readonly string[]): void => {
+    const packed = names.map((n) => PACKED[n]).find((n) => n !== undefined);
+    if (packed)
+      throw new IoError(
+        'unsupported',
+        `This GLB is compressed with ${packed}, which Wren cannot read yet. Export it without mesh compression.`,
+      );
+  };
+  refusePacked(g.extensionsRequired ?? []);
 
   const readAccessor = (idx: number): { data: Float64Array; n: number } => {
     const acc = g.accessors?.[idx];
@@ -197,7 +245,25 @@ export function importGlb(
     const soup: number[] = [];
     const nrm: number[] = [];
     let allNormals = true;
+    const e = (i: number) => m[i] as number;
+    // Normals go through the cofactor matrix (right under uneven scale); a mirroring transform also
+    // turns the triangles inside out, so their winding is swapped back.
+    const cof = [
+      e(5) * e(10) - e(6) * e(9),
+      e(6) * e(8) - e(4) * e(10),
+      e(4) * e(9) - e(5) * e(8),
+      e(9) * e(2) - e(10) * e(1),
+      e(10) * e(0) - e(8) * e(2),
+      e(8) * e(1) - e(9) * e(0),
+      e(1) * e(6) - e(2) * e(5),
+      e(2) * e(4) - e(0) * e(6),
+      e(0) * e(5) - e(1) * e(4),
+    ] as const;
+    const mirrored = e(0) * cof[0] + e(4) * cof[3] + e(8) * cof[6] < 0;
+    const corners = mirrored ? [0, 2, 1] : [0, 1, 2];
+    const sign = mirrored ? -1 : 1;
     for (const prim of mesh.primitives) {
+      refusePacked(Object.keys(prim.extensions ?? {}));
       if ((prim.mode ?? 4) !== 4) continue; // only triangle lists
       const posIdx = prim.attributes.POSITION;
       if (posIdx === undefined) continue;
@@ -212,7 +278,7 @@ export function importGlb(
       else index = Array.from({ length: nv }, (_, i) => i);
       checkTriangles(totalTris + Math.floor(index.length / 3), limits, 'GLB file');
       for (let t = 0; t + 2 < index.length; t += 3) {
-        for (let k = 0; k < 3; k++) {
+        for (const k of corners) {
           const vi = index[t + k] as number;
           if (vi >= nv || vi < 0)
             throw new IoError('malformed', 'GLB index references a missing vertex.');
@@ -242,11 +308,12 @@ export function importGlb(
             const a = nor.data[vi * 3] as number;
             const b = nor.data[vi * 3 + 1] as number;
             const c = nor.data[vi * 3 + 2] as number;
-            nrm.push(
-              (m[0] as number) * a + (m[4] as number) * b + (m[8] as number) * c,
-              (m[1] as number) * a + (m[5] as number) * b + (m[9] as number) * c,
-              (m[2] as number) * a + (m[6] as number) * b + (m[10] as number) * c,
-            );
+            // Columns of the cofactor matrix: x, y and z of the result.
+            const nx = cof[0] * a + cof[3] * b + cof[6] * c;
+            const ny = cof[1] * a + cof[4] * b + cof[7] * c;
+            const nz = cof[2] * a + cof[5] * b + cof[8] * c;
+            const l = (Math.hypot(nx, ny, nz) || 1) * sign;
+            nrm.push(nx / l || 0, ny / l || 0, nz / l || 0);
           }
         }
       }
@@ -267,9 +334,9 @@ export function importGlb(
   if (nodes.length > 0) {
     const starts =
       roots ?? nodes.map((_, i) => i).filter((i) => !nodes.some((n) => n.children?.includes(i)));
-    for (const r of starts) visit(r, I4, 0);
+    for (const r of starts) visit(r, root, 0);
   } else {
-    for (let i = 0; i < (g.meshes?.length ?? 0); i++) emitMesh(i, undefined, I4);
+    for (let i = 0; i < (g.meshes?.length ?? 0); i++) emitMesh(i, undefined, root);
   }
   if (bodies.length === 0) throw new IoError('empty', 'The GLB file contains no triangle meshes.');
   return bodies;

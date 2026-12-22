@@ -83,11 +83,19 @@ function forEachTriangle(mesh: MeshBuffers, cb: (normal: number[], pts: number[]
 
 // --- parsing -------------------------------------------------------------------------------
 
-/** True when `bytes` is exactly a binary STL (size matches the header's triangle count). */
+/**
+ * True for a binary STL: the size matches the header's triangle count, or the file is longer (some
+ * programs append data) and is not ASCII. A header may say "solid" in a binary file, so ASCII also
+ * needs a `facet` or `endsolid` near the start.
+ */
 function looksBinary(bytes: Uint8Array): boolean {
   if (bytes.byteLength < 84) return false;
   const n = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(80, true);
-  return 84 + n * 50 === bytes.byteLength;
+  const size = 84 + n * 50;
+  if (size === bytes.byteLength) return true;
+  if (n === 0 || size > bytes.byteLength) return false;
+  const head = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.byteLength, 1024)));
+  return !/^\s*solid[\s\S]*(facet|endsolid)/i.test(head);
 }
 
 /** Parse STL (binary/ASCII auto-detected) to an unshared triangle soup: 9 floats per triangle. */
@@ -118,7 +126,7 @@ export function parseStl(bytes: Uint8Array, limits?: Partial<ImportLimits>): Flo
     );
   }
   const text = new TextDecoder().decode(bytes);
-  const re = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/g;
+  const re = /vertex\s+([^\s]+)\s+([^\s]+)\s+([^\s]+)/gi;
   const verts: number[] = [];
   const maxCorners = lim.maxTriangles * 3;
   for (let m = re.exec(text); m; m = re.exec(text)) {

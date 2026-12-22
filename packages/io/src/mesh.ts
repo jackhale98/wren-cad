@@ -17,6 +17,64 @@ export interface WeldedMesh {
   degenerateRemoved: number;
 }
 
+/**
+ * Triangles (corner indices, same winding) of a planar polygon, convex or not, by ear clipping. A
+ * polygon with no proper ear left (crossing or degenerate) ends as a fan, so no corner is lost.
+ */
+export function triangulatePolygon(points: ArrayLike<number>[]): [number, number, number][] {
+  const n = points.length;
+  if (n === 3) return [[0, 1, 2]];
+  // Newell normal; drop its largest axis to work in 2D.
+  const nrm = [0, 0, 0] as [number, number, number];
+  const at = (i: number, a: number): number => (points[i] as ArrayLike<number>)[a] as number;
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    for (let a = 0; a < 3; a++) {
+      const b = (a + 1) % 3;
+      const c = (a + 2) % 3;
+      nrm[a] = (nrm[a] as number) + (at(i, b) - at(j, b)) * (at(i, c) + at(j, c));
+    }
+  }
+  const mag = nrm.map(Math.abs) as [number, number, number];
+  const drop = mag[0] >= mag[1] && mag[0] >= mag[2] ? 0 : mag[1] >= mag[2] ? 1 : 2;
+  const u = (drop + 1) % 3;
+  const w = (drop + 2) % 3;
+  const s = (nrm[drop] as number) < 0 ? -1 : 1;
+  const cross = (a: number, b: number, c: number): number =>
+    s *
+    ((at(b, u) - at(a, u)) * (at(c, w) - at(a, w)) - (at(b, w) - at(a, w)) * (at(c, u) - at(a, u)));
+  const left = Array.from({ length: n }, (_, i) => i);
+  const out: [number, number, number][] = [];
+  while (left.length > 3) {
+    const m = left.length;
+    const ear = left.findIndex((b, i) => {
+      const a = left[(i + m - 1) % m] as number;
+      const c = left[(i + 1) % m] as number;
+      if (cross(a, b, c) <= 0) return false;
+      return !left.some(
+        (p) =>
+          p !== a &&
+          p !== b &&
+          p !== c &&
+          cross(a, b, p) >= 0 &&
+          cross(b, c, p) >= 0 &&
+          cross(c, a, p) >= 0,
+      );
+    });
+    if (ear < 0) break;
+    out.push([
+      left[(ear + m - 1) % m] as number,
+      left[ear] as number,
+      left[(ear + 1) % m] as number,
+    ]);
+    left.splice(ear, 1);
+  }
+  for (let k = 1; k + 1 < left.length; k++) {
+    out.push([left[0] as number, left[k] as number, left[k + 1] as number]);
+  }
+  return out;
+}
+
 /** Default weld tolerance, mm. */
 export const WELD_TOLERANCE = 1e-4;
 

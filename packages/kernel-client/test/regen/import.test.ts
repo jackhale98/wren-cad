@@ -233,6 +233,43 @@ describe.skipIf(!built)(`regen golden: import${skipNote}`, () => {
     expect(bad.features[0]?.error?.message).toMatch(/placement/);
   });
 
+  it('a GLB marked Y-up stands as modelled; one without the mark keeps the file’s axes', async () => {
+    const doc = boxDoc('IGLB', [[0, 10, 20, 30]]);
+    const made = await api.regenerate({
+      doc,
+      partId: doc.parts[0]?.id as string,
+      quality: 'coarse',
+    });
+    const bytes = meshExporters.toGlb([{ name: 'Box', mesh: (made.bodies[0] as BodyResult).mesh }]);
+    await api.closePart(doc.parts[0]?.id as string);
+    const glb: Attachment = {
+      path: `imports/${IMP}.glb`,
+      bytes,
+      sha256: await sha256Hex(bytes),
+    };
+    const bbox = async (source: Partial<ImportFeature['source']>, frame?: Frame) => {
+      const base = importFeature(glb, 'glb', frame ? { frame } : {});
+      const r = await regen([{ ...base, source: { ...base.source, ...source } }], [glb]);
+      expect(states(r), describeFailures(r)).toEqual(['ok']);
+      return (r.bodies[0] as BodyResult).mesh.bbox;
+    };
+    const upright = await bbox({ upAxis: 'y' });
+    [0, 0, 0].forEach((v, i) => {
+      expect(upright.min[i]).toBeCloseTo(v, 3);
+    });
+    [10, 20, 30].forEach((v, i) => {
+      expect(upright.max[i]).toBeCloseTo(v, 3);
+    });
+    // Documents from before `upAxis`: same bytes, same geometry as then.
+    const asFile = await bbox({});
+    expect(asFile.max[1]).toBeCloseTo(30, 3);
+    expect(asFile.min[2]).toBeCloseTo(-20, 3);
+    // The feature's own frame applies after the turn.
+    const moved = await bbox({ upAxis: 'y' }, { origin: [5, 0, 7], z: [0, 0, 1], x: [1, 0, 0] });
+    expect(moved.min[0]).toBeCloseTo(5, 3);
+    expect(moved.max[2]).toBeCloseTo(37, 3);
+  });
+
   it('missing or corrupted attachments are errors; non-IGES bytes and mesh booleans are refused clearly', async () => {
     await api.closePart(PART); // forget the cached import
     const missing = await regen([importFeature(step, 'step')]);

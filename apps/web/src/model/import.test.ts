@@ -1,3 +1,4 @@
+import { meshExporters } from '@wren-cad/io';
 import { describe, expect, it } from 'vitest';
 import { attentionItems, attentionMarkers, partDiagonal } from './attention';
 import { IMPORT_EXTENSIONS, importFeature, importFormat, importName, sha256Hex } from './import';
@@ -29,6 +30,18 @@ describe('import', () => {
     expect(made?.feature.source.format).toBe('iges');
     expect(made?.feature.name).toBe('housing');
     expect(made?.path).toBe(`imports/${made?.feature.id}.iges`);
+  });
+
+  it('marks a GLB as Y-up, except one an older Wren wrote Z-up', async () => {
+    const glb = meshExporters.toGlb([]);
+    const made = await importFeature({ features: [] }, 'a.glb', glb);
+    expect(made?.feature.source.upAxis).toBe('y');
+    const text = new TextDecoder('latin1').decode(glb).replace('"Wren (Y-up)"', '"Wren"       ');
+    const old = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    const legacy = await importFeature({ features: [] }, 'a.glb', old);
+    expect(legacy?.feature.source).not.toHaveProperty('upAxis');
+    const stl = await importFeature({ features: [] }, 'a.stl', new Uint8Array([1]));
+    expect(stl?.feature.source).not.toHaveProperty('upAxis');
   });
 
   it('hashes with WebCrypto and builds an import feature with its attachment path', async () => {

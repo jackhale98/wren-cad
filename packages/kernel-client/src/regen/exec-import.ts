@@ -62,8 +62,8 @@ export async function planImport(
       }),
     };
   }
-  const m = frameMatrix(f.frame ?? IDENTITY_FRAME);
-  if (!m) {
+  const frame = frameMatrix(f.frame ?? IDENTITY_FRAME);
+  if (!frame) {
     return {
       unresolved,
       taint: taintNew,
@@ -72,6 +72,8 @@ export async function planImport(
       }),
     };
   }
+  // The raw meshes stay in the file's own axes; a Y-up file is turned upright by its placement.
+  const m = meshFormat && f.source.upAxis === 'y' ? afterYUp(frame) : frame;
   const sha = f.source.sha256.toLowerCase();
   ctx.usedImports.add(sha);
   const scoped =
@@ -107,6 +109,12 @@ export async function planImport(
       run: () => runImport(core, ctx, f, m, scoped, key),
     },
   };
+}
+
+/** `m` applied after turning Y-up to Z-up, (x, y, z) → (x, −z, y): file Y lands on m's Z column. */
+function afterYUp(m: Matrix34): Matrix34 {
+  const [a, b, c, d, e, f, g, h, i, j, k, l] = m;
+  return [a, c, 0 - b, d, e, g, 0 - f, h, i, k, 0 - j, l];
 }
 
 /** The attachment's raw shapes/meshes: from the per-part cache by sha256, else from the request. */
@@ -147,7 +155,12 @@ async function rawImport(
   const raw: RawImport = { sha, format, shapes: [], meshes: [], lastUsed: ctx.pc.tick };
   if (MESH_FORMATS.has(format)) {
     try {
-      raw.meshes = importMesh(bytes, f.source.fileName || `import.${format}`).map((x) => x.mesh);
+      raw.meshes = importMesh(
+        bytes,
+        f.source.fileName || `import.${format}`,
+        undefined,
+        'z', // as in the file; planImport turns Y-up files by their placement
+      ).map((x) => x.mesh);
     } catch (e) {
       return {
         ok: false,

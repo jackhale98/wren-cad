@@ -35,11 +35,15 @@ export function detectMeshFormat(bytes: Uint8Array, fileName?: string): MeshForm
   return undefined;
 }
 
-/** Import any supported reference-mesh file (STL, OBJ, 3MF, GLB) into mm `MeshBuffers` bodies. */
+/**
+ * Import any supported reference-mesh file (STL, OBJ, 3MF, GLB) into mm `MeshBuffers` bodies.
+ * `upAxis` is for GLB only (see importGlb).
+ */
 export function importMesh(
   bytes: Uint8Array,
   fileName?: string,
   limits?: Partial<ImportLimits>,
+  upAxis?: 'y' | 'z',
 ): { name: string; mesh: MeshBuffers }[] {
   const base = fileName?.replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '');
   switch (detectMeshFormat(bytes, fileName)) {
@@ -50,7 +54,7 @@ export function importMesh(
     case '3mf':
       return import3mf(bytes, { limits });
     case 'glb':
-      return importGlb(bytes, { limits });
+      return importGlb(bytes, { limits, ...(upAxis ? { upAxis } : {}) });
     default:
       throw new IoError(
         'unsupported',

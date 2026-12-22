@@ -52,16 +52,28 @@ interface GltfJson {
   buffers: { byteLength: number }[];
 }
 
+/** Files from before the Y-up fix say `Wren` and hold Z-up data (see importGlb). */
+export const GLB_GENERATOR = 'Wren (Y-up)';
+
+/** Z-up (x, y, z) to Y-up (x, z, −y), scaled. */
+function toYUp(from: ArrayLike<number>, to: Float32Array, scale: number): void {
+  for (let k = 0; k + 2 < to.length; k += 3) {
+    to[k] = (from[k] as number) * scale;
+    to[k + 1] = (from[k + 2] as number) * scale;
+    to[k + 2] = 0 - (from[k + 1] as number) * scale; // `0 -` keeps a zero from becoming −0
+  }
+}
+
 /**
  * glTF 2.0 binary. One node + mesh (single triangle primitive) per body. **Units:** glTF is
  * metres, so POSITION data is pre-scaled by 0.001 (mm to m) rather than putting a scale on a
- * root node; viewers that ignore node scale therefore still show the right size. Normals are
- * unit vectors and are unchanged. Bodies without triangles are omitted.
+ * root node; viewers that ignore node scale therefore still show the right size. glTF is Y-up and
+ * Wren is Z-up, so positions and normals are written as (x, z, −y): the part stands as modelled. Bodies without triangles are omitted.
  */
 export function toGlb(bodies: NamedMesh[]): Uint8Array {
   const live = bodies.filter((b) => b.mesh.indices.length >= 3 && b.mesh.positions.length >= 9);
   const json: GltfJson = {
-    asset: { version: '2.0', generator: 'Wren' },
+    asset: { version: '2.0', generator: GLB_GENERATOR },
     scene: 0,
     scenes: [{ nodes: [] }],
     nodes: [],
@@ -89,14 +101,15 @@ export function toGlb(bodies: NamedMesh[]): Uint8Array {
     const scaled = new Float32Array(nv * 3);
     const min = [Infinity, Infinity, Infinity];
     const max = [-Infinity, -Infinity, -Infinity];
+    toYUp(positions, scaled, MM_TO_M);
     for (let k = 0; k < nv * 3; k++) {
-      const x = Math.fround((positions[k] as number) * MM_TO_M);
-      scaled[k] = x;
+      const x = scaled[k] as number;
       const a = k % 3;
       if (x < (min[a] as number)) min[a] = x;
       if (x > (max[a] as number)) max[a] = x;
     }
-    const nrm = normals.length >= nv * 3 ? normals.subarray(0, nv * 3) : new Float32Array(nv * 3);
+    const nrm = new Float32Array(nv * 3);
+    if (normals.length >= nv * 3) toYUp(normals, nrm, 1);
     const idx = Uint32Array.from(indices.subarray(0, indices.length - (indices.length % 3)));
     for (const v of idx) {
       if (v >= nv)

@@ -50,7 +50,8 @@ project. Everything else is ignored (and preserved by tools that copy folders). 
 
 **Attachments.** An import feature (`type: "import"`) names its file in `source.path`
 (`imports/<featureId>.<format>`), with the lowercase hex `sha256` of the bytes and the original
-`fileName`. The bytes are a project file, never inline JSON. Wren keeps every non-model file
+`fileName`. `source.upAxis: "y"` (optional, GLB) turns a Y-up file to Wren's Z-up; without it the
+geometry is used as it is in the file. The bytes are a project file, never inline JSON. Wren keeps every non-model file
 (`imports/`, `previews/`, `releases/`, …) when it opens and saves a project.
 
 **Mesh cache.** Wren writes the latest fine meshes to `.wren/meshes/` so a project renders

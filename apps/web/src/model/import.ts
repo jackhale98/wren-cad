@@ -47,6 +47,12 @@ export function importName(part: Pick<Part, 'features'>, fileName: string): stri
   for (let n = 2; ; n++) if (!taken.has(`${stem} ${n}`)) return `${stem} ${n}`;
 }
 
+/** glTF is Y-up, except the GLB files older versions of Wren wrote. */
+async function glbIsYUp(bytes: Uint8Array): Promise<boolean> {
+  const { glbUpAxis } = await import('@wren-cad/io');
+  return glbUpAxis(bytes) === 'y';
+}
+
 /** A new import feature for a file, and the attachment path its bytes go to. */
 export async function importFeature(
   part: Pick<Part, 'features'>,
@@ -62,7 +68,13 @@ export async function importFeature(
     type: 'import',
     name: importName(part, fileName),
     suppressed: false,
-    source: { path, format, sha256: await sha256Hex(bytes), fileName },
+    source: {
+      path,
+      format,
+      sha256: await sha256Hex(bytes),
+      fileName,
+      ...(format === 'glb' && (await glbIsYUp(bytes)) ? { upAxis: 'y' as const } : {}),
+    },
     op: 'new',
   };
   return { feature, path };

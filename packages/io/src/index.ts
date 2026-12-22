@@ -7,7 +7,7 @@ export { DEFAULT_LIMITS, type ImportLimits, IoError, type IoErrorCode } from './
 export { detectMeshFormat, importMesh, type MeshFormat, meshExporters } from './exporters';
 export { MM_TO_M, toGlb } from './glb';
 export { import3mf } from './import3mf';
-export { importGlb } from './importGlb';
+export { glbUpAxis, importGlb } from './importGlb';
 export { importObj } from './importObj';
 export {
   bboxOf,

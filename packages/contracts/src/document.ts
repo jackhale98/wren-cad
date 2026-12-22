@@ -359,6 +359,12 @@ export interface ImportFeature extends FeatureBase {
     sha256: string;
     /** Original file name, for display. */
     fileName: string;
+    /**
+     * `'y'`: the file's up is +Y (glTF's rule) and the geometry is turned to Wren's +Z before the
+     * feature's `frame`. Absent = used as it is in the file, which is how every GLB was read before
+     * this field existed, so older documents keep their geometry.
+     */
+    upAxis?: 'y';
   };
   /** Placement of the imported geometry (mm); default identity. */
   frame?: Frame;

@@ -206,8 +206,9 @@ describe('GLB export', () => {
   });
   it('POSITION is in metres (mm x 0.001) with accurate min/max', () => {
     const pos = g.json.accessors[g.json.meshes[0]?.primitives[0]?.attributes.POSITION as number];
-    expect(pos?.min?.map((v) => +v.toFixed(6))).toEqual([0, 0, 0]);
-    expect(pos?.max?.map((v) => +v.toFixed(6))).toEqual([0.01, 0.02, 0.03]);
+    // Y-up: a 10 × 20 × 30 box (Z-up) stands 0.03 tall along Y and runs to −0.02 along Z.
+    expect(pos?.min?.map((v) => +v.toFixed(6))).toEqual([0, 0, -0.02]);
+    expect(pos?.max?.map((v) => +v.toFixed(6))).toEqual([0.01, 0.03, 0]);
     const bv = g.json.bufferViews[pos?.bufferView as number];
     const f = new Float32Array(
       g.bin.slice(bv?.byteOffset, (bv?.byteOffset ?? 0) + (bv?.byteLength ?? 0)).buffer,

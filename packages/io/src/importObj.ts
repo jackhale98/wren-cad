@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { MeshBuffers } from '@wren-cad/contracts';
 import { checkSize, checkTriangles, type ImportLimits, IoError, resolveLimits } from './errors';
-import { meshFromSoup } from './mesh';
+import { meshFromSoup, triangulatePolygon } from './mesh';
 
 interface Group {
   name: string;
@@ -47,8 +47,15 @@ export function importObj(
   while (pos < text.length) {
     let end = text.indexOf('\n', pos);
     if (end < 0) end = text.length;
-    const line = text.slice(pos, end).trim();
+    let line = text.slice(pos, end).trim();
     pos = end + 1;
+    // A backslash at the end of a line continues it on the next one.
+    while (line.endsWith('\\') && pos < text.length) {
+      end = text.indexOf('\n', pos);
+      if (end < 0) end = text.length;
+      line = `${line.slice(0, -1)} ${text.slice(pos, end).trim()}`;
+      pos = end + 1;
+    }
     if (line.length === 0 || line.charCodeAt(0) === 35 /* # */) continue;
     const sp = line.search(/\s/);
     const kw = sp < 0 ? line : line.slice(0, sp);
@@ -86,9 +93,10 @@ export function importObj(
         });
         tris += corner.length - 2;
         if (tris > limits.maxTriangles) checkTriangles(tris, limits, 'OBJ file');
-        for (let k = 1; k + 1 < corner.length; k++) {
-          for (const c of [corner[0], corner[k], corner[k + 1]] as const) {
-            const [vi, ni] = c as readonly [number, number];
+        const tri = triangulatePolygon(corner.map(([vi]) => v.slice(vi * 3, vi * 3 + 3)));
+        for (const ti of tri) {
+          for (const c of ti) {
+            const [vi, ni] = corner[c] as readonly [number, number];
             cur.soup.push(v[vi * 3] as number, v[vi * 3 + 1] as number, v[vi * 3 + 2] as number);
             if (ni >= 0)
               cur.nrm.push(

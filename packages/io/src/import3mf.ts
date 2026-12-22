@@ -21,7 +21,7 @@ interface ObjectDef {
 interface ModelFile {
   unitScale: number;
   objects: Map<string, ObjectDef>;
-  build: { objectid: string; transform: Mat }[];
+  build: { objectid: string; path?: string; transform: Mat }[];
 }
 
 const UNIT_MM: Record<string, number> = {
@@ -101,7 +101,11 @@ function parseModel(xml: string, limits: ImportLimits): ModelFile {
           });
           break;
         case 'item':
-          build.push({ objectid: a.objectid ?? '', transform: parseMat(a.transform) });
+          build.push({
+            objectid: a.objectid ?? '',
+            path: a.path,
+            transform: parseMat(a.transform),
+          });
           break;
       }
     },
@@ -133,6 +137,21 @@ function findModelPath(files: Record<string, Uint8Array>): string {
   if (any) return any;
   throw new IoError('malformed', 'The 3MF package has no 3D model part.');
 }
+
+const det = (m: Mat): number => {
+  const [a, b, c, d, e, f, g, h, i] = m as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+};
 
 /** 3MF to reference bodies: one per build item (components flattened, transforms applied), mm. */
 export function import3mf(
@@ -190,8 +209,10 @@ export function import3mf(
   ): void => {
     if (depth > 16) throw new IoError('malformed', '3MF component nesting is too deep.');
     const nv = obj.vertices.length / 3;
+    // A mirroring transform turns the triangles inside out: swap their winding back.
+    const corners = det(xf) < 0 ? [0, 2, 1] : [0, 1, 2];
     for (let t = 0; t + 2 < obj.triangles.length; t += 3) {
-      for (let k = 0; k < 3; k++) {
+      for (const k of corners) {
         const vi = obj.triangles[t + k] as number;
         if (!Number.isInteger(vi) || vi < 0 || vi >= nv) {
           throw new IoError(
@@ -239,14 +260,16 @@ export function import3mf(
     ? main.build
     : [...main.objects.values()]
         .filter((o) => o.type === 'model')
-        .map((o) => ({ objectid: o.id, transform: IDENTITY }));
+        .map((o) => ({ objectid: o.id, path: undefined, transform: IDENTITY }));
   for (const item of roots) {
-    const obj = main.objects.get(item.objectid);
+    // Production extension: a build item may point into another model part of the package.
+    const itemModel = item.path ? load(item.path) : main;
+    const obj = itemModel.objects.get(item.objectid);
     if (!obj)
       throw new IoError('malformed', `3MF build item references missing object ${item.objectid}.`);
     if (obj.type === 'support' || obj.type === 'solidsupport') continue;
     const soup: number[] = [];
-    flatten(main, mainPath, obj, item.transform, soup, 0);
+    flatten(itemModel, item.path ?? mainPath, obj, item.transform, soup, 0);
     emit(obj.name || `3MF body ${bodies.length + 1}`, soup);
   }
   if (bodies.length === 0) throw new IoError('empty', 'The 3MF file contains no triangles.');
