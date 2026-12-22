@@ -25,6 +25,7 @@ import type {
   HistoryStore,
   Id,
   JsonPatchOp,
+  MergeConflict,
   MergeResolution,
   MergeResult,
   MeshQuality,
@@ -68,6 +69,7 @@ import {
   mergeNotes,
   mergeProjectFiles,
   oauthTokenSource,
+  type ProjectMerge,
   type ProjectSyncEngine,
   refresherFor,
   resolveProjectFiles,
@@ -118,8 +120,16 @@ import {
   patchTo,
   projectFiles,
   restoredExtra,
+  sameModel,
   splitProject,
 } from './working-copy';
+
+/** A project sync just wrote to the library, and the entry's new revision. */
+export interface RemoteResult {
+  doc: WrenDoc;
+  extra: ProjectFiles;
+  revision: string;
+}
 
 /** What the controller needs from the workbench (implemented there; tests can fake it). */
 export interface SyncHost {
@@ -135,10 +145,11 @@ export interface SyncHost {
    */
   canAdoptRemote(): boolean;
   /**
-   * Sync wrote merged files to the library: show them as one undo step (`ops` from the open
-   * document to `doc`, keeping `doc`'s modified time) that is not saved back.
+   * Sync wrote merged files to the library: show them as one undo step that is not saved back.
+   * `since`: the open document the merge was made from. When the user edited meanwhile, the
+   * screen keeps that edit and its save merges with what sync wrote.
    */
-  adoptRemote(doc: WrenDoc, extra: ProjectFiles, ops: JsonPatchOp[]): void;
+  adoptRemote(stored: RemoteResult, since: WrenDoc): void;
   /** Replaces the open project as one undoable edit (restore, branch switch, merge). */
   applyFiles(extra: ProjectFiles, label: string, ops: JsonPatchOp[]): boolean;
   /** Writes (`null`: removes) extra files of the open project in memory; `persist` saves them. */
@@ -266,6 +277,10 @@ function providerOptions(): ProviderOption[] {
 
 const gitHost = (k: Connection['kind']): GitHost =>
   k === 'github' || k === 'gitlab' || k === 'bitbucket' || k === 'forgejo' ? k : 'other';
+
+/** The same conflict with the same values on each side (a choice made for one holds for both). */
+const sameSides = (a: MergeConflict, b: MergeConflict): boolean =>
+  JSON.stringify([a.base, a.ours, a.theirs]) === JSON.stringify([b.base, b.ours, b.theirs]);
 
 const errText = (r: { ok: false; error: { message: string } }) => r.error.message;
 
@@ -805,14 +820,21 @@ export class SyncController {
       .lockLibrary(async (lib) => {
         const current = id === this.host.currentId();
         if (current && !this.host.canAdoptRemote()) return false;
+        const since = this.host.doc();
         const b = await lib.find(id);
         if (!b) return false;
         const next = applyChanges(projectFiles(b.doc, b.extra), changes, expected);
         if (!next) return false;
         const { doc, extra } = splitProject(next, id);
-        await lib.save(doc, { extra, cache: b.cache });
-        this.lastFiles.set(id, next);
-        if (current) this.host.adoptRemote(doc, extra, patchTo(this.host.doc(), doc, true));
+        try {
+          const { revision } = await lib.save(doc, { extra, cache: b.cache, expected: b.revision });
+          this.lastFiles.set(id, next);
+          if (current) this.host.adoptRemote({ doc, extra, revision }, since);
+        } catch (e) {
+          // Another tab saved in between: the engine merges again.
+          if ((e as { code?: unknown } | null)?.code === 'conflict') return false;
+          throw e;
+        }
         return true;
       })
       .then((r) => r ?? false);
@@ -941,8 +963,18 @@ export class SyncController {
       provider,
       link: engineLink,
       merger: docMerger,
+      // Unlinked or deleted since, here or in another tab: stop before writing anything.
+      isLinked: () => {
+        const now = linkOf(id);
+        return now?.connectionId === link.connectionId && now.path === link.path;
+      },
       store: createIdbSyncStore(id, {
-        readFiles: async () => (await this.readProject(id)) ?? new Map(),
+        // No entry is an error, never "every file was deleted" (which would be pushed).
+        readFiles: async () => {
+          const files = await this.readProject(id);
+          if (!files) throw new Error('this project is no longer in the library on this device');
+          return files;
+        },
         writeFiles: (changes, expected) => this.writeProject(id, changes, expected),
       }),
     });
@@ -1144,11 +1176,25 @@ export class SyncController {
     return out;
   }
 
+  /** Git: the open project has edits no commit holds (a switch or pull would replace them). */
   private async uncommitted(): Promise<boolean> {
-    if (this.view.get().project.kind !== 'localGit') return false;
+    const kind = this.view.get().project.kind;
+    if (kind === 'git') {
+      const now = await this.currentFiles();
+      const head = await this.currentHead();
+      if (!now || !head) return true; // nothing committed yet, so nothing to go back to
+      const r = await (this.history as GitHistory).read(head);
+      return !r.ok || !sameModel(now, r.value);
+    }
+    if (kind !== 'localGit') return false;
     if (this.engine) await this.engine.syncNow();
     const wc = await (this.history as GitHistory).workingChanges();
     return wc.ok && wc.value.length > 0;
+  }
+
+  /** The version the working copy builds on: the current branch's head. */
+  private async currentHead(): Promise<string | null> {
+    return (await this.history?.branches())?.find((b) => b.current)?.head ?? null;
   }
 
   async switchBranch(name: string): Promise<void> {
@@ -1187,6 +1233,12 @@ export class SyncController {
     ) {
       const files = await this.currentFiles();
       if (files) await h.saveVersion(files, `Before trying ${name}`, { author: AUTHOR });
+    }
+    if (await this.uncommitted()) {
+      this.patchProject({
+        notice: `The project has uncommitted changes. Save a version first, then create ${name}. Nothing was changed.`,
+      });
+      return;
     }
     const r = await h.createBranch(name);
     if (!r.ok) return this.fail(r);
@@ -1273,8 +1325,17 @@ export class SyncController {
         else this.applyFiles(this.withHistory(r.value.files), 'Pull');
       } else if (r.value.kind === 'conflicts') {
         const { merge, theirs } = r.value;
-        const ours = this.view.get().project.history?.currentId;
+        const ours = await this.currentHead();
         this.openMerge(merge, 'This device', 'The repository', async (res) => {
+          if (await this.uncommitted())
+            return {
+              ok: false,
+              error: {
+                code: 'CONFLICT',
+                message:
+                  'The project was edited while you were choosing. Save a version first, then pull again.',
+              },
+            };
           const files = resolveProjectFiles(merge, res);
           if (!ours) return { ok: false, error: { code: 'REMOTE', message: 'No current version' } };
           const v = await h.commitMerge(files, 'Merge', [ours, theirs], AUTHOR);
@@ -1289,45 +1350,85 @@ export class SyncController {
     }
   }
 
-  /** A branch with two heads after a sync: three-way merge, then the merge panel if needed. */
+  /**
+   * A branch with two heads after a sync: three-way merge, then the merge panel if needed. "Ours"
+   * is the project as it is now, which holds this device's head plus whatever was edited or
+   * merged by sync since, so the merge version contains those edits too.
+   */
   async mergeDiverged(theirs: string): Promise<void> {
     const h = this.history;
-    const ours = this.view.get().project.history?.currentId;
-    if (!h || !ours) return;
-    const base = await h.mergeBase(ours, theirs);
-    const read = async (id: string | null) => {
-      if (!id) return new Map() as ProjectFiles;
-      const r = await h.read(id);
-      return r.ok ? r.value : (new Map() as ProjectFiles);
+    if (!h) return;
+    const refuse = (message: string) =>
+      this.patchProject({ notice: `${message} Nothing was merged.` });
+    const ours = await this.currentHead();
+    if (!ours) return refuse('This project has no version of its own to merge with yet.');
+    const baseId = await h.mergeBase(ours, theirs);
+    const none: StorageResult<ProjectFiles> = { ok: true, value: new Map() };
+    const [base, other] = await Promise.all([baseId ? h.read(baseId) : none, h.read(theirs)]);
+    if (!base.ok) return refuse(errText(base));
+    if (!other.ok) return refuse(errText(other));
+    const mergeNow = async () => {
+      const now = await this.currentFiles();
+      if (!now) throw new Error('This project is no longer in the library.');
+      return mergeProjectFiles(base.value, now, other.value, docMerger);
     };
-    const merged = await mergeProjectFiles(
-      await read(base),
-      await read(ours),
-      await read(theirs),
-      docMerger,
-    );
-    const commit = async (files: ProjectFiles) => {
+    const commit = async (files: ProjectFiles): Promise<StorageResult<unknown>> => {
       const v = await h.commitMerge(files, 'Merge diverged versions', [ours, theirs], AUTHOR);
-      if (v.ok) {
-        this.applyFiles(this.withHistory(files), 'Merge versions');
-        await this.host.persist();
-        await this.refreshHistory();
-      }
+      if (!v.ok) return v;
+      if (!this.applyFiles(this.withHistory(files), 'Merge versions'))
+        return {
+          ok: false,
+          error: {
+            code: 'REMOTE',
+            message:
+              'The merge is saved as a version, but could not be opened. Restore it from the list.',
+          },
+        };
+      await this.host.persist();
+      await this.refreshHistory();
       return v;
     };
-    if (merged.merge.conflicts.length === 0) {
-      const v = await commit(merged.files);
-      if (!v.ok) this.fail(v);
-      else {
-        const notes = mergeNotes(merged.merge).map((n) => n.summary);
-        this.host.toast(
-          [`Merged ${merged.merge.autoMerged} change(s) automatically.`, ...notes].join(' '),
-        );
-      }
-      return;
+    const review = (m: ProjectMerge) =>
+      this.openMerge(m.merge, 'This device', 'Other device', async (res) => {
+        // The project may have been edited while the panel was open: merge what it is now.
+        const again = await mergeNow();
+        const known = new Map(m.merge.conflicts.map((c) => [c.id, c]));
+        const same = again.merge.conflicts.every((c) => {
+          const k = known.get(c.id);
+          return k !== undefined && sameSides(c, k);
+        });
+        if (same) {
+          const ids = new Set(again.merge.conflicts.map((c) => c.id));
+          return commit(
+            resolveProjectFiles(
+              again.merge,
+              res.filter((r) => ids.has(r.conflictId)),
+            ),
+          );
+        }
+        review(again);
+        return {
+          ok: false,
+          error: {
+            code: 'CONFLICT',
+            message:
+              'The project changed while you were choosing, so nothing was merged yet. Review the conflicts again.',
+          },
+        };
+      });
+    let merged: ProjectMerge;
+    try {
+      merged = await mergeNow();
+    } catch (e) {
+      return refuse(`The versions can’t be merged: ${e instanceof Error ? e.message : e}.`);
     }
-    this.openMerge(merged.merge, 'This device', 'Other device', (res) =>
-      commit(resolveProjectFiles(merged.merge, res)),
+    if (merged.merge.conflicts.length > 0) return review(merged);
+    const v = await commit(merged.files);
+    if (!v.ok) return this.fail(v);
+    this.patchProject({ notice: null });
+    const notes = mergeNotes(merged.merge).map((n) => n.summary);
+    this.host.toast(
+      [`Merged ${merged.merge.autoMerged} change(s) automatically.`, ...notes].join(' '),
     );
   }
 
@@ -1352,7 +1453,17 @@ export class SyncController {
     const s = this.view.get().project.status;
     const engine = this.engine;
     if (s.state !== 'conflicts' || !engine) return;
-    this.openMerge(s.merge, 'This device', 'Another device', (res) => engine.resolve(res));
+    this.openMerge(s.merge, 'This device', 'Another device', async (res) => {
+      const r = await engine.resolve(res);
+      const now = engine.status();
+      if (now.state !== 'conflicts' || this.engine !== engine) return r;
+      // Not merged, or something else clashes now: show what there is to decide, and say so.
+      const message = r.ok
+        ? 'Your choices were saved, but there are newer conflicts to review.'
+        : errText(r);
+      this.openSyncConflicts();
+      return { ok: false, error: { code: 'CONFLICT', message } };
+    });
   }
 
   setResolution(r: MergeResolution): void {
@@ -1374,9 +1485,19 @@ export class SyncController {
     const m = this.view.get().mode;
     if (m?.kind !== 'merge' || !this.mergeFinish) return;
     this.patch({ mode: { ...m, finishing: true } });
-    const r = await this.mergeFinish(m.resolutions);
+    const r = await this.mergeFinish(m.resolutions).catch(
+      (e: unknown): StorageResult<unknown> => ({
+        ok: false,
+        error: { code: 'REMOTE', message: e instanceof Error ? e.message : String(e) },
+      }),
+    );
     if (!r.ok) {
-      this.patch({ mode: { ...m, finishing: false, error: errText(r) } });
+      // `finish` may have put a newer merge in the panel: keep that one.
+      const now = this.view.get().mode;
+      const shown = now?.kind === 'merge' && now.result !== m.result ? now : m;
+      if (now?.kind === 'merge')
+        this.patch({ mode: { ...shown, finishing: false, error: errText(r) } });
+      else this.patchProject({ notice: errText(r) });
       return;
     }
     this.closeMode();

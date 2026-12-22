@@ -3,11 +3,13 @@
  */
 
 import type { JsonPatchOp, ProjectFiles, WrenDoc } from '@wren-cad/contracts';
-import type { SyncController, SyncHost } from '../sync/controller';
+import type { RemoteResult, SyncController, SyncHost } from '../sync/controller';
+import { adoptLater, adoptStored, STALE } from './library-save';
 import type { Workbench } from './workbench';
 
 const LINKS_KEY = 'whittle:links';
 export const HISTORY_DIR = '.wren-history/';
+const LOCK_WAIT_MS = 3000;
 
 /** The page is an OAuth callback (`state` plus `code` or `error`). */
 export const isOAuthCallback = () => {
@@ -33,8 +35,33 @@ export function isLinked(id: string | undefined): boolean {
   }
 }
 
+/**
+ * Runs `fn` while no other tab writes the library. The lock only spares retries: every write is
+ * also a compare-and-swap in one database transaction, so without Web Locks, or when a frozen tab
+ * sits on the lock, going ahead is still safe.
+ */
+async function crossTab<T>(fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks?.request) return fn();
+  let started = false;
+  try {
+    return await locks.request(
+      'wren:library',
+      { signal: AbortSignal.timeout(LOCK_WAIT_MS) },
+      () => {
+        started = true;
+        return fn();
+      },
+    );
+  } catch (e) {
+    if (started) throw e;
+    return fn();
+  }
+}
+
 export function libLocked<T>(wb: Workbench, fn: () => Promise<T>): Promise<T> {
-  const run = wb.libChain.then(fn, fn);
+  const locked = () => crossTab(fn);
+  const run = wb.libChain.then(locked, locked);
   wb.libChain = run.catch(() => undefined);
   return run;
 }
@@ -73,25 +100,13 @@ export function openProjectPanel(wb: Workbench, tab: 'versions' | 'connections' 
   if (tab) void wb.flushSave().then(() => wb.syncController());
 }
 
-export function adoptRemote(
-  wb: Workbench,
-  doc: WrenDoc,
-  extra: ProjectFiles,
-  ops: JsonPatchOp[],
-): void {
-  wb.extra = new Map(extra);
-  if (ops.length) {
-    wb.applyingRemote = true;
-    try {
-      const r = wb.store.apply({ kind: 'patch', ops }, { label: 'Changes from another device' });
-      wb.store.commit();
-      if (!r.ok) wb.store.load(doc); // never leave the screen behind the library
-    } finally {
-      wb.applyingRemote = false;
-    }
-  }
-  wb.persistedDoc = wb.doc;
-  wb.loop?.request();
+export function adoptRemote(wb: Workbench, stored: RemoteResult, since: WrenDoc): void {
+  if (wb.doc.meta.id !== stored.doc.meta.id) return; // another document was opened meanwhile
+  if (adoptStored(wb, stored, stored.revision, since, 'Changes from another device')) return;
+  // Edited while sync was writing: the library is ahead of the base this tab still has, so the
+  // save of that edit merges with it instead of replacing it.
+  if (wb.base) wb.base = { ...wb.base, revision: STALE };
+  adoptLater(wb);
 }
 
 export function applyProject(
@@ -103,7 +118,7 @@ export function applyProject(
   wb.extra = new Map(extra);
   wb.extraDirty = true;
   if (ops.length === 0) {
-    void wb.saveToLibrary(wb.doc);
+    void wb.saveToLibrary(wb.doc).catch(() => undefined); // shown as "not being saved"
     return true;
   }
   const ok = wb.apply({ kind: 'patch', ops }, label);
@@ -127,15 +142,18 @@ export function syncHost(wb: Workbench): SyncHost {
       }
       if (wb.autosaver.pending || wb.extraDirty || wb.store.getDoc() !== wb.persistedDoc) {
         // Save what is on screen first; the engine then merges against it.
-        void wb.autosaver.flush().then(() => {
-          if (wb.store.getDoc() !== wb.persistedDoc || wb.extraDirty)
-            return wb.saveToLibrary(wb.doc);
-        });
+        void wb.autosaver
+          .flush()
+          .then(() => {
+            if (wb.store.getDoc() !== wb.persistedDoc || wb.extraDirty)
+              return wb.saveToLibrary(wb.doc);
+          })
+          .catch(() => undefined);
         return false;
       }
       return true;
     },
-    adoptRemote: (doc, extra, ops) => wb.adoptRemote(doc, extra, ops),
+    adoptRemote: (stored, since) => wb.adoptRemote(stored, since),
     applyFiles: (extra, label, ops) => wb.applyProject(extra, label, ops),
     setExtraFiles: (changes) => {
       for (const [p, b] of changes) {
@@ -153,8 +171,8 @@ export function syncHost(wb: Workbench): SyncHost {
       const lib = await wb.library();
       if (!lib) return false;
       await wb.flushSave();
-      await wb.libLocked(() => lib.save(doc, { extra }));
-      if (!wb.loadDocument({ doc, extra }, true)) return false;
+      const { revision } = await wb.libLocked(() => lib.save(doc, { extra, expected: null }));
+      if (!wb.loadDocument({ doc, extra, revision }, true)) return false;
       wb.patchUi({ library: false, welcome: false });
       return true;
     },

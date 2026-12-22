@@ -91,3 +91,22 @@ export function restoredExtra(current: ProjectFiles, version: ProjectFiles): Pro
   }
   return out;
 }
+
+/**
+ * Whether two copies of a project are the same apart from when they were saved: model files are
+ * compared as the document they make (formatting and `meta.modified` don't count), the other
+ * versioned files byte for byte. Copies that can't be read are never the same.
+ */
+export function sameModel(a: ProjectFiles, b: ProjectFiles): boolean {
+  const canonical = (files: ProjectFiles): ProjectFiles => {
+    const { doc, extra } = splitProject(files, 'x');
+    const out = projectFiles({ ...doc, meta: { ...doc.meta, modified: '' } }, extra);
+    for (const p of [...out.keys()]) if (p.startsWith(HISTORY_PREFIX)) out.delete(p);
+    return out;
+  };
+  try {
+    return changedPaths(canonical(a), canonical(b)).length === 0;
+  } catch {
+    return false;
+  }
+}

@@ -420,14 +420,16 @@ export class IdbLibrary implements LocalLibrary {
 
   /**
    * Sets an entry's thumbnail without touching the document or its revision; ignored when the
-   * entry is gone or has moved past `revision`.
+   * entry is gone or has moved past `revision` (returns false).
    */
-  async setThumbnail(id: Id, revision: string, thumbnail: Uint8Array): Promise<void> {
+  async setThumbnail(id: Id, revision: string, thumbnail: Uint8Array): Promise<boolean> {
     try {
       const tx = this.db.transaction('meta', 'readwrite');
       const rec = await tx.store.get(id);
-      if (rec && revisionOf(rec) === revision) await tx.store.put({ ...rec, thumbnail });
+      const current = !!rec && revisionOf(rec) === revision;
+      if (current) await tx.store.put({ ...rec, thumbnail });
       await tx.done;
+      return current;
     } catch (e) {
       throw this.wrap(e, 'save the thumbnail');
     }

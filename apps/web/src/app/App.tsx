@@ -40,6 +40,7 @@ import { ViewportOverlays } from '../ui/ViewportOverlays';
 import { onOverlayInsets, onSheetHeight, reframeSoon, syncFrameInsets } from './framing';
 import { installKernelMemoryHook, readKernelMemory } from './kernel-memory';
 import { useObservable } from './observable';
+import { SaveNotice } from './SaveNotice';
 import type { EngineState } from './state';
 import { useExportFolder } from './use-export-folder';
 import { ViewportHost } from './ViewportHost';
@@ -530,11 +531,12 @@ export function App({ wb }: { wb: Workbench }) {
           </Suspense>
         </section>
       )}
+      <SaveNotice wb={wb} />
       {updateReady && (
         <button
           type="button"
           data-testid="update-available"
-          onClick={applySwUpdate}
+          onClick={() => void wb.autosaver.flush().finally(applySwUpdate)}
           className="fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-full bg-[var(--color-accent)] px-4 py-2 text-sm font-medium text-[var(--color-accent-fg)] shadow-lg"
         >
           Update available · Reload

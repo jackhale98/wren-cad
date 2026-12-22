@@ -11,6 +11,8 @@ import { folderFiles, saveProjectFolder } from '../doc/project-folder';
 import { pruneAttachments as pruneAttachmentFiles, savedExtra } from '../model/attachments';
 import { IMPORT_EXTENSIONS, importFeature, importFormat } from '../model/import';
 import type { Attachment } from '../model/modeling';
+import { setLink } from '../sync/store';
+import { refreshFromLibrary, STALE } from './library-save';
 import { initialSection } from './state';
 import type { Workbench } from './workbench';
 import { fileBase, freshDocument, THUMB_EVERY_MS, writeLastDoc } from './workbench-util';
@@ -40,50 +42,14 @@ export function attachmentsFor(wb: Workbench, doc: WrenDoc): Attachment[] {
   return out;
 }
 
-export async function saveToLibrary(wb: Workbench, doc: WrenDoc): Promise<void> {
-  const lib = await wb.library();
-  if (!lib) return;
-  // A save can run after another document was loaded (it was scheduled or queued before the
-  // switch): it must write *its* document's files, never the newly open one's.
-  const current = doc.meta.id === wb.doc.meta.id;
-  const files = current
-    ? { extra: wb.extra, cache: wb.cache, key: wb.cacheKey }
-    : wb.retired.get(doc.meta.id ?? '');
-  if (!files) return; // nothing known about that document's files: never guess them
-  const thumbnail = current ? await wb.thumbnail() : undefined;
-  // Orphaned import attachments are never written; in memory they live on while the history
-  // could bring their feature back (model/attachments.ts, ADR-016).
-  if (current) wb.pruneAttachments();
-  const extra = savedExtra(files.extra, doc);
-  const wasDirty = current && wb.extraDirty;
-  await wb.libLocked(() =>
-    lib.save(doc, {
-      ...(thumbnail ? { thumbnail } : {}),
-      extra,
-      cache: files.cache,
-    }),
-  );
-  if (doc.meta.id) wb.syncCtl?.onSaved(doc.meta.id, doc, extra);
-  if (current && doc.meta.id === wb.doc.meta.id) {
-    if (wasDirty) wb.extraDirty = false;
-    wb.persistedDoc = doc;
-    const first = !wb.inLibrary;
-    wb.inLibrary = true;
-    if (first) void wb.syncCtl?.openProject(doc.meta.id);
-    wb.savedCacheKey = files.key;
-    writeLastDoc(doc.meta.id);
-    // Finer meshes that arrived while this save ran (e.g. the first save of a new document,
-    // when updateMeshCache could not schedule one yet) still need to reach the library.
-    if (wb.cacheKey !== files.key && !wb.autosaver.pending) wb.scheduleCacheSave();
-  }
-  if (wb.ui.get().library) void wb.refreshLibrary();
-}
-
 export function flushSave(wb: Workbench): Promise<void> {
   wb.thumbWanted = true;
-  return wb.autosaver.flush().finally(() => {
-    wb.thumbWanted = false;
-  });
+  return wb.autosaver
+    .flush()
+    .then(() => wb.thumbTask) // taken after the save; bounded, and skipped on a hidden page
+    .finally(() => {
+      wb.thumbWanted = false;
+    });
 }
 
 export async function thumbnail(wb: Workbench): Promise<Uint8Array | undefined> {
@@ -93,6 +59,8 @@ export async function thumbnail(wb: Workbench): Promise<Uint8Array | undefined> 
   // The thumbnail is the plain model: no tint, swept volume or Before view. Nothing is marked as
   // taken here, so the next save without a preview takes it (and a first one is still due).
   if (wb.changePreview.showing()) return undefined;
+  // A hidden page draws no frames: skipped, and still due at the next save.
+  if (globalThis.document?.visibilityState === 'hidden') return undefined;
   const now = performance.now();
   const id = wb.doc.meta.id ?? '';
   const first = !wb.thumbDocs.has(id);
@@ -102,11 +70,32 @@ export async function thumbnail(wb: Workbench): Promise<Uint8Array | undefined> 
   try {
     const { canvasToThumbnail } = await import('../doc/library');
     // Read pixels in the same task as a fresh frame (the drawing buffer is not preserved).
-    await v.nextFrame();
+    if (!(await frameSoon(v.nextFrame()))) {
+      wb.thumbDocs.delete(id);
+      return undefined;
+    }
     return await canvasToThumbnail(canvas, { width: 256, height: 192 });
   } catch {
     return undefined;
   }
+}
+
+/** Waits for the frame, but not when the page gets hidden meanwhile or none comes (2 s). */
+function frameSoon(frame: Promise<unknown>): Promise<boolean> {
+  const page = globalThis.document as Document | undefined;
+  return new Promise((resolve, reject) => {
+    const done = (drawn: boolean) => {
+      clearTimeout(timer);
+      page?.removeEventListener('visibilitychange', onHide);
+      resolve(drawn);
+    };
+    const onHide = () => {
+      if (page?.visibilityState === 'hidden') done(false);
+    };
+    const timer = setTimeout(() => done(false), 2000);
+    page?.addEventListener('visibilitychange', onHide);
+    frame.then(() => done(true), reject);
+  });
 }
 
 export async function refreshLibrary(wb: Workbench, query = ''): Promise<void> {
@@ -121,7 +110,7 @@ export function toggleLibrary(wb: Workbench, open = !wb.ui.get().library): void 
 
 export function loadDocument(
   wb: Workbench,
-  bundle: { doc: WrenDoc; extra?: ProjectFiles; cache?: ProjectFiles },
+  bundle: { doc: WrenDoc; extra?: ProjectFiles; cache?: ProjectFiles; revision?: string },
   inLibrary: boolean,
 ): boolean {
   wb.sketch?.exit(false);
@@ -139,10 +128,17 @@ export function loadDocument(
   // them with that document's own files (snapshotted here), then let the new one load.
   const outgoing = wb.doc.meta.id;
   if (outgoing && wb.autosaver.pending) {
-    wb.retired.set(outgoing, { extra: wb.extra, cache: wb.cache, key: wb.cacheKey });
+    wb.retired.set(outgoing, {
+      extra: wb.extra,
+      cache: wb.cache,
+      key: wb.cacheKey,
+      base: wb.base,
+    });
     const flushed = wb.autosaver.flush();
     void flushed.finally(() => {
-      if (outgoing !== wb.doc.meta.id) wb.retired.delete(outgoing);
+      // Not saved (storage failed): stays in memory and is retried (library-save.ts).
+      if (outgoing !== wb.doc.meta.id && !wb.retired.get(outgoing)?.unsaved)
+        wb.retired.delete(outgoing);
     });
   }
   const r = wb.store.load(bundle.doc);
@@ -163,6 +159,10 @@ export function loadDocument(
   wb.measure.stop();
   wb.setSection(initialSection);
   wb.persistedDoc = inLibrary ? wb.doc : null;
+  // Without a known revision the next save compares with the entry and merges.
+  wb.base = inLibrary
+    ? { revision: bundle.revision ?? STALE, doc: wb.doc, extra: new Map(bundle.extra ?? []) }
+    : null;
   wb.extraDirty = false;
   wb.syncDeferred = false;
   wb.projectOpened();
@@ -212,9 +212,12 @@ export async function openDemo(wb: Workbench): Promise<void> {
 export async function openFromLibrary(wb: Workbench, id: string): Promise<void> {
   await wb.flushSave();
   const lib = await wb.library();
-  if (!lib) return;
+  if (!lib) return wb.toast('Wren can’t open this browser’s storage.', 'error');
   try {
-    wb.loadDocument(await lib.open(id), true);
+    if (id === wb.doc.meta.id && wb.base) {
+      // Already open: only take in what another tab saved, never drop an edit made just now.
+      await refreshFromLibrary(wb);
+    } else wb.loadDocument(await lib.open(id), true);
     wb.patchUi({ library: false });
   } catch (e) {
     wb.toast(e instanceof Error ? e.message : 'Could not open that document', 'error');
@@ -235,12 +238,19 @@ export async function renameInLibrary(wb: Workbench, id: string, name: string): 
 export async function deleteFromLibrary(wb: Workbench, id: string): Promise<void> {
   const lib = await wb.library();
   if (!lib) return;
+  // A linked project's files in the connected folder stay: the link goes with the local copy, so
+  // nothing here can push to it any more.
+  const remove = async () => {
+    await wb.libLocked(() => lib.remove(id));
+    setLink(id, null);
+  };
   if (id === wb.doc.meta.id) {
     wb.autosaver.cancel();
-    await lib.remove(id);
+    await wb.autosaver.flush(); // one already running would bring the entry back
+    await remove();
     wb.loadDocument({ doc: freshDocument() }, false);
     wb.patchUi({ library: true });
-  } else await lib.remove(id);
+  } else await remove();
   await wb.refreshLibrary();
 }
 
@@ -279,20 +289,23 @@ export async function openProject(wb: Workbench, bundle: ProjectBundle): Promise
   let { doc } = bundle;
   let note: string | null = null;
   let inLibrary = false;
+  let revision: string | undefined;
   if (lib && doc.meta.id) {
     const { sameProject, copyName } = await import('../doc/library');
     // A lookup that fails is not "absent": treat it like a different version (open as a copy)
     // rather than letting autosave overwrite whatever is stored under that id.
     const existing = await lib.find(doc.meta.id).catch(() => 'unknown' as const);
-    if (existing && existing !== 'unknown' && sameProject(existing, bundle)) inLibrary = true;
-    else if (existing) {
+    if (existing && existing !== 'unknown' && sameProject(existing, bundle)) {
+      inLibrary = true;
+      revision = existing.revision;
+    } else if (existing) {
       const names = new Set((await lib.list()).map((e) => e.name));
       const name = copyName(doc.meta.name, names);
       doc = { ...doc, meta: { ...doc.meta, id: ulid(), name } };
       note = `Opened as “${name}”: your library already has a different version of this document, and it is unchanged.`;
     }
   }
-  if (!wb.loadDocument({ ...bundle, doc }, inLibrary)) return;
+  if (!wb.loadDocument({ ...bundle, doc, ...(revision ? { revision } : {}) }, inLibrary)) return;
   wb.autosaver.schedule(wb.doc); // opened from disk: keep a copy in the library
   wb.patchUi({ library: false, welcome: false });
   if (note) wb.toast(note, 'info');
