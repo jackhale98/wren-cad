@@ -40,6 +40,7 @@ import { ViewportOverlays } from '../ui/ViewportOverlays';
 import { onOverlayInsets, onSheetHeight, reframeSoon, syncFrameInsets } from './framing';
 import { installKernelMemoryHook, readKernelMemory } from './kernel-memory';
 import { useObservable } from './observable';
+import { allowedCommands, VIEW_TOOLS } from './palette';
 import type { EngineState } from './state';
 import { useExportFolder } from './use-export-folder';
 import { ViewportHost } from './ViewportHost';
@@ -167,7 +168,7 @@ export function App({ wb }: { wb: Workbench }) {
       {
         id: 'tour',
         label: 'Take the 60-second tour',
-        hint: 'Make a bracket',
+        hint: wb.policy.fullEditorOptional && !fullEditor ? 'In the full editor' : 'Make a bracket',
         run: () => wb.requestTour(),
       },
       {
@@ -307,7 +308,10 @@ export function App({ wb }: { wb: Workbench }) {
     values: caps.editValues && !caps.editFeatures,
   });
   const featureValues = useFeatureValues(wb, doc, caps);
-  const allCommands = useMemo(() => [...commands, ...tree.commands], [commands, tree.commands]);
+  const allCommands = useMemo(
+    () => allowedCommands([...commands, ...tree.commands], caps),
+    [commands, tree.commands, caps],
+  );
   const canUndo = wb.store.canUndo();
   const canRedo = wb.store.canRedo();
   const activeTool: ToolId | null = ui.sketch
@@ -453,7 +457,7 @@ export function App({ wb }: { wb: Workbench }) {
           measure={measure}
           section={section}
           tutorial={tutorial}
-          enabledTools={ENABLED_TOOLS}
+          enabledTools={caps.editFeatures ? ENABLED_TOOLS : VIEW_TOOLS}
           activeTool={activeTool}
           onTool={(tool) => {
             if (ui.sketch) return;

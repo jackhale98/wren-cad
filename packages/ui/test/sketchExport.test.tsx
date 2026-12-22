@@ -71,6 +71,11 @@ describe('SketchStatusChip', () => {
     expect(describeSketchStatus('solved', 1).label).toBe('1 degree of freedom');
     expect(describeSketchStatus('solved', 2).label).toBe('2 degrees of freedom');
     expect(describeSketchStatus('conflicting', 0).label).toBe('Over-constrained');
+    // Nothing drawn: no freedom left to remove, but nothing is constrained either.
+    expect(describeSketchStatus('solved', 0, true)).toEqual({
+      label: 'Empty sketch',
+      tone: 'under',
+    });
     renderUI(<SketchStatusChip status="solved" dof={2} redundant={1} />);
     expect(screen.getByRole('status')).toHaveTextContent('2 degrees of freedom · 1 redundant');
   });

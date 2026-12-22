@@ -182,7 +182,7 @@ export function setGhost(vp: ViewportImpl, bodyId: string, mesh: MeshBuffers | n
     const group = new Group();
     group.add(m);
     let lineMaterial: Line2NodeMaterial | null = null;
-    const segs = edgesToSegments(mesh.edgePositions, mesh.edgeRanges);
+    const segs = edgesToSegments(mesh.edgePositions, mesh.edgeRanges, mesh.edgeNames);
     if (segs.length > 0) {
       const g = new LineSegmentsGeometry();
       g.setPositions(segs);
@@ -268,7 +268,7 @@ export function replaceGeometry(vp: ViewportImpl, e: BodyEntry, mesh: MeshBuffer
 }
 
 export function setEdges(vp: ViewportImpl, e: BodyEntry, mesh: MeshBuffers): void {
-  const segments = edgesToSegments(mesh.edgePositions, mesh.edgeRanges);
+  const segments = edgesToSegments(mesh.edgePositions, mesh.edgeRanges, mesh.edgeNames);
   if (segments.length === 0) {
     if (e.lines) {
       e.group.remove(e.lines);

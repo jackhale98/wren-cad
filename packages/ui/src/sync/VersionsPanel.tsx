@@ -239,6 +239,7 @@ export function VersionsPanel({
                 onChange={(e) => onSwitchBranch?.(e.target.value)}
                 className={cn(inputClass(density), 'pr-7')}
               >
+                {branches.length === 0 ? <option value="">No versions yet</option> : null}
                 {branches.map((b) => (
                   <option key={b.name} value={b.name}>
                     {b.name}

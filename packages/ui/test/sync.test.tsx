@@ -372,6 +372,11 @@ describe('VersionsPanel', () => {
     expect(screen.queryByText(/jumps here/)).toBeNull();
   });
 
+  it('says there are no versions yet instead of an empty branch list', () => {
+    render(<VersionsPanel {...base} branches={[]} />);
+    expect(screen.getByLabelText('Branch')).toHaveDisplayValue('No versions yet');
+  });
+
   it('switches branches and creates one inline ("Try an idea")', async () => {
     const onSwitchBranch = vi.fn();
     const onCreateBranch = vi.fn();

@@ -419,7 +419,7 @@ export function SketchToolbar({
         orientation={rail ? 'vertical' : 'horizontal'}
         className={cn(
           'w-panel pointer-events-auto flex items-center gap-0.5 rounded-panel p-1.5',
-          touch && !rail && 'max-w-full flex-wrap justify-center',
+          !rail && 'max-w-full flex-wrap justify-center',
           rail && 'flex-col',
           className,
         )}

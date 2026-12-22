@@ -1,0 +1,113 @@
+import { type Browser, devices, expect, type Page, test } from '@playwright/test';
+import { app, boot } from './helpers';
+
+/**
+ * Chrome at the sizes where it runs out of room: a small laptop with both panels docked, and
+ * phones. Nothing may cover a control, and the phone's review layout offers no editing command.
+ */
+
+const phone = {
+  userAgent: devices['iPhone 13'].userAgent,
+  deviceScaleFactor: 2,
+  isMobile: true,
+  hasTouch: true,
+};
+
+type Box = { x: number; y: number; width: number; height: number };
+const box = async (page: Page, sel: string): Promise<Box> => {
+  const b = await page.locator(sel).first().boundingBox();
+  if (!b) throw new Error(`${sel} is not on screen`);
+  return b;
+};
+const overlap = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** Buttons inside `sel` whose centre belongs to something else, or is off screen. */
+const covered = (page: Page, sel: string) =>
+  page.evaluate(
+    (s) =>
+      [...document.querySelectorAll(`${s} button`)]
+        .filter((e) => {
+          const r = e.getBoundingClientRect();
+          const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return !top || !e.contains(top);
+        })
+        .map((e) => e.getAttribute('aria-label') ?? e.textContent),
+    sel,
+  );
+
+test.describe('1024 px with both panels open', () => {
+  test.use({ viewport: { width: 1024, height: 700 } });
+
+  test('tools, status and settings stay clear of each other', async ({ page }) => {
+    await boot(page);
+    const a = app(page);
+    await page.getByTestId('open-demo').click();
+    await expect.poll(async () => (await a.doc()).parts[0]?.features.length).toBeGreaterThan(0);
+    await a.idle();
+    const bar = '[aria-label="Modeling tools"]';
+    const cube = '[data-testid="view-cube"]';
+
+    expect(overlap(await box(page, '[data-testid="kernel-status"]'), await box(page, cube))).toBe(
+      false,
+    );
+    expect(await covered(page, bar)).toEqual([]);
+
+    await page.getByTestId('settings-button').click();
+    const settings = '[data-testid="settings-panel"]';
+    await expect(page.locator(settings)).toBeVisible();
+    expect(overlap(await box(page, settings), await box(page, bar))).toBe(false);
+    await page.getByTestId('settings-close').click();
+
+    await page.keyboard.press('s');
+    await page.getByTestId('plane-chooser').getByRole('button', { name: /Top/ }).click();
+    await expect(page.getByRole('toolbar', { name: 'Sketch tools' })).toBeVisible();
+    await expect.poll(() => covered(page, '[aria-label="Sketch tools"]')).toEqual([]);
+    await expect(page.getByTestId('sketch-status').first()).toHaveText('Empty sketch');
+  });
+});
+
+const phonePage = async (browser: Browser, width: number, height: number) => {
+  const context = await browser.newContext({ ...phone, viewport: { width, height } });
+  const page = await context.newPage();
+  await boot(page);
+  return page;
+};
+
+test('phone review: More offers viewing commands and none that edit the model', async ({
+  browser,
+}) => {
+  const page = await phonePage(browser, 390, 844);
+  await page.getByTestId('sheet-more').tap();
+  const list = page.getByRole('dialog');
+  await expect(list.getByRole('option', { name: /^Measure/ })).toBeVisible();
+  await expect(list.getByRole('option', { name: /^Use full editor/ })).toHaveCount(1);
+  for (const name of [/^Sketch/, /^Extrude/, /^Hole/, /^Shell/, /^Box/, /^Boolean/, /^New drawing/])
+    await expect(list.getByRole('option', { name })).toHaveCount(0);
+  await page.context().close();
+});
+
+test('phone review: the tour switches to the full editor, where it can be done', async ({
+  browser,
+}) => {
+  const page = await phonePage(browser, 390, 844);
+  await page.getByTestId('take-tour').tap();
+  await expect(page.getByTestId('tutorial-card')).toHaveAttribute('data-step', 'sketch');
+  await expect(
+    page.getByLabel('Modeling tools').getByRole('button', { name: 'Sketch', exact: true }),
+  ).toBeVisible();
+  await page.context().close();
+});
+
+test('a 320 px phone: the welcome card fits between the top bar and the sheet', async ({
+  browser,
+}) => {
+  const page = await phonePage(browser, 320, 568);
+  const card = await box(page, '[data-testid="welcome"]');
+  expect(overlap(card, await box(page, '[data-testid="top-bar"]'))).toBe(false);
+  expect(overlap(card, await box(page, '[data-testid="tools-sheet"]'))).toBe(false);
+  // What does not fit scrolls inside the card.
+  await page.getByRole('link', { name: /licence/ }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole('link', { name: /licence/ })).toBeInViewport();
+  await page.context().close();
+});

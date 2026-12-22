@@ -310,6 +310,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
     caps.editFeatures && ui.featureId
       ? part?.features.find((f) => f.id === ui.featureId)
       : undefined;
+  const sketchFeature = sk ? part?.features.find((f) => f.id === sk.featureId) : undefined;
   const verb = touch ? 'Tap' : 'Click';
   const promptText = ui.section.picking
     ? `${verb} a flat face for the section plane`
@@ -365,6 +366,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
               <SketchStatusChip
                 status={sk.solve.status}
                 dof={sk.solve.dof}
+                empty={sketchFeature?.type === 'sketch' && sketchFeature.entities.length === 0}
                 redundant={sk.solve.redundant.length}
                 className="pointer-events-auto"
                 {...(sk.solve.conflicts.length && sk.conflictsDismissed
@@ -515,12 +517,13 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
       */}
       <div
         data-testid="overlay-stack"
-        className="absolute left-1/2 flex w-max max-w-[calc(100vw-1.5rem)] -translate-x-1/2 flex-col-reverse items-center gap-2"
+        // The free part of the view: between the panels that lie over it, never under them.
+        className="absolute right-[calc(var(--cover-right,0px)+0.75rem)] left-[calc(var(--cover-left,0px)+0.75rem)] flex flex-col-reverse items-center gap-2"
         style={ABOVE_BOTTOM}
       >
         {sk && session ? (
-          // The toolbar wraps at half the width, as it did when it hung off the centre line.
-          <div className="max-w-[50vw] max-[640px]:max-w-full">
+          // The toolbar wraps at half the window, or at the free part of the view if that is less.
+          <div className="max-w-[min(100%,max(50vw,40rem))]">
             <Suspense fallback={null}>
               <SketchToolbarPane wb={wb} session={session} sk={sk} touch={touch} />
             </Suspense>
@@ -560,7 +563,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
             data-testid="toast"
             data-tone={ui.toast.tone}
             className={cn(
-              'w-panel block max-w-[min(560px,calc(100vw-32px))] rounded-[14px] px-4 py-2 text-center text-ui font-medium',
+              'w-panel block max-w-[min(560px,100%)] rounded-[14px] px-4 py-2 text-center text-ui font-medium',
               ui.toast.tone === 'error' ? 'text-danger-text' : 'text-fg',
             )}
           >

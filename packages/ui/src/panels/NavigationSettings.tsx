@@ -80,55 +80,58 @@ export function NavigationSettings({
   const set = <K extends keyof NavigationOptions>(k: K, v: NavigationOptions[K]) =>
     onChange({ ...value, [k]: v });
   const sz = touch ? 'touch' : 'md';
+  const mouse = (
+    <Section title={touch ? 'With a mouse connected' : 'Mouse buttons'}>
+      <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+        <legend className="sr-only">Mouse button mapping</legend>
+        {NAVIGATION_PRESETS.map((p) => {
+          const on = value.preset === p.id;
+          const base = `${name}-${p.id}`;
+          return (
+            <label
+              key={p.id}
+              data-preset={p.id}
+              className={cn(
+                'flex cursor-pointer gap-2.5 rounded-control p-2.5 shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-fast has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent hover:bg-surface-2',
+                on && 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]',
+                touch && 'min-h-14',
+              )}
+            >
+              <input
+                type="radio"
+                name={name}
+                value={p.id}
+                checked={on}
+                aria-labelledby={`${base}-t`}
+                aria-describedby={`${base}-d ${base}-s`}
+                onChange={() => set('preset', p.id)}
+                className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
+              />
+              <span className="min-w-0">
+                <span id={`${base}-t`} className="block text-ui font-medium">
+                  {p.title}
+                </span>
+                <span id={`${base}-d`} className="mt-0.5 block text-xs text-fg-muted">
+                  {p.detail}
+                </span>
+                <span id={`${base}-s`} className="mt-0.5 block text-2xs text-fg-subtle">
+                  {p.similarTo}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      <p className="text-2xs text-fg-subtle">
+        The left button always picks and box-selects; it never orbits. Drag left to right to select
+        what lies entirely inside the box, right to left to select anything it touches.
+      </p>
+    </Section>
+  );
 
   return (
     <div data-testid="navigation-settings" className={cn('flex min-w-0 flex-col', className)}>
-      <Section title="Mouse buttons">
-        <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-          <legend className="sr-only">Mouse button mapping</legend>
-          {NAVIGATION_PRESETS.map((p) => {
-            const on = value.preset === p.id;
-            const base = `${name}-${p.id}`;
-            return (
-              <label
-                key={p.id}
-                data-preset={p.id}
-                className={cn(
-                  'flex cursor-pointer gap-2.5 rounded-control p-2.5 shadow-[inset_0_0_0_1px_var(--color-border)] transition-colors duration-fast has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent hover:bg-surface-2',
-                  on && 'bg-accent-soft shadow-[inset_0_0_0_1.5px_var(--color-accent)]',
-                  touch && 'min-h-14',
-                )}
-              >
-                <input
-                  type="radio"
-                  name={name}
-                  value={p.id}
-                  checked={on}
-                  aria-labelledby={`${base}-t`}
-                  aria-describedby={`${base}-d ${base}-s`}
-                  onChange={() => set('preset', p.id)}
-                  className="mt-0.5 size-4 shrink-0 accent-[var(--color-accent)]"
-                />
-                <span className="min-w-0">
-                  <span id={`${base}-t`} className="block text-ui font-medium">
-                    {p.title}
-                  </span>
-                  <span id={`${base}-d`} className="mt-0.5 block text-xs text-fg-muted">
-                    {p.detail}
-                  </span>
-                  <span id={`${base}-s`} className="mt-0.5 block text-2xs text-fg-subtle">
-                    {p.similarTo}
-                  </span>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
-        <p className="text-2xs text-fg-subtle">
-          The left button always picks and box-selects; it never orbits. Drag left to right to
-          select what lies entirely inside the box, right to left to select anything it touches.
-        </p>
-      </Section>
+      {touch ? null : mouse}
 
       <Section title="Orbit">
         <Field label="Orbit style">
@@ -211,6 +214,9 @@ export function NavigationSettings({
           className={touch ? 'min-h-11' : ''}
         />
       </Section>
+
+      {/* A finger has no buttons: on touch they come last, for when a mouse is connected. */}
+      {touch ? mouse : null}
 
       {onRightClickFinishesChange ? (
         <Section title="Sketching">

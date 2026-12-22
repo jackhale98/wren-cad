@@ -44,7 +44,7 @@ export function DrawingList({
   const [confirm, setConfirm] = useState<string | null>(null);
   const touch = size === 'touch';
   return (
-    <section aria-label="Drawings" data-testid="drawing-list" className="flex flex-col gap-2">
+    <div data-testid="drawing-list" className="flex flex-col gap-2">
       {drawings.length === 0 ? (
         <p className="text-xs text-fg-muted">
           No drawings yet.
@@ -165,6 +165,6 @@ export function DrawingList({
           New drawing
         </Button>
       ) : null}
-    </section>
+    </div>
   );
 }

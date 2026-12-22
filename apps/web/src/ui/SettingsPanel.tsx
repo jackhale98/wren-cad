@@ -82,7 +82,13 @@ export default function SettingsPanel({ wb, touch }: { wb: Workbench; touch: boo
               right: '0.5rem',
               bottom: 'calc(var(--chrome-bottom, 0px) + 0.5rem)',
             }
-          : { top: '3.5rem', right: '0.75rem', width: 400, maxHeight: 'calc(100% - 4.5rem)' }
+          : {
+              top: '3.5rem',
+              right: '0.75rem',
+              width: 'min(400px, calc(100% - 1.5rem))',
+              // Down to the command bar, not under it.
+              maxHeight: 'calc(100% - 3.5rem - var(--chrome-bottom, 80px) - 0.75rem)',
+            }
       }
     >
       <header className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">

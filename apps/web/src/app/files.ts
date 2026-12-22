@@ -170,6 +170,8 @@ export function loadDocument(
 }
 
 export function requestTour(wb: Workbench): void {
+  // The tour draws a sketch: on a phone in the review layout, switch to the full editor first.
+  if (!wb.capabilities.get().editSketches && wb.policy.fullEditorOptional) wb.setFullEditor(true);
   wb.tourRequests.set((n) => n + 1);
 }
 

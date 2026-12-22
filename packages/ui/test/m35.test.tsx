@@ -46,6 +46,20 @@ function Nav({ initial = DEFAULT_NAVIGATION, spy = vi.fn() }) {
 }
 
 describe('NavigationSettings', () => {
+  it('by touch, the mouse buttons come last', () => {
+    const titles = (size: 'md' | 'touch') => {
+      const view = renderUI(
+        <NavigationSettings value={DEFAULT_NAVIGATION} onChange={() => {}} size={size} />,
+      );
+      const t = [...view.container.querySelectorAll('h2, h3, h4')].map((h) => h.textContent);
+      view.unmount();
+      return t;
+    };
+    expect(titles('md')[0]).toBe('Mouse buttons');
+    expect(titles('touch')[0]).toBe('Orbit');
+    expect(titles('touch').at(-1)).toBe('With a mouse connected');
+  });
+
   it('presets are named by behaviour; product names are plain compatibility text only', () => {
     renderUI(<Nav />);
     const radios = screen.getAllByRole('radio', { name: /button|click/i });

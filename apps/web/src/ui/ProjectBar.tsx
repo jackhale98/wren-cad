@@ -34,7 +34,8 @@ export function ProjectBar({ wb, caps }: { wb: Workbench; caps: DeviceCapabiliti
           size={touch ? 'touch' : 'md'}
           icon={<GitBranch className="size-4" />}
           aria-pressed={open}
-          aria-label="Versions"
+          // Contains the text it shows (WCAG 2.5.3): speech control says what it reads.
+          aria-label={bar.branch ? `Versions: ${bar.branch}` : 'Versions'}
           data-testid="versions-button"
           onClick={toggle}
         >

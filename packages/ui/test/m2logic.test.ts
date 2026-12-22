@@ -17,9 +17,11 @@ import {
   tutorialReducer,
 } from '../src/logic/tutorial';
 import {
+  formatAngleDeg,
   formatLengthMm,
   type Measurement,
   measurementKind,
+  parseAngleRad,
   parseLengthMm,
   readMeasurement,
   speakMeasurement,
@@ -494,7 +496,14 @@ describe('measurement readings', () => {
     expect(parseLengthMm('−3mm')).toBe(-3);
     expect(parseLengthMm('12', 'in')).toBeCloseTo(304.8);
     expect(parseLengthMm('width')).toBeNull();
-    expect(formatLengthMm(12.345)).toBe('12.35mm');
+    // Values read as they do in the rest of the app ("80 mm"), with no padding and no "-0".
+    expect(formatLengthMm(12.345)).toBe('12.35 mm');
+    expect(formatLengthMm(80)).toBe('80 mm');
+    expect(formatLengthMm(-0.001)).toBe('0 mm');
+    expect(formatLengthMm(25.4, 'in')).toBe('1 in');
+    expect(formatAngleDeg(0)).toBe('0 deg');
+    expect(formatAngleDeg(Math.PI / 12)).toBe('15 deg');
+    expect(parseAngleRad(formatAngleDeg(Math.PI / 12))).toBeCloseTo(Math.PI / 12);
     expect(parseLengthMm(formatLengthMm(25.4, 'in'), 'in')).toBeCloseTo(25.4, 2);
   });
 });

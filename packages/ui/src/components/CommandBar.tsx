@@ -44,7 +44,22 @@ const HOLD_MS = 420;
 const DRAG_UP_PX = 14;
 
 const item =
-  'relative flex snap-start h-[52px] w-[58px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-control text-fg-muted transition-colors duration-fast select-none hover:bg-surface-2 hover:text-fg active:bg-surface-3 aria-disabled:opacity-60';
+  'relative flex snap-start h-[52px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-control text-fg-muted transition-colors duration-fast select-none hover:bg-surface-2 hover:text-fg active:bg-surface-3 aria-disabled:opacity-60';
+
+/** Button widths: with the label, and icon only (still a 44 px target) when the labels don't fit. */
+const LABELLED_PX = 58;
+const ICON_PX = 44;
+
+/** Width of the whole bar with labels: the tools and More, the separator (9), gaps (2), padding. */
+const labelledWidth = () => (toolGroups.length + 1) * (LABELLED_PX + 2) + 9 + 12;
+
+/** The faded edges that show there is more to scroll to. */
+function edgeFade(left: boolean, right: boolean): string | undefined {
+  if (!left && !right) return undefined;
+  const from = left ? 'transparent, black 32px' : 'black';
+  const to = right ? 'black calc(100% - 32px), transparent' : 'black';
+  return `linear-gradient(to right, ${from}, ${to})`;
+}
 
 function readLast(): LastTools {
   const v = readJson<unknown>(LAST_TOOLS_KEY, {});
@@ -243,6 +258,31 @@ export function CommandBar({
     else if (r.right > b.right) bar.scrollLeft += r.right - b.right + 6;
   }, [activeGroup, groupButton]);
 
+  // Not enough room for the labels: icons only. Still not enough: it scrolls, and the edges that
+  // hide something fade.
+  const [icons, setIcons] = useState(false);
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const bar = strip.current;
+    const room = wrap.current?.parentElement?.clientWidth ?? 0;
+    if (!bar || room === 0) return;
+    setIcons(room < labelledWidth());
+    const left = bar.scrollLeft > 4;
+    const right = bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4;
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
+  }, []);
+  useLayoutEffect(() => {
+    const parent = wrap.current?.parentElement;
+    measure();
+    if (!parent || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    if (strip.current) ro.observe(strip.current);
+    return () => ro.disconnect();
+  }, [measure]);
+  const fade = edgeFade(more.left, more.right);
+  const width = icons ? ICON_PX : LABELLED_PX;
+
   // A flyout opens above its button but stays inside the viewport (and the bar's own width).
   useLayoutEffect(() => {
     const f = flyout.current;
@@ -274,6 +314,9 @@ export function CommandBar({
       <RToolbar.Root
         ref={strip}
         aria-label="Modeling tools"
+        data-labels={icons ? 'hidden' : undefined}
+        onScroll={measure}
+        style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
         orientation="horizontal"
         className={cn(
           'w-panel pointer-events-auto flex max-w-full snap-x snap-proximity items-stretch gap-0.5 overflow-x-auto overscroll-x-contain rounded-panel p-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
@@ -337,6 +380,7 @@ export function CommandBar({
                 onPointerMove={single ? undefined : (e) => pressMove(e, g)}
                 onPointerUp={single ? undefined : clearHold}
                 onPointerCancel={clearHold}
+                style={{ width }}
                 className={cn(
                   item,
                   on && 'aria-disabled:opacity-100',
@@ -345,9 +389,14 @@ export function CommandBar({
                 )}
               >
                 <Icon className="size-[19px]" strokeWidth={1.75} aria-hidden />
-                <span aria-hidden className="max-w-full truncate text-2xs leading-none font-medium">
-                  {face.label}
-                </span>
+                {icons ? null : (
+                  <span
+                    aria-hidden
+                    className="max-w-full truncate text-2xs leading-none font-medium"
+                  >
+                    {face.label}
+                  </span>
+                )}
                 {single ? null : (
                   <span
                     aria-hidden
@@ -361,11 +410,13 @@ export function CommandBar({
         })}
         <RToolbar.Separator className="mx-1 my-2 w-px shrink-0 bg-border" />
         <Tooltip content="More tools and commands" shortcut="⌘K" side="top">
-          <RToolbar.Button aria-label="More" onClick={onMore} className={item}>
+          <RToolbar.Button aria-label="More" onClick={onMore} className={item} style={{ width }}>
             <Ellipsis className="size-[19px]" strokeWidth={1.75} aria-hidden />
-            <span aria-hidden className="text-2xs leading-none font-medium">
-              More…
-            </span>
+            {icons ? null : (
+              <span aria-hidden className="text-2xs leading-none font-medium">
+                More…
+              </span>
+            )}
           </RToolbar.Button>
         </Tooltip>
       </RToolbar.Root>

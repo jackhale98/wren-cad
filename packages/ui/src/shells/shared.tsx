@@ -83,12 +83,15 @@ export function ShellRoot({
   props,
   className,
   extraCommands,
+  viewer = false,
   children,
 }: {
   tier: DeviceTier;
   props: ShellProps;
   className?: string;
   extraCommands?: readonly PaletteCommand[];
+  /** A viewing layout: the palette leaves out the tools it cannot run, rather than greying them. */
+  viewer?: boolean;
   children: (core: ShellCore) => ReactNode;
 }) {
   const theme = useTheme({ value: props.theme, onChange: props.onThemeChange });
@@ -109,8 +112,9 @@ export function ShellRoot({
 
   const commands = useMemo<PaletteCommand[]>(
     () => [
-      ...tools.map(({ id, label, shortcut, Icon }) => {
+      ...tools.flatMap(({ id, label, shortcut, Icon }) => {
         const enabled = !!props.enabledTools?.includes(id);
+        if (viewer && !enabled) return [];
         return {
           id,
           label,
@@ -130,7 +134,15 @@ export function ShellRoot({
       ...(extraCommands ?? []),
       ...(props.commands ?? []),
     ],
-    [theme.resolved, theme.toggle, extraCommands, props.commands, props.enabledTools, props.onTool],
+    [
+      theme.resolved,
+      theme.toggle,
+      extraCommands,
+      viewer,
+      props.commands,
+      props.enabledTools,
+      props.onTool,
+    ],
   );
 
   const paramNames = useMemo(
@@ -386,7 +398,7 @@ export function UnitsChip({ className }: { className?: string }) {
   return (
     <div
       className={cn(
-        'w-panel tnum pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-fg-muted',
+        'w-panel tnum pointer-events-auto inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs whitespace-nowrap font-medium text-fg-muted',
         className,
       )}
       data-testid="units-chip"

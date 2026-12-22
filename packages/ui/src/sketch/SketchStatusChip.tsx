@@ -5,6 +5,8 @@ export interface SketchStatusChipProps {
   status: 'solved' | 'conflicting' | 'failed';
   /** Remaining degrees of freedom (`SketchSolveResult.dof`). */
   dof: number;
+  /** Nothing is drawn yet: no degrees of freedom, but nothing is constrained either. */
+  empty?: boolean;
   /** Count of redundant (consistent, unnecessary) constraints. */
   redundant?: number;
   /** When provided and the sketch is conflicting, the chip is a button that opens the conflict list. */
@@ -15,9 +17,11 @@ export interface SketchStatusChipProps {
 export function describeSketchStatus(
   status: SketchStatusChipProps['status'],
   dof: number,
+  empty = false,
 ): { label: string; tone: 'under' | 'full' | 'over' | 'failed' } {
   if (status === 'conflicting') return { label: 'Over-constrained', tone: 'over' };
   if (status === 'failed') return { label: 'Solver failed', tone: 'failed' };
+  if (empty) return { label: 'Empty sketch', tone: 'under' };
   if (dof <= 0) return { label: 'Fully constrained', tone: 'full' };
   return { label: `${dof} ${dof === 1 ? 'degree' : 'degrees'} of freedom`, tone: 'under' };
 }
@@ -33,11 +37,12 @@ const toneClass = {
 export function SketchStatusChip({
   status,
   dof,
+  empty = false,
   redundant = 0,
   onClick,
   className,
 }: SketchStatusChipProps) {
-  const { label, tone } = describeSketchStatus(status, dof);
+  const { label, tone } = describeSketchStatus(status, dof, empty);
   const Icon = tone === 'full' ? CircleCheck : tone === 'under' ? CircleDashed : CircleAlert;
   const body = (
     <>

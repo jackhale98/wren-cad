@@ -145,7 +145,7 @@ function rebuildEdges(vp: ViewportImpl, e: FeatureSolidEntry): void {
   const color = FEATURE_TINT_COLORS[vp.theme][e.spec.effect];
   const dash = Math.max(vp.sceneRadius * 0.025, 1e-3);
   for (const m of e.spec.meshes) {
-    const segs = edgesToSegments(m.edgePositions, m.edgeRanges);
+    const segs = edgesToSegments(m.edgePositions, m.edgeRanges, m.edgeNames);
     if (segs.length === 0) continue;
     const lines = makeLines(segs, {
       color,

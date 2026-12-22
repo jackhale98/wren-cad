@@ -1,6 +1,6 @@
 import { boxMesh } from '@wren-cad/test-fixtures';
 import { describe, expect, it } from 'vitest';
-import { edgesToSegments, meshBuffersToGeometry } from '../src/geometry';
+import { edgesToSegments, isSeamEdge, meshBuffersToGeometry } from '../src/geometry';
 
 describe('meshBuffersToGeometry', () => {
   const mesh = boxMesh(40, 30, 20);
@@ -44,5 +44,37 @@ describe('edgesToSegments', () => {
 
   it('returns an empty array for no edges', () => {
     expect(edgesToSegments(new Float32Array(0), new Uint32Array(0)).length).toBe(0);
+  });
+});
+
+describe('seams of closed faces', () => {
+  const wall = 'F01J:face(F01H:side(S01G:e(C1)))';
+  it('are recognised by name, whatever the face is called', () => {
+    for (const n of [
+      `edge(${wall}|${wall})`,
+      `edge(${wall}|${wall})#1`,
+      'F01J:edge(face.side|face.side)',
+    ])
+      expect(isSeamEdge(n), n).toBe(true);
+  });
+  it('are not confused with real edges', () => {
+    for (const n of [
+      undefined,
+      '',
+      `edge(${wall}|F01J:end)`,
+      `edge(${wall}#0|${wall}#1)`,
+      `edge(${wall})`,
+      'F01J:edge(face.side|face.zmax)',
+      'F01J:unnamed#3',
+    ])
+      expect(isSeamEdge(n), n).toBe(false);
+  });
+  it('are not drawn', () => {
+    const pts = new Float32Array([0, 0, 0, 1, 0, 0, 2, 0, 0, 5, 5, 5]);
+    const seg = edgesToSegments(pts, new Uint32Array([0, 2, 2, 2]), [
+      `edge(${wall}|${wall})`,
+      `edge(${wall}|F01J:end)`,
+    ]);
+    expect(Array.from(seg)).toEqual([2, 0, 0, 5, 5, 5]);
   });
 });

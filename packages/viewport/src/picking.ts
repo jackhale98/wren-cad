@@ -14,6 +14,7 @@ import {
 import { MeshBVH } from 'three-mesh-bvh';
 import { handleAt } from './adornments';
 import { BVH_PREBUILD_QUIET_MS, REST_WORK_DEBOUNCE_MS } from './constants';
+import { isSeamEdge } from './geometry';
 import type { ArrowHandle } from './handles';
 import {
   deriveVertices,
@@ -140,9 +141,10 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
       }
     }
     if (want('edge')) {
-      const { edgePositions, edgeRanges } = e.buffers;
+      const { edgePositions, edgeRanges, edgeNames } = e.buffers;
       const pointCount = edgePositions.length / 3;
       for (let i = 0; i < edgeRanges.length / 2; i++) {
+        if (isSeamEdge(edgeNames[i])) continue;
         const first = edgeRanges[2 * i] as number;
         const count = Math.min(edgeRanges[2 * i + 1] as number, pointCount - first);
         const h = closestOnPolyline(edgePositions, first, count, project, x, y);

@@ -122,11 +122,11 @@ export function StatusChip({ status, compact, className }: StatusChipProps) {
       ) : (
         <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
       )}
-      <span className="whitespace-nowrap">{d.label}</span>
+      <span className="min-w-0 shrink-0 max-w-full truncate">{d.label}</span>
       {!compact && d.detail ? (
         <span
           className={cn(
-            'truncate font-normal',
+            'min-w-0 truncate font-normal',
             error ? 'max-w-72 text-danger-text' : 'text-fg-muted',
           )}
         >

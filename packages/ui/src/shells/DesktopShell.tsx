@@ -425,11 +425,17 @@ export function DesktopShell(props: DesktopShellProps) {
               overlay={
                 <>
                   <div
+                    data-testid="view-status"
                     className="absolute top-3 flex items-center gap-2"
-                    style={{ left: 'calc(var(--cover-left, 0px) + 0.75rem)' }}
+                    // Ends where the view cube starts (96 px, 112 px by touch): the status text
+                    // shortens instead of covering it.
+                    style={{
+                      left: 'calc(var(--cover-left, 0px) + 0.75rem)',
+                      right: `calc(var(--cover-right, 0px) + ${touch ? '8.25rem' : '7.25rem'})`,
+                    }}
                   >
                     <UnitsChip />
-                    <StatusChip status={kernelStatus} className="pointer-events-auto" />
+                    <StatusChip status={kernelStatus} className="pointer-events-auto min-w-0" />
                   </div>
                   <ViewportOverlays props={props} />
                   {/* Top-right is intentionally free: the view cube mounts there. */}

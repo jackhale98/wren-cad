@@ -26,6 +26,29 @@ describe('CommandBar (grouped)', () => {
     for (const id of direct) expect(bar().querySelector(`[data-tool="${id}"]`)).not.toBeNull();
   });
 
+  it('drops the labels when they do not fit, and fades the edge that hides more', () => {
+    const room = (px: number, scrollWidth: number) => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px);
+      vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(scrollWidth);
+      const view = renderUI(<CommandBar enabledTools={ALL} />);
+      const seen = {
+        labels: within(bar()).queryByText('Sketch') !== null,
+        fade: bar().style.maskImage || bar().style.getPropertyValue('mask-image'),
+        names: categories().map((b) => b.getAttribute('aria-label')),
+      };
+      view.unmount();
+      vi.restoreAllMocks();
+      return seen;
+    };
+    const wide = room(900, 900);
+    expect(wide.labels).toBe(true);
+    expect(wide.fade).toBe('');
+    const narrow = room(408, 408);
+    expect(narrow.labels).toBe(false);
+    expect(narrow.names).toEqual(wide.names); // still named for assistive technology
+    expect(room(300, 408).fade).toContain('transparent');
+  });
+
   it('keeps the width bound as tools are added: the control count is the group count', () => {
     // The bar is a function of toolGroups, not of the tool count.
     expect(toolGroups.length + 1).toBeLessThanOrEqual(LEGACY_CONTROLS);

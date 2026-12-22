@@ -108,7 +108,7 @@ export function PhoneShell(props: ShellProps) {
   const open = snap !== 'peek';
 
   return (
-    <ShellRoot tier={props.tier ?? 'phone'} props={props}>
+    <ShellRoot tier={props.tier ?? 'phone'} props={props} viewer>
       {({ openPalette }) => (
         <ViewportStage
           viewport={viewport}

@@ -196,7 +196,7 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   expect((await a.ui()).section.tiltV).toBeCloseTo(0, 9);
   await expectPlane(page, u1, 0);
   await expect(panel(page).getByTestId('section-tilt-u').getByRole('textbox')).not.toHaveValue(
-    '0deg',
+    '0 deg',
   );
 
   // Shift snaps both angles to 15 degree steps.

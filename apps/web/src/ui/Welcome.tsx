@@ -110,19 +110,30 @@ export function WelcomeContent({ wb, compact }: { wb: Workbench; compact?: boole
 export default function Welcome({ wb }: { wb: Workbench }) {
   const touch = useObservable(wb.capabilities).density === 'touch';
   return (
-    <section
-      aria-label="Welcome"
-      data-testid="welcome"
-      className="w-card pointer-events-auto absolute top-1/2 left-1/2 w-[min(400px,calc(100%-24px))] -translate-x-1/2 -translate-y-1/2 rounded-[18px] px-6 pt-7 pb-5 shadow-float"
+    // Centred in the free part of the view: under the top bar and over the sheet or command bar.
+    <div
+      className="absolute right-[calc(var(--cover-right,0px)+0.75rem)] left-[calc(var(--cover-left,0px)+0.75rem)] flex items-center justify-center"
+      style={{
+        top: 'var(--chrome-top, 3.5rem)',
+        bottom: 'calc(var(--chrome-bottom, 80px) + 0.75rem)',
+      }}
     >
-      <IconButton
-        label="Close welcome"
-        size={touch ? 'touch' : 'md'}
-        icon={<X className="size-4" />}
-        onClick={() => wb.patchUi({ welcome: false })}
-        className={touch ? 'absolute top-1 right-1' : 'absolute top-2.5 right-2.5'}
-      />
-      <WelcomeContent wb={wb} />
-    </section>
+      <section
+        aria-label="Welcome"
+        data-testid="welcome"
+        className="w-card pointer-events-auto relative flex max-h-full w-full max-w-[400px] flex-col rounded-[18px] shadow-float"
+      >
+        <IconButton
+          label="Close welcome"
+          size={touch ? 'touch' : 'md'}
+          icon={<X className="size-4" />}
+          onClick={() => wb.patchUi({ welcome: false })}
+          className={cn('absolute z-[1]', touch ? 'top-1 right-1' : 'top-2.5 right-2.5')}
+        />
+        <div className="min-h-0 overflow-y-auto px-6 pt-7 pb-5">
+          <WelcomeContent wb={wb} />
+        </div>
+      </section>
+    </div>
   );
 }

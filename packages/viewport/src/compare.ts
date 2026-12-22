@@ -102,7 +102,7 @@ export function buildCompareGroup(
   ) => {
     for (const m of meshes) {
       g.add(makeFill(meshBuffersToGeometry(m), color, opacity, onTop, ORDER_FILL));
-      const segs = edgesToSegments(m.edgePositions, m.edgeRanges);
+      const segs = edgesToSegments(m.edgePositions, m.edgeRanges, m.edgeNames);
       if (segs.length === 0) continue;
       g.add(
         makeLines(segs, { color, width: edgeWidth, dashed, dash, onTop, renderOrder: ORDER_EDGE }),

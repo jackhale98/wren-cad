@@ -370,7 +370,7 @@ describe('phone panels', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Y' }));
     expect(calls.axis).toHaveBeenCalledWith('y');
     const slider = screen.getByRole('slider', { name: 'Section offset' });
-    expect(slider).toHaveAttribute('aria-valuetext', '12.00mm');
+    expect(slider).toHaveAttribute('aria-valuetext', '12 mm');
     fireEvent.change(slider, { target: { value: '30' } });
     expect(calls.offset).toHaveBeenLastCalledWith(30);
     const field = screen.getByRole('textbox', { name: 'Section offset value' });
@@ -428,6 +428,7 @@ describe('phone panels', () => {
     renderUI(
       <AppShell
         tier="phone"
+        enabledTools={['measure', 'section']}
         layout="review"
         density="touch"
         {...base}
@@ -454,7 +455,11 @@ describe('phone panels', () => {
     // "More" opens the command palette by touch: a phone has no ⌘K, and Settings ("Use full
     // editor") is only there.
     fireEvent.click(within(tabs).getByRole('button', { name: 'More commands' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    const palette = await screen.findByRole('dialog');
+    // The review layout can only look: tools it cannot run are left out, not greyed.
+    expect(within(palette).getByRole('option', { name: /^Measure/ })).toBeInTheDocument();
+    for (const name of [/^Sketch/, /^Extrude/, /^Hole/, /^Shell/])
+      expect(within(palette).queryByRole('option', { name })).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     fireEvent.click(within(tabs).getByRole('button', { name: 'Measure' }));
     expect(await screen.findByTestId('measure-reading')).toHaveTextContent('90.00');

@@ -221,6 +221,7 @@ export function Inspector({
           <SketchStatusChip
             status={solve.status}
             dof={solve.dof}
+            empty={f?.type === 'sketch' && f.entities.length === 0}
             redundant={solve.redundant.length}
           />
         ) : null}

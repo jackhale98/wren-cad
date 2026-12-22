@@ -152,10 +152,10 @@ export function ConfigurationPill({
         aria-label={`Configuration: ${activeName}${activeStatus && activeStatus !== 'ok' ? `, ${CONFIG_STATUS_LABEL[activeStatus]}` : ''}. Switch configuration`}
         onClick={() => (open ? close() : setOpen(true))}
         className={cn(
-          'inline-flex max-w-full items-center gap-1.5 rounded-full border-l-[5px] px-2.5 text-ui font-medium transition-colors duration-fast select-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
+          'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 text-ui font-medium transition-colors duration-fast select-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent',
           offDefault
             ? 'border-warning bg-warning-soft text-warning-text hover:brightness-95'
-            : 'border-border-strong bg-surface-2 text-fg hover:bg-surface-3',
+            : 'border-border bg-surface-2 text-fg hover:bg-surface-3',
           touch ? 'min-h-11' : 'h-8',
           chip && 'px-2',
           className,

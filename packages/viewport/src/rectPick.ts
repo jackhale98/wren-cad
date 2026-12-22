@@ -1,5 +1,6 @@
 import type { PickHit, PickKind, RectPickOptions, ScreenRect, Vec3 } from '@wren-cad/contracts';
 import { FrontSide, Ray, Vector3 } from 'three/webgpu';
+import { isSeamEdge } from './geometry';
 import { idAtPixel } from './ids';
 import { EDGE_SAMPLE_FRACTIONS, sub3 } from './internal';
 import {
@@ -203,9 +204,10 @@ export function pickRect(
       }
     }
     if (want('edge')) {
-      const { edgePositions, edgeRanges } = e.buffers;
+      const { edgePositions, edgeRanges, edgeNames } = e.buffers;
       const pointCount = edgePositions.length / 3;
       for (let i = 0; i < edgeRanges.length / 2; i++) {
+        if (isSeamEdge(edgeNames[i])) continue;
         const first = edgeRanges[2 * i] as number;
         const count = Math.min(edgeRanges[2 * i + 1] as number, pointCount - first);
         if (count < 1) continue;
