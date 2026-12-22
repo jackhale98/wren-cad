@@ -30,6 +30,7 @@ import {
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { CacheFirst, NetworkOnly } from 'workbox-strategies';
 import { withIsolationHeaders } from './platform/isolation-headers';
+import { genuineOrMissing, isGenuineAsset } from './platform/sw-genuine';
 import { isDrawingFont, isKernelAsset, mayHandle } from './platform/sw-rules';
 
 declare const self: ServiceWorkerGlobalScope & {
@@ -55,6 +56,20 @@ const isolationPlugin: WorkboxPlugin = {
   handlerWillRespond: async ({ response }) => withIsolationHeaders(response),
 };
 
+/**
+ * Never cache, or serve from the cache, an HTML page in place of a kernel or font file (what the
+ * Cloudflare SPA fallback answers for a file that is not there): it would stay broken for good.
+ */
+const genuinePlugin: WorkboxPlugin = {
+  fetchDidSucceed: ({ request, response }) =>
+    genuineOrMissing(request, response, (r, init) => fetch(r, init)),
+  // Heals a cache poisoned by an earlier version: a wrong entry counts as a miss.
+  cachedResponseWillBeUsed: async ({ request, cachedResponse }) =>
+    cachedResponse && (await isGenuineAsset(new URL(request.url).pathname, cachedResponse))
+      ? cachedResponse
+      : null,
+};
+
 // Precached responses go through the same plugin.
 addPlugins([isolationPlugin]);
 cleanupOutdatedCaches();
@@ -69,6 +84,7 @@ registerRoute(
   new CacheFirst({
     cacheName: KERNEL_CACHE,
     plugins: [
+      genuinePlugin,
       new CacheableResponsePlugin({ statuses: [200] }),
       new ExpirationPlugin({ maxEntries: 16, purgeOnQuotaError: true }),
       isolationPlugin,
@@ -82,6 +98,7 @@ registerRoute(
   new CacheFirst({
     cacheName: FONT_CACHE,
     plugins: [
+      genuinePlugin,
       new CacheableResponsePlugin({ statuses: [200] }),
       new ExpirationPlugin({ maxEntries: 4, purgeOnQuotaError: true }),
       isolationPlugin,
