@@ -53,6 +53,29 @@ test.describe('1024 px with both panels open', () => {
     );
     expect(await covered(page, bar)).toEqual([]);
 
+    // The configuration pill's outline is even: a thick left side drew a crescent (audit 4.6).
+    const outline = await page.getByTestId('configuration-pill').evaluate((e) => {
+      const s = getComputedStyle(e);
+      return [s.borderTopWidth, s.borderRightWidth, s.borderBottomWidth, s.borderLeftWidth];
+    });
+    expect(new Set(outline).size).toBe(1);
+
+    // Named regions differ, and a button's name contains the text it shows (audit 4.15).
+    const names = await page.evaluate(() => {
+      const named = [...document.querySelectorAll('[aria-label]')];
+      const shown = (sel: string) => named.filter((e) => e.matches(sel) && e.checkVisibility());
+      const regions = shown('section, nav, aside, [role="region"], [role="navigation"]');
+      const versions = document.querySelector('[data-testid="versions-button"]');
+      return {
+        regions: regions.map((e) => e.getAttribute('aria-label')),
+        versions: [versions?.getAttribute('aria-label'), versions?.textContent?.trim()],
+      };
+    });
+    expect(names.regions).toContain('Drawings');
+    expect(names.regions).toEqual([...new Set(names.regions)]);
+    expect(names.versions[1]).toBeTruthy();
+    expect(names.versions[0]).toContain(names.versions[1]);
+
     await page.getByTestId('settings-button').click();
     const settings = '[data-testid="settings-panel"]';
     await expect(page.locator(settings)).toBeVisible();
