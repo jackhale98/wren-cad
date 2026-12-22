@@ -5,7 +5,7 @@
  */
 
 import type { Feature, Id, WrenDoc } from '@wren-cad/contracts';
-import { entityRefs, nameTouchesFeature } from '@wren-cad/document';
+import { copiedFeatures, entityRefs, nameTouchesFeature } from '@wren-cad/document';
 
 export interface LineageRef {
   id: Id;
@@ -53,16 +53,9 @@ export function featureParents(doc: WrenDoc, feature: Feature): Feature[] {
     if (maker) out.set(maker.id, maker);
   }
   // Mirrors and patterns can take whole features as their source.
-  if (
-    (feature.type === 'mirror' ||
-      feature.type === 'linearPattern' ||
-      feature.type === 'circularPattern') &&
-    feature.source.kind === 'features'
-  ) {
-    for (const id of feature.source.features) {
-      const f = features.find((x) => x.id === id);
-      if (f) out.set(f.id, f);
-    }
+  for (const id of copiedFeatures(feature)) {
+    const f = features.find((x) => x.id === id);
+    if (f) out.set(f.id, f);
   }
   return features.filter((f) => out.has(f.id));
 }

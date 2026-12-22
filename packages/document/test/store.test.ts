@@ -544,6 +544,74 @@ describe('parameters', () => {
       error: 'A parameter named ‘width’ already exists',
     });
     expect(
+describe('copied features are references', () => {
+  const pattern = (n: number, source: number): Feature =>
+    ({
+      id: id(n),
+      name: `Pattern ${n}`,
+      suppressed: false,
+      type: 'linearPattern',
+      source: { kind: 'features', features: [id(source)] },
+      direction: { name: 'origin:X', kind: 'edge' },
+      reverse: false,
+      count: '3',
+      spacing: '10mm',
+    }) as Feature;
+  const mirror = (n: number, source: number): Feature =>
+    ({
+      id: id(n),
+      name: `Mirror ${n}`,
+      suppressed: false,
+      type: 'mirror',
+      source: { kind: 'features', features: [id(source)] },
+      plane: { name: 'origin:XY', kind: 'face' },
+    }) as Feature;
+
+  it.each([
+    ['pattern', pattern],
+    ['mirror', mirror],
+  ])('a %s cannot move above the feature it copies, nor that feature below it', (_n, make) => {
+    const { store } = setup();
+    must(add(store, box(10)));
+    must(add(store, box(11)));
+    must(add(store, make(12, 11)));
+    const up = store.apply({ kind: 'moveFeature', partId: pid, featureId: id(12), toIndex: 0 });
+    expect(up.ok).toBe(false);
+    const down = store.apply({ kind: 'moveFeature', partId: pid, featureId: id(11), toIndex: 2 });
+    expect(down.ok).toBe(false);
+    expect(part(store).features.map((f) => f.id)).toEqual([id(10), id(11), id(12)]);
+    // An unrelated feature still moves freely.
+    must(store.apply({ kind: 'moveFeature', partId: pid, featureId: id(10), toIndex: 2 }));
+  });
+});
+
+describe('coalesced writes to nested paths', () => {
+  it('keep their order: undo and redo land on the exact documents', () => {
+    const { store } = setup();
+    must(add(store, sketch(11)));
+    must(add(store, extrude(12, 11, { end: { kind: 'blind', depth: '1mm' } })));
+    const d0 = store.getDoc();
+    const patch = (path: string, value: unknown) =>
+      must(
+        store.apply(
+          { kind: 'patch', ops: [{ op: 'replace', path: `/parts/0/features/1${path}`, value }] },
+          { coalesceKey: 'k' },
+        ),
+      );
+    patch('/end', { kind: 'blind', depth: '2mm' });
+    patch('/end/depth', '3mm');
+    patch('/end', { kind: 'blind', depth: '4mm' });
+    const d1 = store.getDoc();
+    expect(store.undo()).toBe(true);
+    expect(store.getDoc().parts).toEqual(d0.parts);
+    expect(store.redo()).toBe(true);
+    expect(store.getDoc().parts).toEqual(d1.parts);
+    // One undo step throughout.
+    store.undo();
+    expect(store.getDoc().parts).toEqual(d0.parts);
+  });
+});
+
       store.apply({ kind: 'addParam', param: { id: id(51), name: 'sin', expr: '1' } }).ok,
     ).toBe(false);
     expect(store.apply({ kind: 'addParam', param: { id: id(51), name: '9x', expr: '1' } }).ok).toBe(

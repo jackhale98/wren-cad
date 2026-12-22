@@ -58,7 +58,7 @@ import type {
   SketchResult,
   Vec3,
 } from '@wren-cad/contracts';
-import { evaluateFeatureValues, featureReferences } from '@wren-cad/document';
+import { copiedFeatures, evaluateFeatureValues, featureReferences } from '@wren-cad/document';
 import { zipSync } from 'fflate';
 import type { MeasureSubject } from '../kernel-api';
 import { queryAnchors, resolveAnnotations } from './annotations';
@@ -75,7 +75,7 @@ import { planSketch } from './exec-sketch';
 import { planSolid, planSweepLoft } from './exec-solids';
 import { type SketchGenerated, sketchEntityGenerated } from './generated';
 import { hashKey } from './hash';
-import { allBodiesFor, copiedFeatures, kerr, meshOnlyError } from './helpers';
+import { allBodiesFor, kerr, meshOnlyError } from './helpers';
 import { bodyResult, densityOf, referenceResults, sketchResult } from './outputs';
 import type { ImportedPmi } from './pmi';
 import { featurePreview, notePreview, previewWalk } from './preview';
@@ -901,8 +901,8 @@ export class RegenEngine {
       return id === undefined ? {} : { cause: { featureId: id, kind: 'failed' } };
     };
 
-    // 1. References into failed features (or copies of one) → blocked.
-    const waitsOn = [...ctx.failed].filter((id) => featureReferences(f, id) || copied.includes(id));
+    // 1. References into failed features (a copied feature counts) → blocked.
+    const waitsOn = [...ctx.failed].filter((id) => featureReferences(f, id));
     if (waitsOn.length > 0) {
       // The cause: a referenced feature that failed itself (not merely blocked), else the first.
       const root =

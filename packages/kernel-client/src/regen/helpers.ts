@@ -22,12 +22,6 @@ export function definition(f: Feature): unknown {
   return { ...f, name: undefined, suppressed: undefined, visibility: undefined };
 }
 
-/** Ids of the features a mirror / pattern copies (they are not EntityRefs). */
-export function copiedFeatures(f: Feature): Id[] {
-  if (f.type !== 'mirror' && f.type !== 'linearPattern' && f.type !== 'circularPattern') return [];
-  return f.source.kind === 'features' ? f.source.features : [];
-}
-
 /** Bodies a blocked feature would have acted on (conservative: all for body-modifying features). */
 export function allBodiesFor(f: Feature, all: string[]): string[] {
   switch (f.type) {

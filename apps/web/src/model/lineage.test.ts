@@ -38,11 +38,11 @@ const features: Feature[] = [
   },
 ];
 
-function doc(): WrenDoc {
+function doc(extra: Feature[] = []): WrenDoc {
   const d = newDoc({ name: 't', firstPart: 'Part 1' });
   const part = d.parts[0];
   if (!part) throw new Error('no part');
-  return { ...d, parts: [{ ...part, features }] };
+  return { ...d, parts: [{ ...part, features: [...features, ...extra] }] };
 }
 
 describe('selection lineage ("Made by")', () => {
@@ -74,5 +74,38 @@ describe('feature lineage (parents and children)', () => {
   });
   it('a sketch has the extrude as a child', () => {
     expect(featureLineage(doc(), SK).children.map((p) => p.name)).toEqual(['Extrude 1']);
+  });
+  it('a mirror or pattern depends on the features it copies', () => {
+    const source = { kind: 'features' as const, features: [EX] };
+    const copies: Feature[] = [
+      {
+        ...base,
+        id: '01MIRROR000000000000000000',
+        name: 'Mirror 1',
+        type: 'mirror',
+        source,
+        plane: { name: 'origin:YZ', kind: 'face' },
+      },
+      {
+        ...base,
+        id: '01PATTERN00000000000000000',
+        name: 'Pattern 1',
+        type: 'linearPattern',
+        source,
+        direction: { name: 'origin:X', kind: 'edge' },
+        reverse: false,
+        count: '3',
+        spacing: '10 mm',
+      },
+    ];
+    const d = doc(copies);
+    expect(featureLineage(d, EX).children.map((p) => p.name)).toEqual([
+      'Fillet 1',
+      'Mirror 1',
+      'Pattern 1',
+    ]);
+    expect(featureLineage(d, copies[1]?.id ?? '').parents.map((p) => p.name)).toEqual([
+      'Extrude 1',
+    ]);
   });
 });

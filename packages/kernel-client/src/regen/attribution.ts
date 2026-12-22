@@ -75,7 +75,7 @@ export function walkEntry(
   f: Feature,
   values: Record<string, number>,
   exprErrors: [string, unknown][],
-  copied: Id[],
+  copied: readonly Id[],
 ): WalkEntry {
   const own: Record<string, number> = { ...values };
   const deps: Id[] = [];

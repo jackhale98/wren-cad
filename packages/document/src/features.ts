@@ -97,7 +97,18 @@ export function nameTouchesFeature(name: string, id: Id): boolean {
   }
 }
 
-/** Does feature `f` reference geometry produced by the feature with id `id`? */
+/** Ids of the features a mirror or pattern copies (whole features, so they are not `EntityRef`s). */
+export function copiedFeatures(f: Feature): readonly Id[] {
+  if (f.type !== 'mirror' && f.type !== 'linearPattern' && f.type !== 'circularPattern') return [];
+  return f.source.kind === 'features' ? f.source.features : [];
+}
+
+/**
+ * Does feature `f` depend on the feature with id `id`: does it reference geometry that feature
+ * made, or (mirror, pattern) copy the feature itself?
+ */
 export function featureReferences(f: Feature, id: Id): boolean {
-  return entityRefs(f).some((r) => nameTouchesFeature(r.name, id));
+  return (
+    copiedFeatures(f).includes(id) || entityRefs(f).some((r) => nameTouchesFeature(r.name, id))
+  );
 }
