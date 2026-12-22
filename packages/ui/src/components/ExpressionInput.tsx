@@ -292,7 +292,10 @@ export function ExpressionInput({
     const r = applyKeypadKey(text, a, b, k);
     if (!r) return;
     if (r.text !== text) edit(r.text);
-    requestAnimationFrame(() => el?.setSelectionRange(r.caret, r.caret));
+    // Only while the field has focus: Safari focuses a field whose selection is set.
+    requestAnimationFrame(() => {
+      if (el && document.activeElement === el) el.setSelectionRange(r.caret, r.caret);
+    });
   }
 
   const [pre, mid, post] = splitSpan(text, error);
@@ -409,6 +412,7 @@ export function ExpressionInput({
             tabIndex={-1}
             aria-label="Use the numeric keypad"
             onPointerDown={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setOsKeyboard(false);
               setKeypadOn(true);

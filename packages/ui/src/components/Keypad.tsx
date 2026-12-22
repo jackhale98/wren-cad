@@ -92,6 +92,16 @@ export interface KeypadProps {
   params?: readonly string[];
 }
 
+/**
+ * Presses must not move focus: the caret and selection of the field survive. Both events: Safari
+ * moves focus on `mousedown` even when `pointerdown` was prevented, and leaving the field ends the
+ * edit.
+ */
+const keepFocus = {
+  onPointerDown: (e: { preventDefault(): void }) => e.preventDefault(),
+  onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(),
+};
+
 function KeyButton({
   def,
   onKey,
@@ -109,8 +119,7 @@ function KeyButton({
       type="button"
       tabIndex={-1}
       aria-label={def.name ?? def.label}
-      // Presses must not move focus: the caret and selection of the field survive.
-      onPointerDown={(e) => e.preventDefault()}
+      {...keepFocus}
       onClick={() => onKey(k)}
       className={cn(
         'tnum flex touch-manipulation items-center justify-center rounded-control font-medium transition-colors duration-fast select-none',
@@ -236,7 +245,7 @@ export default function Keypad({ anchor, onKey, params = [] }: KeypadProps) {
               type="button"
               tabIndex={-1}
               aria-label="Use the system keyboard"
-              onPointerDown={(e) => e.preventDefault()}
+              {...keepFocus}
               onClick={() => onKey({ kind: 'osKeyboard' })}
               className="flex h-11 items-center gap-1.5 rounded-control px-3 text-xs font-medium text-fg-muted active:bg-surface-2"
             >
@@ -254,7 +263,7 @@ export default function Keypad({ anchor, onKey, params = [] }: KeypadProps) {
               type="button"
               tabIndex={-1}
               aria-label="Use the system keyboard"
-              onPointerDown={(e) => e.preventDefault()}
+              {...keepFocus}
               onClick={() => onKey({ kind: 'osKeyboard' })}
               className="flex h-11 items-center justify-center rounded-control bg-surface-2 text-fg-muted active:bg-surface-3"
             >

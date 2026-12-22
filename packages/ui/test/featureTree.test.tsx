@@ -144,6 +144,28 @@ describe('FeatureTree keyboard', () => {
   });
 });
 
+describe('focus after a rename', () => {
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
+  it('goes back to the row, but never away from where the user went next', async () => {
+    setup();
+    const row = item(/Fillet 1/);
+    row.focus();
+    await userEvent.keyboard('{F2}');
+    await userEvent.keyboard('Round{Enter}');
+    await frame();
+    expect(item(/Fillet 1/)).toHaveFocus();
+
+    await userEvent.keyboard('{F2}');
+    await userEvent.keyboard('Round');
+    const bar = screen.getByRole('separator', { name: 'Rollback bar' });
+    bar.focus(); // ends the rename
+    await frame();
+    await frame();
+    expect(bar).toHaveFocus();
+  });
+});
+
 describe('rollback bar', () => {
   it('is a focusable splitter with value text', () => {
     setup({ rollbackIndex: 3 });

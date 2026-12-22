@@ -450,7 +450,13 @@ export function FeatureTree({
     setFocusKey(key);
     rows.current.get(key)?.focus();
   }, []);
-  const refocus = (key: string) => requestAnimationFrame(() => rows.current.get(key)?.focus());
+  /** Back to the row once its text field or menu is gone, unless focus has moved on meanwhile. */
+  const refocus = (key: string) =>
+    requestAnimationFrame(() => {
+      const row = rows.current.get(key);
+      const now = document.activeElement;
+      if (row && (!now || now === document.body || row.contains(now))) row.focus();
+    });
 
   /* ----------------------------------------------------------- moves */
   function reject(key: string, reason: string) {
