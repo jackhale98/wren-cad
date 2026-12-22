@@ -444,7 +444,7 @@ for (const projection of PROJECTIONS) {
             const start = performance.now();
             const id = setInterval(() => {
               const now = performance.now();
-              if (now - start > 400) {
+              if (now - start > 800) {
                 clearInterval(id);
                 v.motion?.({ t: [0, 0, 0], r: [0, 0, 0], time: now });
                 resolve();

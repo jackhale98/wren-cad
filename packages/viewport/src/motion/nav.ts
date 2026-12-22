@@ -12,6 +12,7 @@
 import type { MotionSample, Vec3 } from '@wren-cad/contracts';
 import { landCamera } from '../camera';
 import { WHEEL_MAX_DISTANCE_RADII, WHEEL_MIN_DISTANCE_RADII } from '../constants';
+import { happenedAt } from '../internal';
 import {
   hidePivotMarker,
   readPose,
@@ -79,7 +80,7 @@ export function motionSample(vp: ViewportImpl, s: MotionSample): void {
   const now = performance.now();
   mo.lastSampleAt = now;
   if (!r.started && !mo.integ.active && !r.ended) return; // a zero sample at rest
-  if (!isZeroSample(s)) mo.lastMotionAt = now;
+  if (!isZeroSample(s)) mo.lastMotionAt = happenedAt(s.time);
   if (r.started) beginMotion(vp);
   armWatchdog(vp);
   vp.cameraAwake = true;

@@ -7,7 +7,7 @@ import {
   WHEEL_MIN_DISTANCE_RADII,
   WHEEL_SMOOTH_TAU_S,
 } from './constants';
-import { WHEEL_SYNC_BVH_TRIANGLES, type WheelState } from './internal';
+import { eventTime, WHEEL_SYNC_BVH_TRIANGLES, type WheelState } from './internal';
 import { isWheelEcho } from './motion/integrate';
 import { navSurfaceHit } from './navControl';
 import { rayAt } from './picking';
@@ -40,8 +40,9 @@ export function onWheel(vp: ViewportImpl, e: WheelEvent): void {
   e.stopImmediatePropagation();
   if (vp.nav) return; // a drag owns the camera
   // A vendor driver also turns push/pull into wheel events: while 3D mouse motion is arriving and
-  // the pointer is still, they are echoes of the same push (ADR-096 item 3).
-  const at = performance.now();
+  // the pointer is still, they are echoes of the same push (ADR-096 item 3). Compared by when they
+  // happened: a slow frame delivers an echo late, and it would zoom a second time.
+  const at = eventTime(e);
   if (isWheelEcho(at, vp.motionState.lastMotionAt, vp.lastPointerMoveAt)) return;
   const notches = wheelNotches(e.deltaY, e.deltaMode, vp.navigation.invertZoom);
   if (notches === 0) return;

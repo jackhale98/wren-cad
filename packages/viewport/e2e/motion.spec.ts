@@ -198,7 +198,7 @@ test.describe('3D mouse motion', () => {
       );
     const before = await surfaceAt();
     expect(before).not.toBeNull();
-    await drive(page, [0, 0, -0.5], [0, 0, 0], 400); // push away = zoom in
+    await drive(page, [0, 0, -0.5], [0, 0, 0], 800); // push away = zoom in
     const sc = await toScreen(page, before!.p);
     const mid = await surfaceAt();
     expect((mid?.d as number) < (before?.d as number) * 0.9, 'closer to the surface').toBe(true);
@@ -206,7 +206,7 @@ test.describe('3D mouse motion', () => {
       Math.hypot(sc.x - s.px, sc.y - s.py),
       'the surface point stays under the cursor',
     ).toBeLessThan(2);
-    await drive(page, [0, 0, 0.5], [0, 0, 0], 400); // pull = zoom out
+    await drive(page, [0, 0, 0.5], [0, 0, 0], 800); // pull = zoom out
     const out = await surfaceAt();
     expect((out?.d as number) > (mid?.d as number) * 1.1).toBe(true);
   });
@@ -289,6 +289,17 @@ test.describe('3D mouse motion', () => {
     await page.mouse.wheel(0, -300);
     await page.waitForTimeout(300);
     expect((await pose(page)).distance, 'the echo did not zoom').toBeCloseTo(base, 6);
+    // The same echo, delivered late by a slow frame: it is still the push that made it.
+    await page.evaluate(() => {
+      const v = window.__viewport!.viewport;
+      const e = new WheelEvent('wheel', { deltaY: -300, cancelable: true, bubbles: true });
+      v.motion?.({ t: [0.1, 0, 0], r: [0, 0, 0], time: performance.now() });
+      const until = performance.now() + 150;
+      while (performance.now() < until);
+      document.querySelector('canvas')!.dispatchEvent(e);
+    });
+    await page.waitForTimeout(300);
+    expect((await pose(page)).distance, 'the late echo did not zoom').toBeCloseTo(base, 6);
     // Quiet for longer than the echo window, then a wheel is real again.
     await page.evaluate(() =>
       window.__viewport!.viewport.motion?.({ t: [0, 0, 0], r: [0, 0, 0], time: performance.now() }),

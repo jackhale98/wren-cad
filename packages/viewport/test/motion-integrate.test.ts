@@ -85,6 +85,10 @@ describe('isWheelEcho (ADR-096 item 3)', () => {
     expect(isWheelEcho(1050, 1000, 0)).toBe(true);
     expect(isWheelEcho(1000 + MOTION_WHEEL_ECHO_MS, 1000, 0)).toBe(true);
   });
+  it('drops an echo that is handled before the motion that made it, not an older wheel turn', () => {
+    expect(isWheelEcho(990, 1000, 0)).toBe(true);
+    expect(isWheelEcho(1000 - MOTION_WHEEL_ECHO_MS - 1, 1000, 0)).toBe(false);
+  });
   it('keeps it when there was no motion, or the motion is old', () => {
     expect(isWheelEcho(1050, 0, 0)).toBe(false);
     expect(isWheelEcho(1000 + MOTION_WHEEL_ECHO_MS + 1, 1000, 0)).toBe(false);

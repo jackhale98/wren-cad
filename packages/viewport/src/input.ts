@@ -177,7 +177,7 @@ export function attachPointerGestures(vp: ViewportImpl): void {
     if (e.target === canvas) {
       const r = canvas.getBoundingClientRect();
       vp.cursor = { x: e.clientX - r.left, y: e.clientY - r.top };
-      vp.lastPointerMoveAt = performance.now();
+      vp.lastPointerMoveAt = eventTime(e);
     }
     if (e.target === canvas && e.buttons === 0 && vp.handles.size > 0) {
       const s = sample('move', e);

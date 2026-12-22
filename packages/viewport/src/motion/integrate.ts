@@ -107,6 +107,7 @@ export class MotionIntegrator {
  */
 export function isWheelEcho(now: number, lastMotionAt: number, lastPointerMoveAt: number): boolean {
   if (lastMotionAt <= 0) return false;
-  if (now - lastMotionAt > MOTION_WHEEL_ECHO_MS) return false;
+  // Either may be handled first, so the wheel's time can be a little before the motion's.
+  if (Math.abs(now - lastMotionAt) > MOTION_WHEEL_ECHO_MS) return false;
   return now - lastPointerMoveAt > MOTION_WHEEL_ECHO_MS;
 }

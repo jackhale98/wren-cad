@@ -142,8 +142,12 @@ export function inputPending(): boolean {
 }
 
 export function eventTime(e: Event): number {
+  return happenedAt(e.timeStamp);
+}
+
+/** A device's or browser's timestamp on `performance.now()`'s clock; now, when it is not one. */
+export function happenedAt(t: number): number {
   const now = performance.now();
-  const t = e.timeStamp;
   return t > 0 && Math.abs(now - t) < 10_000 && t <= now + 1 ? t : now;
 }
 
