@@ -749,9 +749,14 @@ function chamferCallout(
   const { numbers } = ctx.style;
   const data = ctx.features?.chamfer?.(a) ?? { distance: res.value };
   const second =
-    a.form === 'distanceAngle' ? ('angle' in data ? data.angle : undefined) : undefined;
-  if (data.distance === undefined || (a.form === 'distanceAngle' && second === undefined))
-    unknownValue(b, 'its size');
+    a.form === 'distanceAngle'
+      ? 'angle' in data
+        ? data.angle
+        : undefined
+      : 'distance2' in data
+        ? data.distance2
+        : undefined;
+  if (data.distance === undefined || second === undefined) unknownValue(b, 'its size');
   const tol = toleranceOf(a, 'length', ctx, b);
   const text = { ...(a.text?.precision !== undefined ? { precision: a.text.precision } : {}) };
   const first = labelText(

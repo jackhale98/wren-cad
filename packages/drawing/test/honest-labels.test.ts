@@ -170,6 +170,9 @@ describe('chamfers', () => {
     expect(r.text).toBe('2 × ?');
     expect(r.attention).toBe(true);
     expect(r.list[0]).toContain('its size can’t be worked out');
+    const two = show(chamfer({ form: 'twoDistances' }), leader, { value: 2, ...at(20) });
+    expect(two.text).toBe('2 × ?');
+    expect(two.attention).toBe(true);
   });
 });
 
