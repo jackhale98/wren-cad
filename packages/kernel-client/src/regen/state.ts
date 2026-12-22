@@ -385,6 +385,8 @@ export interface WalkContext {
   index: Map<Id, number>;
   /** Body id → the feature whose result last set it. */
   bodyOwner: Map<string, Id>;
+  /** What crashed the kernel in the running feature, when it is known better than "the feature". */
+  crashKey?: string;
   /** The change preview asked for with this regen, if any (preview.ts). */
   preview?: PreviewWalk | null;
 }

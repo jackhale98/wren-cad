@@ -75,7 +75,8 @@ import { planSketch } from './exec-sketch';
 import { planSolid, planSweepLoft } from './exec-solids';
 import { type SketchGenerated, sketchEntityGenerated } from './generated';
 import { hashKey } from './hash';
-import { allBodiesFor, kerr, meshOnlyError } from './helpers';
+import { allBodiesFor, definition, isVolatile, kerr, meshOnlyError } from './helpers';
+import { sha256Hex } from './imports';
 import { bodyResult, densityOf, referenceResults, sketchResult } from './outputs';
 import type { ImportedPmi } from './pmi';
 import { featurePreview, notePreview, previewWalk } from './preview';
@@ -124,6 +125,32 @@ export {
 } from './types';
 
 // ---------------------------------------------------------------------------------------------
+// Crashes
+// ---------------------------------------------------------------------------------------------
+
+/** Ends an attempt at a regeneration: the kernel instance is gone, `regen` starts again. */
+class KernelCrash extends Error {
+  /** The walk before the attempt, which must not leave its own behind. */
+  readonly prevWalk: PartCache['walk'];
+  constructor(prevWalk: PartCache['walk']) {
+    super('The geometry engine crashed');
+    this.prevWalk = prevWalk;
+  }
+}
+
+/** Mass properties, as `massProperties` and a regeneration both call them in crash keys. */
+const MASS = 'Calculating the mass';
+
+/** Attempts a regeneration gets beyond two per feature: bodies, sketches and the other outputs. */
+const MAX_OUTPUT_CRASHES = 16;
+
+const leftOut = (what: string, crash: KernelError): KernelError =>
+  kerr('OPERATION_FAILED', `${what} crashed the geometry engine and is left out`, {
+    hint: 'The rest of the model is not affected.',
+    ...(crash.detail === undefined ? {} : { detail: crash.detail }),
+  });
+
+// ---------------------------------------------------------------------------------------------
 // Engine
 // ---------------------------------------------------------------------------------------------
 
@@ -152,9 +179,78 @@ export class RegenEngine {
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(fn, fn);
+    // A crash in a call that does not go through the engine is dealt with before the next one.
+    const next = async () => {
+      await this.recover();
+      return fn();
+    };
+    const run = this.queue.then(next, next);
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * After a crash (Wasm trap): every result and handle of the dead instance is forgotten and a
+   * fresh instance is loaded. Does nothing while the kernel is fine. The slots are empty
+   * afterwards: a caller regenerates (with all its attachments: the imported shapes are gone too).
+   */
+  private async recover(): Promise<void> {
+    if (!this.core.crashed()) return;
+    this.core.reset();
+    this.cache.reset();
+    const r = await this.core.kernel.restart?.();
+    if (r && !r.ok) {
+      throw new Error(`The geometry engine crashed and could not be restarted: ${r.error.message}`);
+    }
+  }
+
+  /** Restarts the kernel if a call outside the engine crashed it. Never rejects. */
+  settle(): Promise<void> {
+    return this.serial(async () => undefined).catch(() => undefined);
+  }
+
+  /**
+   * `serial` for a call that answers with a `Result`: a crash in it restarts the kernel and becomes
+   * an error of this call. `key` identifies the inputs by content, so the same call is refused
+   * after its second crash: the app repeats some calls after every regen, and each restart asks
+   * for one.
+   */
+  private guarded<R extends { ok: boolean }>(
+    what: string,
+    key: () => unknown,
+    fn: () => Promise<R>,
+  ): Promise<R | { ok: false; error: KernelError }> {
+    const failed = (crash: KernelError) => ({
+      ok: false as const,
+      error: kerr('OPERATION_FAILED', `${what} crashed the geometry engine`, {
+        hint: 'The engine has restarted and your document is safe.',
+        ...(crash.detail === undefined ? {} : { detail: crash.detail }),
+      }),
+    });
+    return this.serial(async () => {
+      const refused = this.core.crashes.empty
+        ? undefined
+        : this.core.crashes.refused(hashKey({ t: 'call', what, key: key() }));
+      if (refused) return failed(refused);
+      const id = { t: 'call', what, key: key() };
+      let r: R;
+      try {
+        r = await fn();
+      } catch (e) {
+        if (!this.core.crashed()) throw e;
+        r = { ok: false } as R; // replaced below
+      }
+      const crash = this.core.crashed();
+      if (!crash) return r;
+      this.core.crashes.note(hashKey(id), crash);
+      await this.recover();
+      return failed(crash);
+    });
+  }
+
+  /** Content of a slot's latest state, for crash keys. */
+  private contentOf(partId: Id, slot: RegenSlot): unknown {
+    return this.cache.slotCache(partId, slot)?.latest?.bodies.map((b) => [b.id, b.key]) ?? null;
   }
 
   // -------------------------------------------------------------------------------------------
@@ -226,7 +322,8 @@ export class RegenEngine {
    * of that body's shape; vertices by TopExp vertex index.
    */
   measure(partId: Id, a: MeasureTarget, b?: MeasureTarget): Promise<Result<Measurement>> {
-    return this.serial(async () => {
+    const key = () => [this.contentOf(partId, 'main'), a, b ?? null];
+    return this.guarded('Measuring this', key, async (): Promise<Result<Measurement>> => {
       const latest = this.cache.slotCache(partId, 'main')?.latest;
       if (!latest) {
         return {
@@ -280,7 +377,8 @@ export class RegenEngine {
   }
 
   exportPart(partId: Id, format: ExportFormat, options: ExportOptions = {}): Promise<ExportResult> {
-    return this.serial(async () => {
+    const key = () => [this.contentOf(partId, 'main'), format, options];
+    return this.guarded('Exporting the part', key, async (): Promise<ExportResult> => {
       const latest = this.cache.slotCache(partId, 'main')?.latest;
       if (!latest) {
         return {
@@ -377,7 +475,9 @@ export class RegenEngine {
    * caller transfers.
    */
   shapeForDrawing(partId: Id, slot: RegenSlot = 'main'): Promise<Result<ShapeForDrawing>> {
-    return this.serial(async (): Promise<Result<ShapeForDrawing>> => {
+    const key = () => this.contentOf(partId, slot);
+    const what = 'Preparing the part for the drawing';
+    return this.guarded(what, key, async (): Promise<Result<ShapeForDrawing>> => {
       if (!isSlot(slot)) {
         return {
           ok: false,
@@ -462,7 +562,9 @@ export class RegenEngine {
     queries: readonly AnchorQuery[],
     slot: RegenSlot = 'main',
   ): Promise<Result<AnchorAnswer[]>> {
-    return this.serial(async (): Promise<Result<AnchorAnswer[]>> => {
+    const key = () => [this.contentOf(partId, slot), queries];
+    const what = 'Finding the dimensioned geometry';
+    return this.guarded(what, key, async (): Promise<Result<AnchorAnswer[]>> => {
       if (!isSlot(slot)) {
         return {
           ok: false,
@@ -490,7 +592,9 @@ export class RegenEngine {
    * fingerprints), for the app to turn into part annotations. Reads the slot, never changes it.
    */
   importedPmi(partId: Id, featureId: Id, slot: RegenSlot = 'main'): Promise<Result<ImportedPmi>> {
-    return this.serial(async (): Promise<Result<ImportedPmi>> => {
+    const key = () => [this.contentOf(partId, slot), featureId];
+    const what = 'Reading the file’s dimensions';
+    return this.guarded(what, key, async (): Promise<Result<ImportedPmi>> => {
       const context = isSlot(slot)
         ? this.cache.slotCache(partId, slot)?.latest?.context
         : undefined;
@@ -536,35 +640,44 @@ export class RegenEngine {
     });
   }
 
-  importFile(bytes: Uint8Array, format: ExportFormat): Promise<ImportResult> {
-    return this.serial(async () => {
-      const withPmi = format === 'step' ? this.core.kernel.importShapesWithPmi : undefined;
-      const r: Result<{ bodies: { shape: ShapeHandle; name?: string }[]; pmi?: PmiImportResult }> =
-        withPmi
+  async importFile(bytes: Uint8Array, format: ExportFormat): Promise<ImportResult> {
+    const sha = await sha256Hex(bytes);
+    return this.guarded(
+      'Reading this file',
+      () => sha,
+      async (): Promise<ImportResult> => {
+        const withPmi = format === 'step' ? this.core.kernel.importShapesWithPmi : undefined;
+        const r: Result<{
+          bodies: { shape: ShapeHandle; name?: string }[];
+          pmi?: PmiImportResult;
+        }> = withPmi
           ? await withPmi.call(this.core.kernel, bytes, format)
           : await this.core.kernel
               .importShapes(bytes, format)
               .then((x) => (x.ok ? { ok: true as const, value: { bodies: x.value } } : x));
-      if (!r.ok) return r;
-      const out: { shape: ShapeHandle; mesh: MeshBuffers; name?: string }[] = [];
-      for (const b of r.value.bodies) {
-        const m = await this.core.kernel.mesh(b.shape, {
-          ...this.core.quality.fine,
-          relative: true,
-        });
-        if (!m.ok) {
-          for (const x of r.value.bodies) await this.core.kernel.release(x.shape);
-          return m;
+        if (!r.ok) return r;
+        const out: { shape: ShapeHandle; mesh: MeshBuffers; name?: string }[] = [];
+        for (const b of r.value.bodies) {
+          const m = await this.core.kernel.mesh(b.shape, {
+            ...this.core.quality.fine,
+            relative: true,
+          });
+          if (!m.ok) {
+            for (const x of r.value.bodies) await this.core.kernel.release(x.shape);
+            return m;
+          }
+          out.push(
+            b.name === undefined
+              ? { shape: b.shape, mesh: m.value }
+              : { shape: b.shape, name: b.name, mesh: m.value },
+          );
         }
-        out.push(
-          b.name === undefined
-            ? { shape: b.shape, mesh: m.value }
-            : { shape: b.shape, name: b.name, mesh: m.value },
-        );
-      }
-      // M5a: a STEP file's PMI on the returned bodies' indices (contract `importFile`).
-      return r.value.pmi ? { ok: true, bodies: out, pmi: r.value.pmi } : { ok: true, bodies: out };
-    });
+        // M5a: a STEP file's PMI on the returned bodies' indices (contract `importFile`).
+        return r.value.pmi
+          ? { ok: true, bodies: out, pmi: r.value.pmi }
+          : { ok: true, bodies: out };
+      },
+    );
   }
 
   /** Releases a part's cached results and shapes: every slot, or only `slot`. */
@@ -590,7 +703,8 @@ export class RegenEngine {
     b: RegenSlot,
     quality: MeshQuality,
   ): Promise<Result<CompareOutput>> {
-    return this.serial(async (): Promise<Result<CompareOutput>> => {
+    const key = () => [this.contentOf(partId, a), this.contentOf(partId, b), quality];
+    return this.guarded('Comparing', key, async (): Promise<Result<CompareOutput>> => {
       for (const s of [a, b] as unknown[]) {
         if (!isSlot(s)) {
           return {
@@ -675,7 +789,8 @@ export class RegenEngine {
    * compute, so the app's deferred fetch after a regen never integrates a body twice.
    */
   massProperties(shape: ShapeHandle, density?: number): Promise<Result<MassProperties>> {
-    return this.serial(async () => {
+    const key = () => this.contentOfShape(shape);
+    return this.guarded(MASS, key, async (): Promise<Result<MassProperties>> => {
       const valid = density === undefined || (Number.isFinite(density) && density > 0);
       if (valid && this.core.ownedHandles.has(shape)) {
         const mp = await this.core.massOf(shape, density);
@@ -683,6 +798,17 @@ export class RegenEngine {
       }
       return this.core.kernel.massProperties(shape, density);
     });
+  }
+
+  /** Content key of a body of a latest state; the handle itself for any other shape. */
+  private contentOfShape(shape: ShapeHandle): string | ShapeHandle {
+    for (const slots of this.cache.parts.values()) {
+      for (const pc of slots.values()) {
+        const b = pc.latest?.bodies.find((x) => x.shape === shape);
+        if (b) return b.key;
+      }
+    }
+    return shape;
   }
 
   /** Is `shape` owned by the regen cache (released by the engine, never by callers)? */
@@ -721,8 +847,32 @@ export class RegenEngine {
   // Regeneration
   // -------------------------------------------------------------------------------------------
 
+  /**
+   * Regenerates, restarting the kernel and beginning again when something crashes it. What
+   * crashed is noted (`CrashBook`) and left out once it is known to be the cause, so this ends:
+   * a second crash within one regeneration is always the cause.
+   */
   private async regen(request: RegenRequest, slot: RegenSlot): Promise<RegenOutput> {
     const t0 = this.now();
+    const most = 2 * (request.doc.parts.find((p) => p.id === request.partId)?.features.length ?? 0);
+    for (let restarts = 0; ; restarts++) {
+      try {
+        return await this.regenOnce(request, slot, t0, restarts > 0);
+      } catch (e) {
+        if (!this.core.crashed() || restarts > most + MAX_OUTPUT_CRASHES) throw e;
+        const pc = this.cache.slotCache(request.partId, slot);
+        if (pc && e instanceof KernelCrash) pc.walk = e.prevWalk;
+        await this.recover();
+      }
+    }
+  }
+
+  private async regenOnce(
+    request: RegenRequest,
+    slot: RegenSlot,
+    t0: number,
+    again: boolean,
+  ): Promise<RegenOutput> {
     const { doc, partId } = request;
     const part = doc.parts.find((p) => p.id === partId);
     const pc = this.cache.partCache(partId, slot);
@@ -762,6 +912,17 @@ export class RegenEngine {
       bodyOwner: new Map(),
       preview: previewWalk(request),
     };
+    const prevWalk = pc.walk;
+    /** Ends this attempt when the kernel is gone: `key` was running (feature `featureId`'s work). */
+    const check = (key: () => string, featureId?: Id) => {
+      const crash = this.core.crashed();
+      if (!crash) return;
+      this.core.crashes.note(key(), crash, {
+        final: again,
+        ...(featureId === undefined ? {} : { featureId }),
+      });
+      throw new KernelCrash(prevWalk);
+    };
     const rollback = Math.max(0, Math.min(part.rollbackIndex, part.features.length));
     const features: RegenFeatureStatus[] = [];
     for (let i = 0; i < part.features.length; i++) {
@@ -772,7 +933,9 @@ export class RegenEngine {
         pushWalk(ctx.walk, { id: f.id, state, planned: false, deps: [] });
       } else {
         const ft = this.now();
+        delete ctx.crashKey;
         const status = await this.runFeature(ctx, f);
+        check(() => ctx.crashKey ?? `feature:${f.id}`, f.id);
         const rec = ctx.rec as WalkEntry;
         rec.state = status.state;
         attachCauses(ctx, f, status, rec);
@@ -788,30 +951,69 @@ export class RegenEngine {
         features.push(status);
       }
     }
-    const prevWalk = pc.walk;
     pc.walk = ctx.walk;
 
-    // Outputs.
+    // Outputs. One that crashes the kernel is left out, and said to be, in the next attempt; a
+    // body or sketch that cannot be meshed is the failure of the feature that made it.
     const density = densityOf(part, doc);
+    const warnings: KernelError[] = density.warning ? [density.warning] : [];
     // Contract (ADR-084): omitted = the part has a material; `false` skips them even then.
     const wantMass = request.massProperties ?? part.material !== undefined;
     const finalBodies = [...ctx.state.bodies.values()];
+    const state = () => finalBodies.map((b) => [b.id, b.key]);
+    const keyOfFeature = (id: Id | undefined) =>
+      (id === undefined ? undefined : ctx.walk.byId.get(id)?.key) ?? `feature:${id}`;
+    const output = async <T>(what: string, inputs: unknown, none: T, fn: () => Promise<T>) => {
+      const key = () => hashKey({ t: 'output', what, state: state(), inputs });
+      const crash = this.core.crashes.empty ? undefined : this.core.crashes.refused(key());
+      if (crash) {
+        warnings.push(leftOut(what, crash));
+        return none;
+      }
+      try {
+        return await fn();
+      } finally {
+        check(key);
+      }
+    };
     const bodies: BodyResult[] = [];
     for (const b of finalBodies) {
-      const out = await bodyResult(this.core, b, request.quality, wantMass, density);
+      const massKey = () => hashKey({ t: 'call', what: MASS, key: b.key });
+      const noMass =
+        wantMass && !this.core.crashes.empty ? this.core.crashes.refused(massKey()) : undefined;
+      if (noMass) warnings.push(leftOut(MASS, noMass));
+      const out = await bodyResult(
+        this.core,
+        b,
+        request.quality,
+        wantMass && !noMass,
+        density.value,
+      );
+      const owner = ctx.bodyOwner.get(b.id);
+      if (out) check(massKey);
+      else check(() => keyOfFeature(owner), owner);
       if (out) bodies.push(out);
     }
-    const references = await referenceResults(this.core, part, ctx.state, finalBodies);
+    const references = await output('The reference geometry', null, [], () =>
+      referenceResults(this.core, part, ctx.state, finalBodies),
+    );
     const sketches: SketchResult[] = [];
     for (const s of ctx.state.sketches.values()) {
-      sketches.push(await sketchResult(this.core, s, request.quality));
+      const out = await sketchResult(this.core, s, request.quality);
+      check(() => keyOfFeature(s.id), s.id);
+      sketches.push(out);
     }
     // M4 (ADR-090): annotations after the last feature, against the final state, only when asked
     // (the contract's default: the part has annotations). Before eviction, so the previous
     // regen's shapes are still live for `lastKnown`.
     const wantAnnotations = request.annotations ?? (part.annotations?.length ?? 0) > 0;
     const annotations = wantAnnotations
-      ? await resolveAnnotations(this.core, ctx, prevWalk)
+      ? await output<Awaited<ReturnType<typeof resolveAnnotations>> | undefined>(
+          'The dimensions and notes on the model',
+          part.annotations,
+          undefined,
+          () => resolveAnnotations(this.core, ctx, prevWalk),
+        )
       : undefined;
 
     const allOk = features.every(
@@ -826,6 +1028,8 @@ export class RegenEngine {
         const now = ctx.state.bodies.get(g.id);
         if (now && now.shape === g.shape) continue;
         const out = await bodyResult(this.core, g, request.quality, false, undefined);
+        // Not tried again: a restart forgets the last good geometry.
+        check(() => hashKey({ t: 'ghost', key: g.key }));
         if (out) ghosts.push(out);
       }
     }
@@ -838,19 +1042,24 @@ export class RegenEngine {
       context: { ...ctx, attachments: {}, rec: null, preview: null },
     };
     if (annotations) pc.latest.annotations = annotations;
-    if (density !== undefined) pc.latest.density = density;
+    if (density.value !== undefined) pc.latest.density = density.value;
     // Change preview (ADR-103): the edited feature's scratch solid, after everything real. Its
     // entry stays with this regen, so asking again with the same inputs computes nothing.
     // A preview that fails is no preview: it must never fail the regen it rides on.
+    const previewCrash = () => hashKey({ t: 'preview', of: ctx.preview?.source?.key ?? null });
     let shown: Awaited<ReturnType<typeof featurePreview>> = {};
-    try {
-      shown = await featurePreview(this.core, ctx, request.quality);
-    } catch {
-      shown = {};
+    if (this.core.crashes.empty || !this.core.crashes.refused(previewCrash())) {
+      try {
+        shown = await featurePreview(this.core, ctx, request.quality);
+      } catch {
+        shown = {};
+      }
+      check(previewCrash);
     }
     if (shown.key !== undefined) pc.latest.keys.add(shown.key);
     await this.cache.evict(pc);
     await this.cache.evictImports(pc, ctx.usedImports);
+    check(() => 'release');
 
     const result: RegenOutput = {
       partId,
@@ -865,6 +1074,7 @@ export class RegenEngine {
     if (references.length > 0) result.references = references;
     if (annotations) result.annotations = annotations;
     if (shown.preview) result.preview = shown.preview;
+    if (warnings.length > 0) result.warnings = warnings;
     return result;
   }
 
@@ -919,8 +1129,32 @@ export class RegenEngine {
       });
     }
 
+    /** Known to crash the kernel, planned or run: left out, the rest of the model stays usable. */
+    const refuse = (crash: KernelError, taint: string[]) => {
+      fail(taint);
+      return status('error', {
+        error: kerr('OPERATION_FAILED', `‘${f.name}’ crashed the geometry engine and is left out`, {
+          hint: 'Change its values or what it is applied to, or suppress it. The rest of the model is not affected.',
+          ...(crash.detail === undefined ? {} : { detail: crash.detail }),
+        }),
+      });
+    };
+
     // 2. Values and references.
     let planned: Planned;
+    const planningKey = () =>
+      hashKey({
+        t: 'planning',
+        feature: definition(f),
+        values: evaluated.values,
+        bodies: [...ctx.state.bodies.values()].map((b) => b.key),
+        sketches: [...ctx.state.sketches.values()].map((x) => x.key),
+        planes: [...ctx.state.planes.values()].map((x) => x.key),
+      });
+    if (!this.core.crashes.empty) {
+      const crash = this.core.crashes.refused(planningKey());
+      if (crash) return refuse(crash, allBodiesFor(f, allBodies()));
+    }
     try {
       planned = await this.planFeature(ctx, f, evaluated.values);
       if (planned.plan) {
@@ -937,7 +1171,11 @@ export class RegenEngine {
       return status('error', {
         error: kerr('INTERNAL', 'The feature could not be prepared', { detail: String(e) }),
       });
+    } finally {
+      if (this.core.crashed()) ctx.crashKey ??= planningKey();
     }
+    // Nothing read from a kernel that is gone can be trusted; the caller starts again.
+    if (this.core.crashed()) return status('error');
 
     // 3. Acting on a tainted body → blocked.
     if (planned.plan?.involved.some((b) => ctx.tainted.has(b))) {
@@ -995,6 +1233,8 @@ export class RegenEngine {
 
     // 6. Cache or kernel.
     const plan = planned.plan;
+    const crash = this.core.crashes.refused(plan.key);
+    if (crash) return refuse(crash, planned.taint);
     let entry = ctx.pc.entries.get(plan.key);
     let cached = true;
     if (entry) {
@@ -1014,9 +1254,17 @@ export class RegenEngine {
           owned: [],
         };
       }
+      if (this.core.crashed()) {
+        ctx.crashKey ??= plan.key;
+        return status('error');
+      }
       entry = { key: plan.key, owned: ran.owned, result: ran.result, lastUsed: ctx.pc.tick };
       for (const h of ran.owned) this.core.ownedHandles.add(h);
-      if (!ran.transient) ctx.pc.entries.set(plan.key, entry);
+      // Only the kernel's answer for these inputs is kept. An outcome that depends on anything
+      // else (a missing file, a solver that did not load, a failure that never should happen) is
+      // computed again by the next regen, or it would stay after its cause has gone.
+      const keep = !ran.transient && (ran.result.ok || !isVolatile(ran.result.error));
+      if (keep) ctx.pc.entries.set(plan.key, entry);
     }
     entry.lastUsed = ctx.pc.tick;
     if (ctx.pc.entries.get(plan.key) === entry) ctx.used.add(plan.key);

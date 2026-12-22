@@ -145,26 +145,41 @@ export function createModelingApi(deps: ModelingApiDeps): ModelingApiImpl {
     ...(deps.regen === undefined ? {} : { options: deps.regen }),
     ...(deps.pmiFont === undefined ? {} : { pmiFont: deps.pmiFont }),
   });
+  /**
+   * A low-level call, which the engine does not see: when it crashed the kernel (or found it
+   * crashed), the kernel is running again before the caller hears of it.
+   */
+  const direct = async <T>(call: Promise<T>): Promise<T> => {
+    const r = await call;
+    if (kernel.crashed()) await engine.settle();
+    return r;
+  };
   return {
     init: (options) => kernel.init(options),
-    execFeature: (feature, inputs) => kernel.execFeature(feature, inputs),
-    mesh: (shape, options) => kernel.mesh(shape, options),
+    execFeature: (feature, inputs) => direct(kernel.execFeature(feature, inputs)),
+    mesh: (shape, options) => direct(kernel.mesh(shape, options)),
     // Through the engine: cached per handle for regen-owned shapes, serialised with regens.
     massProperties: (shape, density) => engine.massProperties(shape, density),
     // Shapes in regen results belong to the engine's cache; releasing one would corrupt it.
     release: async (shape) => {
-      if (!engine.ownsHandle(shape)) await kernel.release(shape);
+      if (!engine.ownsHandle(shape)) await direct(kernel.release(shape));
     },
-    fingerprints: (shape) => kernel.fingerprints(shape),
-    bounds: (shape) => kernel.bounds(shape),
-    exportShapes: (shapes, format, options) => kernel.exportShapes(shapes, format, options),
-    importShapes: (bytes, format) => kernel.importShapes(bytes, format),
+    fingerprints: (shape) => direct(kernel.fingerprints(shape)),
+    bounds: (shape) => direct(kernel.bounds(shape)),
+    exportShapes: (shapes, format, options) => direct(kernel.exportShapes(shapes, format, options)),
+    importShapes: (bytes, format) => direct(kernel.importShapes(bytes, format)),
     configureThreads: (count) => kernel.configureThreads(count),
     debugPmiFacade: (mode) => kernel.debugPmiFacade(mode),
-    measureShapes: (a, b) => kernel.measureShapes(a, b),
-    subShapeGeometry: (shape, kind, index) => kernel.subShapeGeometry(shape, kind, index),
-    projectEdges: (shape, edges, plane) => kernel.projectEdges(shape, edges, plane),
-    projectFaceOutline: (shape, face, plane) => kernel.projectFaceOutline(shape, face, plane),
+    measureShapes: (a, b) => direct(kernel.measureShapes(a, b)),
+    subShapeGeometry: (shape, kind, index) => direct(kernel.subShapeGeometry(shape, kind, index)),
+    projectEdges: (shape, edges, plane) => direct(kernel.projectEdges(shape, edges, plane)),
+    projectFaceOutline: (shape, face, plane) =>
+      direct(kernel.projectFaceOutline(shape, face, plane)),
+    crashed: () => kernel.crashed(),
+    restart: async () => {
+      await engine.settle();
+      return kernel.restart();
+    },
     liveHandleCount: () => kernel.liveHandleCount(),
     wasmHeapBytes: () => kernel.wasmHeapBytes(),
     engine,

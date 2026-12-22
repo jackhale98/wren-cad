@@ -169,15 +169,13 @@ export async function featurePreview(
     key = previewKey(src.key);
     let e: CacheEntry | undefined = ctx.pc.entries.get(key);
     if (!e?.result.ok || !e.result.preview) {
-      let built: Built;
-      try {
-        built = await build(core, src);
-      } catch {
-        built = NONE;
-      }
+      const before = core.volatileFailures;
+      // A throw is no answer for these inputs: nothing is shown and nothing is remembered.
+      let built = await build(core, src);
       let volume = await volumeOf(core, built.shapes);
-      if (volume === null) {
+      if (volume === null || before !== core.volatileFailures) {
         for (const s of built.shapes) await core.releaseHandle(s);
+        if (before !== core.volatileFailures) return {};
         built = NONE;
         volume = 0;
       }

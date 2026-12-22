@@ -5,7 +5,9 @@
  * Responsibilities: variant selection, Wasm loading (streaming compile with download progress),
  * JSON ↔ façade marshalling, copying mesh buffers out of the Wasm heap exactly once and handing
  * them to Comlink as transferables, and converting every JS-side failure into a `KernelError`
- * (a failing call must never crash or poison the worker).
+ * (a failing call must never crash or poison the worker). A Wasm trap does leave the instance
+ * unusable: it is dropped at once, `crashed()` says so, and `restart()` loads a fresh one. The
+ * regen engine does that by itself (engine.ts `recover`).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -227,6 +229,14 @@ export interface KernelApiInternals {
    * when not initialised or the build does not export its memory.
    */
   wasmHeapBytes(): number;
+  /**
+   * The crash (Wasm trap, stack overflow) that took the current instance down, until `restart()`
+   * or `init()` has loaded another; else null. Every shape handle died with the instance, and
+   * every call fails with this error meanwhile.
+   */
+  crashed(): KernelError | null;
+  /** Loads a fresh instance of the same variant and options after a crash; else does nothing. */
+  restart(): Promise<Result<KernelInfo>>;
 }
 
 interface MeshMeta {
@@ -267,6 +277,41 @@ const describe = (e: unknown): string => {
   if (e instanceof Error) return `${e.name}: ${e.message}`;
   return String(e);
 };
+
+/**
+ * Did this exception take the Wasm instance down with it? A trap (`WebAssembly.RuntimeError`,
+ * Emscripten aborts included) or a stack overflow (`RangeError`; Firefox's `InternalError`) unwinds
+ * C++ frames without running their destructors, so nothing in that heap can be trusted again.
+ */
+export function isTrap(e: unknown): boolean {
+  if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) return true;
+  const name = (e as { name?: unknown } | null | undefined)?.name;
+  return name === 'RuntimeError' || name === 'RangeError' || name === 'InternalError';
+}
+
+/**
+ * Runs `load` and collects the `Worker`s it starts (the threaded build's pthread pool, which the
+ * glue does not expose), so that the pool of a crashed instance can be stopped: its threads would
+ * otherwise keep the dead heap alive.
+ */
+async function collectWorkers<T>(pool: Worker[], load: () => Promise<T>): Promise<T> {
+  const scope = globalThis as { Worker?: typeof Worker };
+  const Original = scope.Worker;
+  if (typeof Original !== 'function') return load();
+  const Collecting = new Proxy(Original, {
+    construct(target, args, newTarget) {
+      const w = Reflect.construct(target, args, newTarget) as Worker;
+      pool.push(w);
+      return w;
+    },
+  });
+  scope.Worker = Collecting;
+  try {
+    return await load();
+  } finally {
+    if (scope.Worker === Collecting) scope.Worker = Original;
+  }
+}
 
 /** `crossOriginIsolated` alone is not enough in odd hosts; require SharedArrayBuffer too. */
 export const defaultCanUseThreads = (): boolean =>
@@ -354,8 +399,12 @@ export function createKernelApi(
   let kernel: WhittleKernelModule | null = null;
   let info: KernelInfo | null = null;
   let pending: Promise<Result<KernelInfo>> | null = null;
-  /** Set after a Wasm trap: the instance may be inconsistent, so require a fresh init(). */
+  /** Set after a trap: the instance is gone until `restart()` (or `init()`) loads another. */
   let poisoned: KernelError | null = null;
+  /** What the running instance was loaded with, for `restart()`. */
+  let loadedWith: KernelInitOptions = {};
+  /** The running instance's pthread workers (threaded build). */
+  let pool: Worker[] = [];
   /** E2E: stand in for the façade's `exportStepPmi` until the kernel build has it. */
   let pmiFacadeFake = false;
 
@@ -370,19 +419,21 @@ export function createKernelApi(
         ),
     );
 
-  /** Converts an escaped JS/Wasm exception into a Result, poisoning the instance on traps. */
+  /** Converts an escaped JS/Wasm exception into a Result, dropping the instance on traps. */
   const caught = <T>(operation: string, e: unknown): Result<T> => {
-    if (e instanceof WebAssembly.RuntimeError) {
+    if (isTrap(e)) {
+      // No status here: whoever drives the kernel restarts it, which reports itself (`load`).
       poisoned = error(
         'INTERNAL',
-        'The geometry kernel crashed and must be restarted',
-        describe(e),
-        'The kernel will reload on the next init().',
+        'The geometry engine crashed on this',
+        `${operation}: ${describe(e)}`,
+        'It restarts by itself. Your document is safe.',
       );
       kernel = null;
       info = null;
-      emit({ state: 'error', error: poisoned });
-      return fail(error('INTERNAL', `${operation} crashed the geometry kernel`, describe(e)));
+      for (const w of pool) w.terminate();
+      pool = [];
+      return fail(poisoned);
     }
     return fail(error('INTERNAL', `${operation} failed unexpectedly`, describe(e)));
   };
@@ -524,7 +575,10 @@ export function createKernelApi(
       }
       const init = await source.load();
       if (!streaming) emit({ state: 'compiling' });
-      const instance = await Promise.race([instantiateKernel(init, moduleOptions), loadFailed]);
+      const workers: Worker[] = [];
+      const instance = await collectWorkers(workers, () =>
+        Promise.race([instantiateKernel(init, moduleOptions), loadFailed]),
+      );
       const raw = parseResult<RawKernelInfo>(instance.kernelInfo(), 'kernelInfo');
       if (!raw.ok) {
         emit({ state: 'error', error: raw.error });
@@ -550,6 +604,8 @@ export function createKernelApi(
         }
       }
       kernel = instance;
+      pool = workers;
+      loadedWith = { ...options, variant };
       poisoned = null;
       info = {
         variant,
@@ -885,6 +941,12 @@ export function createKernelApi(
       } catch (e) {
         caught('release', e);
       }
+    },
+
+    crashed: () => poisoned,
+
+    restart(): Promise<Result<KernelInfo>> {
+      return api.init(loadedWith);
     },
 
     liveHandleCount(): number {

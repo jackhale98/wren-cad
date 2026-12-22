@@ -8,6 +8,7 @@
 import type {
   BodyResult,
   Frame,
+  KernelError,
   MeshQuality,
   NamingMap,
   Part,
@@ -21,12 +22,27 @@ import { expressionEngine, scopeOf, tryResolveDensity } from '@wren-cad/document
 import { copyMesh, faceIndex, faceSubMesh } from './buffers';
 import type { EngineCore } from './core';
 import { sampleEntity, toWorld } from './geometry';
+import { kerr } from './helpers';
 import type { BodyState, ModelState, SketchState } from './state';
 
-export function densityOf(part: Part, doc: WrenDoc): number | undefined {
-  if (!part.material) return undefined;
+/**
+ * The part material's density (kg/mm³), or why it has none: an expression that does not evaluate
+ * is reported (`RegenOutput.warnings`), never dropped, or the mass would just be missing.
+ */
+export function densityOf(part: Part, doc: WrenDoc): { value?: number; warning?: KernelError } {
+  if (!part.material) return {};
   const d = tryResolveDensity(part.material, expressionEngine, scopeOf(doc));
-  return d.ok ? d.value : undefined;
+  if (d.ok) return { value: d.value };
+  return {
+    warning: kerr(
+      'INVALID_INPUT',
+      `The density of ${part.material.name || 'the material'} cannot be used: ${d.message}`,
+      {
+        hint: 'Correct the density in the material section. Until then the part has no mass.',
+        detail: part.material.density,
+      },
+    ),
+  };
 }
 
 export async function bodyResult(

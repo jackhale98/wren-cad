@@ -119,6 +119,11 @@ export interface RegenOutput extends RegenResult {
    * evaluated, for bodies whose current geometry differs from it, while some feature fails.
    */
   ghosts?: BodyResult[];
+  /**
+   * What is wrong with the part that no feature can say (proposed for the contract): a material
+   * density that does not evaluate, or outputs left out because computing them crashed the kernel.
+   */
+  warnings?: KernelError[];
 }
 
 export type ImportResult =

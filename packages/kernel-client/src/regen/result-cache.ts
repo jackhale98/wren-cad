@@ -65,6 +65,24 @@ export class ResultCache {
     return pc;
   }
 
+  /**
+   * The kernel instance is gone, and every handle with it: forgets all results, releases nothing.
+   * What does not depend on handles stays: the slots with their revision counters (a caller drops
+   * results by revision) and the last walk and refs baselines (names only).
+   */
+  reset(): void {
+    for (const slots of this.parts.values()) {
+      for (const pc of slots.values()) {
+        pc.entries.clear();
+        pc.imports.clear();
+        pc.latest = null;
+        pc.lastGood = null;
+        pc.lastResolved.clear();
+        pc.annotations.clear();
+      }
+    }
+  }
+
   /** Keeps at most `maxSlots` version slots of a part (LRU out; `'main'` is never evicted). */
   async evictSlots(partId: Id): Promise<void> {
     const slots = this.parts.get(partId);

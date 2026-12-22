@@ -14,6 +14,15 @@ export const kerr = (
 ): KernelError => ({ code, message, ...extra });
 
 /**
+ * An error that says nothing about the inputs: the kernel or the solver was not there, or
+ * something failed that never should. The same call may succeed next time, so an outcome that
+ * rests on one is never cached. (`OPERATION_FAILED` and the rest are the kernel's answer for
+ * these inputs and are.)
+ */
+export const isVolatile = (e: KernelError): boolean =>
+  e.code === 'INTERNAL' || e.code === 'NOT_INITIALISED';
+
+/**
  * A feature's definition for cache keys: without its name, suppression and viewport visibility
  * (ADR-093: showing or hiding a plane never rebuilds anything). Annotations are part-level
  * (ADR-090), so nothing about them can reach a feature's key.
