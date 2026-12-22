@@ -15,6 +15,7 @@ function setup(file = true) {
     regenerate: (request) => new Promise((resolve) => calls.push({ request, resolve })),
     refFor: async () => null,
     exportPart: async () => ({ ok: true, bytes: new Uint8Array() }),
+    bodyMeshes: async () => ({ ok: true, value: [] }),
     importFile: async () => ({ ok: true, bodies: [] }),
     closePart: async () => {},
     massProperties: async (shape) => {
