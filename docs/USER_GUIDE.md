@@ -981,6 +981,29 @@ the tolerance. A count such as 4× and any text before it stay in front of the f
 it stays behind. A reference dimension cannot be an inspection dimension, so the switch is off and
 disabled for one. The frame is drawn in SVG, PDF and DXF exports. It is not written to STEP files.
 
+**Decimals** sets how many decimals this dimension's value has; otherwise the drawing's style
+decides. A tolerance, a limit or a tolerance zone always shows as many decimals as it needs (±0.005
+is never ±0.01), and the two deviations of a pair show the same number.
+
+**Angle shown** appears on a measured angle: the two angles the lines make (60° and 120°). The arc on
+the sheet moves to the one you choose. A new angle takes the side you pick the lines on.
+
+**Text before**, **Text after**, a note and a datum letter are stored when you press Enter or leave the
+field: one edit is one undo step, and Esc puts the old text back. In a note, Shift+Enter starts a new
+line.
+
+**What needs attention.** A number Wren cannot work out prints as `?`, and the **Attention** panel says
+why: a tolerance that does not evaluate, or the depth of a hole that ends at a face. A stated value
+that differs from the model is listed with both numbers. A view that shows another configuration has
+that configuration's own numbers; when it cannot be built, the view stays empty and the drawing is not
+exported.
+
+**Deleting a sheet** also deletes the views on other sheets that were made from its views (a section
+or a detail, for example). The confirmation says how many, and one undo brings everything back.
+
+**Before exporting**, the Export panel names any characters the drawing font cannot draw. Curly quotes,
+dashes and similar characters are replaced by the closest ones it has.
+
 ## Keyboard shortcuts
 
 These are the default shortcuts. On a Mac, ⌘ is the Command key. On Windows and Linux, use Ctrl.
