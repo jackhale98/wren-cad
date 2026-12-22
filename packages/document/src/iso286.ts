@@ -8,6 +8,8 @@
  * listed (`IT_ROUNDED`, `FD_ROUNDED`), so a result is the standard's value and not one step off it.
  * **Provisional (secondary sources):** the owner decided (ADR-090, D9) to build from public sources
  * first and re-verify once the standards are bought, so every result carries `provisional: true`.
+ * Checked against tables 1, 2, 3 and 5 of IS 919 (Part 1):1993, the openly published edition
+ * identical to ISO 286-1:1988.
  * Letters left without a computed value (`c`, `cd`, `j`, `p`, `r`, `s` up to 50 mm, and sizes at
  * which a letter does not exist) are reported as unsupported; callers then show the symbol without
  * deviations. Nothing is ever guessed.
@@ -216,8 +218,10 @@ const FD_ROUNDED: Readonly<Record<string, Readonly<Record<number, number>>>> = {
 
 /** Letters without a value at small or large sizes: above the first and up to the second (mm). */
 const FD_SIZES: Readonly<Record<string, readonly [number, number]>> = {
-  ef: [0, 50],
-  fg: [0, 50],
+  a: [1, ISO286_MAX_SIZE],
+  b: [1, ISO286_MAX_SIZE],
+  ef: [0, 10],
+  fg: [0, 10],
   s: [50, ISO286_MAX_SIZE],
   t: [24, ISO286_MAX_SIZE],
   v: [14, ISO286_MAX_SIZE],

@@ -5,10 +5,9 @@ import { fitClassChoices, fitDeviations, itMicrometres, rangeMean } from '../src
  * ISO 286 values against the standard's own numbers over every size step (µm).
  *
  * The numbers are written out, not computed, so the test does not repeat the code's formulas. They
- * were recalled from the published tables and not read from a copy, so check them against one.
- * Confident: IT5 to IT18, a, b, d to n, s to x and the hole rows. Doubtful: IT01 to IT4 above
- * 120 mm, za, zb and zc. Not covered, because the value is not certain at all: `ef` and `fg` above
- * 10 mm, K above IT8. Results stay flagged `provisional` (ADR-090, D9).
+ * were compared with IS 919 (Part 1):1993, identical to ISO 286-1:1988: tables 1 and 5 (IT grades),
+ * 2 (shafts) and 3 (holes). Results stay flagged `provisional` until checked against the current
+ * edition (ADR-090, D9).
  */
 const MAIN = [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500];
 const FINE = [
@@ -217,7 +216,7 @@ const um = (cls: string, size: number): [number, number] | string => {
 };
 /** Sizes inside a step: just above its lower limit, and on its upper limit. */
 const inside = (steps: number[], k: number): number[] => [
-  (k === 0 ? 0.5 : (steps[k - 1] as number)) + 0.01,
+  (k === 0 ? 1 : (steps[k - 1] as number)) + 0.01,
   steps[k] as number,
 ];
 const plus0 = (x: number) => x + 0;
@@ -290,13 +289,28 @@ describe('ISO 286 against the standard’s values', () => {
     expect(um('A11', 45)).toEqual([480, 320]);
   });
 
+  it('ef and fg, which the standard gives up to 10 mm', () => {
+    for (const [size, ef, fg] of [
+      [3, 10, 4],
+      [6, 14, 6],
+      [10, 18, 8],
+    ] as const) {
+      const t = IT[6]?.[MAIN.indexOf(size)] as number;
+      expect(um('ef6', size)).toEqual([-ef, -ef - t]);
+      expect(um('FG6', size)).toEqual([fg + t, fg]);
+    }
+  });
+
   it('refuses a class that has no value at the size, and the picker does not offer it', () => {
     for (const [cls, size] of [
       ['t6', 20],
       ['v6', 10],
       ['y6', 18],
       ['K9', 20],
-      ['ef6', 60],
+      ['ef6', 12],
+      ['FG7', 10.5],
+      ['a11', 1],
+      ['B11', 0.8],
     ] as const)
       expect(um(cls, size), `${cls} at ${size}`).toBeTypeOf('string');
     const k = fitClassChoices('hole', 20).find((c) => c.letter === 'K');
