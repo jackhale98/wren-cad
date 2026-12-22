@@ -10,6 +10,8 @@ export {
   LibraryError,
   type LibraryErrorCode,
   type LibraryOptions,
+  type LibrarySaveOptions,
   openLibrary,
+  type RevisionedEntry,
 } from './library';
 export { canvasToThumbnail, type ThumbnailOptions, type ThumbnailSource } from './thumbnail';
