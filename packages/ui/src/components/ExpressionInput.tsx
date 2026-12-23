@@ -24,7 +24,7 @@ import {
 import { applyKeypadKey, type KeypadKey } from '../logic/keypad';
 import type { AssistApi, AssistState } from '../logic/paramLinks';
 import { ParamLinksContext, ParamNamesContext } from './paramNames';
-import { cn } from './primitives';
+import { cn, keepFocus } from './primitives';
 
 const Keypad = lazy(() => import('./Keypad'));
 // Parameter autocomplete, fx, "Make parameter", the link badge and the drop target load on first
@@ -411,8 +411,7 @@ export function ExpressionInput({
             type="button"
             tabIndex={-1}
             aria-label="Use the numeric keypad"
-            onPointerDown={(e) => e.preventDefault()}
-            onMouseDown={(e) => e.preventDefault()}
+            {...keepFocus}
             onClick={() => {
               setOsKeyboard(false);
               setKeypadOn(true);

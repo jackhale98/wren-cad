@@ -140,7 +140,7 @@ describe('ExpressionInput', () => {
     await waitFor(() => expect(pad).not.toBeInTheDocument());
   });
 
-  it('a press on a key never takes the focus, on pointerdown or on mousedown (Safari)', async () => {
+  it('a press on a key never takes the focus, and leaves pointerdown alone so a tap still clicks', async () => {
     renderUI(<Harness keypad="always" />);
     await userEvent.click(screen.getByRole('textbox', { name: 'Depth' }));
     const pad = await screen.findByRole('group', { name: 'Numeric keypad' });
@@ -148,7 +148,7 @@ describe('ExpressionInput', () => {
     expect(buttons.length).toBeGreaterThan(15);
     // `fireEvent` returns false when the default (moving the focus) was prevented.
     for (const b of buttons) {
-      expect(fireEvent.pointerDown(b), b.getAttribute('aria-label') ?? '').toBe(false);
+      expect(fireEvent.pointerDown(b), b.getAttribute('aria-label') ?? '').toBe(true);
       expect(fireEvent.mouseDown(b), b.getAttribute('aria-label') ?? '').toBe(false);
     }
   });

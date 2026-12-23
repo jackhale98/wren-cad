@@ -335,39 +335,42 @@ test('Pencil hover preselects; a Pencil tap selects in model mode', async ({ pag
   expect((await a.ui()).selection).toEqual(['face']);
 });
 
-test('portrait: the bubble and overlays stay clear of the command bar, top bar and panels', async ({
-  page,
-}) => {
-  test.slow();
-  await page.setViewportSize({ width: 820, height: 1180 });
-  await tabletBox(page);
-  const a = app(page);
-  const t = await touch(page);
-  await t.tap([await topCenter(page)]);
-  await a.idle();
-  await expect(bubble(page)).toBeVisible();
-  const overlap = (
-    r: { x: number; y: number; width: number; height: number } | null,
-    s: typeof r,
-  ) =>
-    !!r &&
-    !!s &&
-    r.x < s.x + s.width &&
-    s.x < r.x + r.width &&
-    r.y < s.y + s.height &&
-    s.y < r.y + r.height;
-  const b = await bubble(page).boundingBox();
-  const library = await page.getByTestId('library-button').boundingBox();
-  for (const chrome of [
-    await page.getByTestId('top-bar').boundingBox(),
-    await page.getByRole('toolbar', { name: 'Modeling tools' }).boundingBox(),
-    await page.getByTestId('left-panel').boundingBox(),
-    await page.getByTestId('right-panel').boundingBox(),
-  ]) {
-    expect(overlap(b, chrome)).toBe(false);
-    expect(overlap(library, chrome)).toBe(false);
-  }
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/ipad-portrait-rail-bubble.png` });
+test.describe('portrait', () => {
+  // Opened upright: Firefox never answers a resize of a page that has loaded nothing yet.
+  test.use({ viewport: { width: 820, height: 1180 } });
+  test('the bubble and overlays stay clear of the command bar, top bar and panels', async ({
+    page,
+  }) => {
+    test.slow();
+    await tabletBox(page);
+    const a = app(page);
+    const t = await touch(page);
+    await t.tap([await topCenter(page)]);
+    await a.idle();
+    await expect(bubble(page)).toBeVisible();
+    const overlap = (
+      r: { x: number; y: number; width: number; height: number } | null,
+      s: typeof r,
+    ) =>
+      !!r &&
+      !!s &&
+      r.x < s.x + s.width &&
+      s.x < r.x + r.width &&
+      r.y < s.y + s.height &&
+      s.y < r.y + r.height;
+    const b = await bubble(page).boundingBox();
+    const library = await page.getByTestId('library-button').boundingBox();
+    for (const chrome of [
+      await page.getByTestId('top-bar').boundingBox(),
+      await page.getByRole('toolbar', { name: 'Modeling tools' }).boundingBox(),
+      await page.getByTestId('left-panel').boundingBox(),
+      await page.getByTestId('right-panel').boundingBox(),
+    ]) {
+      expect(overlap(b, chrome)).toBe(false);
+      expect(overlap(library, chrome)).toBe(false);
+    }
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/ipad-portrait-rail-bubble.png` });
+  });
 });
 
 test('touch targets: welcome actions, Close, Library and the prompt Esc are 44 px', async ({

@@ -59,6 +59,16 @@ function deployNewServiceWorker(): void {
   appendFileSync(join(dir, 'sw.js'), `\n// deploy ${deploys} ${Date.now()}\n`);
 }
 
+/**
+ * Opens the app and waits until it is running: the page is isolated from its first byte, but a click
+ * counts as the user's only once the app listens.
+ */
+async function open(page: import('@playwright/test').Page): Promise<void> {
+  await page.goto(BASE);
+  await page.waitForFunction(() => window.crossOriginIsolated === true);
+  await expect(page.getByTestId('app-shell')).toBeVisible();
+}
+
 async function activeSwScript(page: import('@playwright/test').Page): Promise<string> {
   return page.evaluate(async () => {
     const reg = await navigator.serviceWorker.getRegistration();
@@ -77,14 +87,14 @@ test('a new deploy found before any interaction is applied automatically', async
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForFunction((t0) => performance.timeOrigin !== t0, before, { timeout: 15_000 });
   await page.waitForFunction(() => window.crossOriginIsolated === true);
-  expect(await activeSwScript(page)).toContain('#activated');
+  // The new page can be up while its worker is still "activating".
+  await expect.poll(() => activeSwScript(page)).toContain('#activated');
 });
 
 test('after interaction, an update shows a non-modal "Update available" button', async ({
   page,
 }) => {
-  await page.goto(BASE);
-  await page.waitForFunction(() => window.crossOriginIsolated === true);
+  await open(page);
   await page.mouse.click(5, 300); // user has interacted: never reload under their hands
 
   deployNewServiceWorker();
@@ -99,8 +109,7 @@ test('after interaction, an update shows a non-modal "Update available" button',
 });
 
 test('⌘K → "Check for updates" reports up to date, or offers the update', async ({ page }) => {
-  await page.goto(BASE);
-  await page.waitForFunction(() => window.crossOriginIsolated === true);
+  await open(page);
   await page.mouse.click(5, 300); // interacted: updates must not auto-apply
 
   await pressMod(page, 'k');
@@ -119,8 +128,7 @@ test('an update applied in one tab can still be taken in another (audit 5.4)', a
 }) => {
   const other = await context.newPage();
   for (const p of [page, other]) {
-    await p.goto(BASE);
-    await p.waitForFunction(() => window.crossOriginIsolated === true);
+    await open(p);
     await p.mouse.click(5, 300);
   }
   deployNewServiceWorker();

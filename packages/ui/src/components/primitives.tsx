@@ -14,6 +14,16 @@ export function cn(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
+/**
+ * For buttons that act on the focused field (keypad, parameter list): a press must not move the
+ * focus, or leaving the field ends the edit. Moving it is what `mousedown` does by default, for a
+ * finger too. `pointerdown` is left alone: with it prevented Safari still moves the focus, and
+ * Playwright's WebKit drops the tap altogether.
+ */
+export const keepFocus = {
+  onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(),
+};
+
 /* ------------------------------------------------------------------------- Tooltip */
 
 const HasProvider = createContext(false);

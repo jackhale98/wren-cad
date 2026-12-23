@@ -16,6 +16,7 @@ import {
   openDemo,
   panelTab,
   sameShapes,
+  sheetStill,
   sheetToPage,
   viewOf,
 } from './support/drawing-ui';
@@ -217,6 +218,7 @@ test.describe('views', () => {
     // Select the view (a click on its edge), then drag the lower arrow out: a view from above.
     await click(page, pick.at);
     await expect.poll(async () => (await drawing(page).state()).selected?.kind).toBe('view');
+    await sheetStill(page);
     const handle = page.locator('[data-testid="view-handle"][data-dir="0,-1"] circle').first();
     const hb = await handle.boundingBox();
     if (!hb) throw new Error('no handle');

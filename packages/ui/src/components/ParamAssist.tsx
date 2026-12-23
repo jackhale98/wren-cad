@@ -24,7 +24,7 @@ import {
 } from '../logic/paramLinks';
 import { MakeParamForm, ParamList } from './ParamPicker';
 import { ParamLinksContext, ParamNamesContext } from './paramNames';
-import { cn } from './primitives';
+import { cn, keepFocus } from './primitives';
 
 export interface ParamAssistProps {
   api: { current: AssistApi };
@@ -300,8 +300,7 @@ export default function ParamAssist(p: ParamAssistProps) {
               aria-haspopup="listbox"
               aria-expanded={fxOpen}
               aria-controls={fxOpen ? p.listId : undefined}
-              onPointerDown={(e) => e.preventDefault()}
-              onMouseDown={(e) => e.preventDefault()}
+              {...keepFocus}
               onClick={() => (fxOpen ? setOpenAll(false) : openList())}
               className={cn(
                 '-mr-1.5 flex shrink-0 items-center justify-center rounded-[6px] text-xs font-semibold text-fg-subtle italic hover:bg-surface-3 hover:text-fg',

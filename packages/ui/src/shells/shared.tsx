@@ -21,6 +21,7 @@ import { toolHint, tools } from '../components/tools';
 import { ExportMenu } from '../export/ExportMenu';
 import type { FeatureTreeProps } from '../features/FeatureTree';
 import { defaultFormatValue } from '../format';
+import { detectPlatform } from '../input/keymap';
 import type { ParamInfo } from '../logic/paramLinks';
 import type { SheetSnap } from '../logic/sheet';
 import type { ParamsTableProps } from '../params/ParamsTable';
@@ -71,8 +72,7 @@ export interface ShellCore {
   openPalette(): void;
 }
 
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
-export const modKey = () => (isMac() ? '⌘' : 'Ctrl');
+export const modKey = () => (detectPlatform() === 'mac' ? '⌘' : 'Ctrl');
 
 /**
  * Common root for all shells: root test-id/tier attributes, tooltip + motion providers, theme

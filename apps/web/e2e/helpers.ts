@@ -192,25 +192,31 @@ type W = { __wren: WrenTestHooks; __wrenApp: AppHooks };
 const safariLike = new WeakSet<Page>();
 /**
  * `WREN_E2E_LIKE_SAFARI=1`: Chromium behaves like Playwright's WebKit in the two ways most specs
- * depend on, so such failures show up locally: the page says it is a Mac, and the mouse lands on
- * whole pixels.
+ * depend on, so such failures show up locally: the user agent says it is a Mac (while
+ * `navigator.platform` still names the host), and the mouse lands on whole pixels, cut off rather
+ * than rounded.
  */
 async function likeSafari(page: Page): Promise<void> {
   if (safariLike.has(page)) return;
   safariLike.add(page);
   await page.addInitScript(() =>
-    Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' }),
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      get: () =>
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15',
+    }),
   );
   const { move, click } = page.mouse;
-  page.mouse.move = (x, y, o) => move.call(page.mouse, Math.round(x), Math.round(y), o);
-  page.mouse.click = (x, y, o) => click.call(page.mouse, Math.round(x), Math.round(y), o);
+  page.mouse.move = (x, y, o) => move.call(page.mouse, Math.floor(x), Math.floor(y), o);
+  page.mouse.click = (x, y, o) => click.call(page.mouse, Math.floor(x), Math.floor(y), o);
 }
 
 /**
  * How far (mm) sketch geometry drawn with the mouse may be from where a test aimed, at the zoom a
- * new sketch opens with: Firefox and WebKit put the mouse on whole pixels.
+ * new sketch opens with: Firefox and WebKit cut the mouse position off to whole pixels, so a point is
+ * up to one pixel (0.2 mm) away on each axis.
  */
-export const PIXEL_MM = 0.2;
+export const PIXEL_MM = 0.3;
 
 /** PLAN §10 budgets are for a GPU; on CI only Chromium's software GL is fast enough to hold them. */
 export const budget = (ms: number): number =>
@@ -547,12 +553,20 @@ export async function panelsStill(page: Page): Promise<void> {
 }
 
 /**
- * A shortcut with the platform's modifier: Cmd where the page says it is a Mac (Playwright's WebKit
- * does, on any host), else Ctrl. Playwright's own `ControlOrMeta` follows the host instead.
+ * The key the app takes as the platform's modifier: Cmd where the page says it is a Mac, else Ctrl.
+ * The same test as `detectPlatform` in packages/ui: Playwright's WebKit names a Mac only in its user
+ * agent, on any host. Playwright's own `ControlOrMeta` follows the host instead.
  */
+export async function modKey(page: Page): Promise<'Meta' | 'Control'> {
+  const mac = await page.evaluate(() =>
+    /Mac|iPhone|iPad|iPod/i.test(`${navigator.platform} ${navigator.userAgent}`),
+  );
+  return mac ? 'Meta' : 'Control';
+}
+
+/** A shortcut with the platform's modifier. */
 export async function pressMod(page: Page, key: string): Promise<void> {
-  const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
-  await page.keyboard.press(`${mac ? 'Meta' : 'Control'}+${key}`);
+  await page.keyboard.press(`${await modKey(page)}+${key}`);
 }
 
 /** Runs a ⌘K palette command by its label. */

@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { optionId, type PickerEntry } from '../logic/paramLinks';
 import { validateNewParamName } from '../logic/paramName';
-import { cn } from './primitives';
+import { cn, keepFocus } from './primitives';
 
 interface Pos {
   left: number;
@@ -120,8 +120,7 @@ export function ParamList({
         role="listbox"
         aria-label="Parameters"
         // The field keeps focus: pressing in the list must not blur it.
-        onMouseDown={(e) => e.preventDefault()}
-        onPointerDown={(e) => e.preventDefault()}
+        {...keepFocus}
       >
         {entries.map((e, i) => (
           // biome-ignore lint/a11y/useKeyWithClickEvents: the input owns the keyboard (combobox)

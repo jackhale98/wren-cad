@@ -17,8 +17,10 @@ This file is the single state file: update it at every merge; a new session star
   - View scale and rotation expressions, and import and sector picking, still use the drawing's
     configuration and not the view's.
 
-- Phase 0: done. Open: read the first real nightly Soak result (the fix `8889ecc` is on main;
-  nine releases went out with no soak, so expect findings). CI runs
+- Phase 0: done. The Soak run of 2026-12-23 was read and its failures fixed (keyboard undo and the
+  keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
+  Firefox, WebKit and stress jobs are `continue-on-error`, so a green run can hide failures: read
+  the job summaries. Open: once a run has no failing test, drop that flag from `browsers`. CI runs
   `scripts/check-workflow-permissions.mjs` (a caller that does not grant what a reusable workflow
   asks for); `actionlint` was not added and is in the backlog (§6).
 - Phase 1: done, on main and live (`7bc8e3d`). Results: NIST imports lose 12 annotations across
@@ -258,7 +260,7 @@ report and v2 mapping (app). Details: ADR-101 and its amendments, `PMI_VALIDATIO
   over an edit sequence (statuses, names, volumes identical) and found no handle leak. Left:
   a small plug beside a much larger body is faceted coarsely (by design: finer would make the
   kernel re-triangulate the large body). 2e.2 is on the session branch, not on main.
-- Next: Phase 3 starting with the 6.0 contract revision. Open: the first nightly Soak result.
+- Next: Phase 3 starting with the 6.0 contract revision. Open: a Soak run with no failing test.
 - Local E2E and agents: Playwright reuses a server on port 4173. An agent running E2Es in a
   worktree and the lead clash on it and each tests the other's build. Give every runner its
   own `WREN_E2E_PORT`.

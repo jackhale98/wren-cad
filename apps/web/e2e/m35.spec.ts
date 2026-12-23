@@ -9,6 +9,7 @@ import {
   cameraStill,
   clickAt,
   flick,
+  modKey,
   PIXEL_MM,
   palette,
   pressMod,
@@ -728,7 +729,7 @@ test.describe('keyboard', () => {
     await expect(editor).toBeVisible();
     await expect(editor.getByLabel('Sketch bindings', { exact: true })).toContainText('O');
 
-    const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? 'Meta' : 'Control'));
+    const mod = await modKey(page);
     for (const chord of [`${mod}+KeyW`, `${mod}+KeyT`]) {
       await editor.getByRole('button', { name: 'Add shortcut for Extrude', exact: true }).click();
       await page.keyboard.press(chord);

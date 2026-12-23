@@ -79,9 +79,12 @@ test('push/pull: arrow on the face, same-frame preview, chip, release records th
   const to = await alongZ(page, top, 40 + 120);
   await page.mouse.move(to.x, to.y, { steps: 8 });
   await expect.poll(async () => (await a.ui()).pushPull?.dragging).toBe(true);
+  // Drawn with the next frame, which a slow renderer may not have reached yet.
+  await expect
+    .poll(async () => (await touchStats(page)).lastPreviewPresentedAt)
+    .toBeGreaterThan(before.lastPreviewPresentedAt);
   const during = await touchStats(page);
   expect(during.prismBuilds).toBe(before.prismBuilds + 1); // distance updates never rebuild
-  expect(during.lastPreviewPresentedAt).toBeGreaterThan(before.lastPreviewPresentedAt);
   // The last move is in once two readings agree (a slow frame can still be working on it).
   let pulled = 0;
   await expect

@@ -14,6 +14,7 @@ import {
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from 'react';
 import { Switch } from '../components/controls';
 import { Button, cn, Kbd } from '../components/primitives';
+import { detectPlatform } from '../input/keymap';
 import { modKey } from '../shells/shared';
 import {
   Badge,
@@ -139,7 +140,7 @@ export function VersionsPanel({
 
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     if (!saveShortcut || e.altKey || e.shiftKey) return;
-    const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
+    const isMac = detectPlatform() === 'mac';
     if ((isMac ? e.metaKey : e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       e.stopPropagation();

@@ -23,6 +23,7 @@ import {
   ShortcutOverlay,
   useModifierHold,
 } from '../src';
+import { modKey } from '../src/shells/shared';
 import { renderUI } from './helpers';
 
 const key = (
@@ -521,5 +522,26 @@ describe('useModifierHold (600 ms)', () => {
     down('ControlLeft', { ctrlKey: true });
     wait(101);
     expect(text()).toBe('visible:mod');
+  });
+});
+
+describe('one answer to "is this a Mac?"', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('the labels show the modifier the keymap listens for, also when only the user agent says Mac', () => {
+    for (const [platform, userAgent, label, meta] of [
+      [
+        'Linux x86_64',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/605.1.15',
+        '⌘',
+        true,
+      ],
+      ['MacIntel', 'Mozilla/5.0', '⌘', true],
+      ['Linux x86_64', 'Mozilla/5.0 (X11; Linux x86_64)', 'Ctrl', false],
+    ] as const) {
+      vi.stubGlobal('navigator', { platform, userAgent });
+      expect(modKey(), userAgent).toBe(label);
+      expect(eventToBinding(key('KeyZ', meta ? { meta: true } : { ctrl: true }))?.mod).toBe(true);
+    }
   });
 });

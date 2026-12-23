@@ -241,7 +241,42 @@ export async function newDrawing(
     await page.getByTestId('standard-confirm').click();
   }
   await expect(sheet).toBeVisible();
-  return built(page);
+  const state = await built(page);
+  await sheetStill(page);
+  return state;
+}
+
+/**
+ * Waits until the sheet stays where it is: it is fitted again when the sheet tabs and the inspector
+ * take their room, and a place on it read before that is somewhere else when the mouse gets there.
+ */
+export async function sheetStill(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const where = () => {
+          const g = document.querySelector('[data-testid="drawing-sheet-content"]');
+          const r = document.querySelector('[data-testid="sheet-viewer"]')?.getBoundingClientRect();
+          return g && r
+            ? `${g.getAttribute('transform')} ${r.x} ${r.y} ${r.width} ${r.height}`
+            : null;
+        };
+        const t0 = performance.now();
+        let last: string | null = null;
+        let since = t0;
+        const tick = () => {
+          const now = performance.now();
+          const at = where();
+          if (at === null || at !== last) {
+            last = at;
+            since = now;
+          } else if (now - since > 150) return resolve();
+          if (now - t0 > 20_000) return reject(new Error('the sheet never came to rest'));
+          requestAnimationFrame(tick);
+        };
+        tick();
+      }),
+  );
 }
 
 /** Page coordinates of a point on the sheet (mm, y up), through the viewer's own transform. */

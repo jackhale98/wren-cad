@@ -6,7 +6,7 @@ import { type KeypadPlacement, placeKeypad } from '../logic/bubble';
 import { readSafeInsets, scrollParent } from '../logic/dom';
 import { KEYPAD_UNITS, type KeypadKey } from '../logic/keypad';
 import { useSpring } from '../motion';
-import { cn } from './primitives';
+import { cn, keepFocus } from './primitives';
 
 export type { KeypadKey };
 
@@ -91,16 +91,6 @@ export interface KeypadProps {
   /** Parameter names offered as one-tap keys. */
   params?: readonly string[];
 }
-
-/**
- * Presses must not move focus: the caret and selection of the field survive. Both events: Safari
- * moves focus on `mousedown` even when `pointerdown` was prevented, and leaving the field ends the
- * edit.
- */
-const keepFocus = {
-  onPointerDown: (e: { preventDefault(): void }) => e.preventDefault(),
-  onMouseDown: (e: { preventDefault(): void }) => e.preventDefault(),
-};
 
 function KeyButton({
   def,
