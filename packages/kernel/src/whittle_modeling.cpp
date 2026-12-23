@@ -1304,6 +1304,9 @@ bool upToPlane(const Json& inputs, gp_Pln& plane, std::string& refName) {
   return true;
 }
 
+// Half the size (mm) of the face that stands for the plane an extrude stops at.
+constexpr double kStopPlaneHalf = 1e6;
+
 std::string execExtrude(const Json& feature, const Json& inputs, const std::string& tag) {
   const Json& values = valuesOf(inputs);
   const Profile profile = collectProfile(inputs, "extrude");
@@ -1377,7 +1380,13 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
       double x0, y0, z0, x1, y1, z1;
       box.Get(x0, y0, z0, x1, y1, z1);
       const double along = dir.Transformed(toPlane).Z();  // plane heights gained per mm of extrude
-      const double farthest = std::max(-z0 / along, -z1 / along);
+      // A plane the extrude runs along is never reached, or only kilometres away (ahead or behind): an endless prism
+      // hangs the booleans. The stop plane's own face is `kStopPlaneHalf` to each side.
+      const double farthest = std::fabs(along) < 1e-9 ? HUGE_VAL : std::max(-z0 / along, -z1 / along);
+      if (std::fabs(farthest) > kStopPlaneHalf / 2) {
+        raiseError("INVALID_INPUT", "The up-to face is parallel to the extrude direction",
+                   "Pick a face the extrude can reach.", {}, {refName});
+      }
       if (!(farthest > 1e-6)) {
         raiseError("INVALID_INPUT", "The up-to face is behind the sketch",
                    "Flip the extrude direction.", {}, {refName});
@@ -1407,7 +1416,7 @@ std::string execExtrude(const Json& feature, const Json& inputs, const std::stri
   if (halfSpace) {
     // Keep the part of the long prism that comes before the stop plane along the extrude; the
     // plane's face becomes the end cap.
-    const double big = 1e6;
+    const double big = kStopPlaneHalf;
     const TopoDS_Face planeFace = BRepBuilderAPI_MakeFace(stopPlane, -big, big, -big, big).Face();
     BRepPrimAPI_MakeHalfSpace hs(planeFace, stopPlane.Location().Translated(n * -sign));
     const TopoDS_Shape solid = hs.Solid();

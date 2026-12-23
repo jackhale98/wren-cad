@@ -3804,7 +3804,8 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
   beside the hole is not cut. The tool that a mirror or pattern repeats keeps that extension, because the
   copy's face may be higher.
 - **Extrude "up to"** is measured from the profile, not from the sketch's origin; regions in different planes
-  each get their own distance. A target behind the whole profile is an error.
+  each get their own distance. A tilted target behind the whole profile, and a parallel one behind any of its
+  regions, is an error; so is a plane the extrude runs along (it would need an endless prism).
 - **Self-crossing regions** (a looped spline) are refused. A boolean whose volume is impossible for its inputs
   is an error and is never stored: OCCT can report success for a body turned inside out.
 - **Seams** of closed faces are neither drawn nor picked: they are not edges of the part.
@@ -3831,7 +3832,9 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
 - **Deleted elsewhere.** Unsaved edits bring the entry back; a save with nothing to save does not.
 - **Sync deletions** are pushed only from a copy that still has its manifest and its link. In a merge, "ours"
   is the project as it is now, unsaved edits included. A hosted git project refuses to switch, branch or
-  pull over edits that no version holds.
+  pull over edits that no version holds. Files the repository ignores are not such edits: they stay on this
+  device through a switch or a pull, and saving a version says that they are left out. Release exports are
+  frozen: a new version keeps them even when the working copy lacks them.
 - **Kernel files.** The service worker checks the first bytes before it caches a kernel file, so an HTML
   error page is never kept as Wasm. The SPA fallback stays.
 - **Limit.** A tab still running the previous version cannot open an entry the new one saved until it is

@@ -152,6 +152,26 @@ for (const { variant } of VARIANTS) {
         expect(behind.message).toContain('behind the sketch');
       });
 
+      it('refuses a plane the extrude runs along, or all but', () => {
+        const ss = session();
+        const sk = region(ss, SK, rect(0, 0, 10, 10));
+        const wall = (x: number, tilt = 0) =>
+          frameAt([x, 0, 0], [Math.cos(tilt), 0, -Math.sin(tilt)], [0, 1, 0]);
+        for (const at of [
+          wall(50),
+          wall(5),
+          wall(-50),
+          wall(10),
+          wall(50, 1e-7),
+          wall(50, -1e-7),
+          wall(50, 6e-17),
+        ]) {
+          const e = ss.fail(...upTo(sk, at));
+          expect(e.code).toBe('INVALID_INPUT');
+          expect(e.message).toContain('parallel to the extrude direction');
+        }
+      });
+
       it('a plane that crosses the profile keeps only the part in front of it', () => {
         const ss = session();
         const sk = region(ss, SK, rect(0, 0, 10, 10));
