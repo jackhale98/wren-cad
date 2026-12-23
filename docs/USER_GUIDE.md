@@ -943,6 +943,8 @@ conflicts again instead of using choices that no longer fit.
   edit (show them with the switch) and thinned out over time. Named versions are never removed.
 - **Try an idea** starts a branch; switch branches with the Branch menu. In a git project, save a version
   first: Wren won't switch, branch or pull while there are edits that no version holds.
+  Files that the repository's `.gitignore` covers stay on this device; saving a version tells you which
+  were left out.
 - **Merge**, offered when another device saved versions too, combines them with the project as it is now,
   including edits you have not saved as a version.
 - **Restore** brings an old version back as one undoable step.
