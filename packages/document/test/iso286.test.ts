@@ -47,9 +47,10 @@ const SHAFT_MAIN: Record<string, number[]> = {
   k: [0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5],
   m: [2, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23],
   n: [4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40],
+  p: [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68],
 };
 
-/** Shaft fundamental deviations (magnitude) by intermediate step; null: none, or not supported. */
+/** Shaft fundamental deviations (magnitude) by intermediate step; null: none. */
 const SHAFT_FINE: Record<string, (number | null)[]> = {
   a: [
     270, 270, 280, 290, 290, 300, 300, 310, 320, 340, 360, 380, 410, 460, 520, 580, 660, 740, 820,
@@ -59,32 +60,17 @@ const SHAFT_FINE: Record<string, (number | null)[]> = {
     140, 140, 150, 150, 150, 160, 160, 170, 180, 190, 200, 220, 240, 260, 280, 310, 340, 380, 420,
     480, 540, 600, 680, 760, 840,
   ],
+  c: [
+    60, 70, 80, 95, 95, 110, 110, 120, 130, 140, 150, 170, 180, 200, 210, 230, 240, 260, 280, 300,
+    330, 360, 400, 440, 480,
+  ],
+  r: [
+    10, 15, 19, 23, 23, 28, 28, 34, 34, 41, 43, 51, 54, 63, 65, 68, 77, 80, 84, 94, 98, 108, 114,
+    126, 132,
+  ],
   s: [
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    null,
-    53,
-    59,
-    71,
-    79,
-    92,
-    100,
-    108,
-    122,
-    130,
-    140,
-    158,
-    170,
-    190,
-    208,
-    232,
-    252,
+    14, 19, 23, 28, 28, 35, 35, 43, 43, 53, 59, 71, 79, 92, 100, 108, 122, 130, 140, 158, 170, 190,
+    208, 232, 252,
   ],
   t: [
     null,
@@ -208,6 +194,28 @@ const HOLE_ES: Record<string, number[]> = {
   N11: [-4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
 };
 
+/** `j` (ei) and `J` (ES) by grade and main step; a grade that is not here does not exist. */
+const J_EI: Record<number, number[]> = {
+  5: [-2, -2, -2, -3, -4, -5, -7, -9, -11, -13, -16, -18, -20],
+  6: [-2, -2, -2, -3, -4, -5, -7, -9, -11, -13, -16, -18, -20],
+  7: [-4, -4, -5, -6, -8, -10, -12, -15, -18, -21, -26, -28, -32],
+  8: [-6],
+};
+const J_ES: Record<number, number[]> = {
+  6: [2, 5, 5, 6, 8, 10, 13, 16, 18, 22, 25, 29, 33],
+  7: [4, 6, 8, 10, 12, 14, 18, 22, 26, 30, 36, 39, 43],
+  8: [6, 10, 12, 15, 20, 24, 28, 34, 41, 47, 55, 60, 66],
+};
+
+/** Table 3's Δ for holes P to ZC by grade and main step (none up to 3 mm). */
+const DELTA: Record<number, number[]> = {
+  3: [0, 1, 1, 1, 1.5, 1.5, 2, 2, 3, 3, 4, 4, 5],
+  4: [0, 1.5, 1.5, 2, 2, 3, 3, 4, 4, 4, 4, 5, 5],
+  5: [0, 1, 2, 3, 3, 4, 5, 5, 6, 6, 7, 7, 7],
+  6: [0, 3, 3, 3, 4, 5, 6, 7, 7, 9, 9, 11, 13],
+  7: [0, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23],
+};
+
 const um = (cls: string, size: number): [number, number] | string => {
   const r = fitDeviations(cls, size);
   if (!r.ok) return r.reason;
@@ -230,7 +238,7 @@ describe('ISO 286 against the standard’s values', () => {
       });
   });
 
-  it('shaft deviations d to n in every main step', () => {
+  it('shaft deviations d to n, and p, in every main step', () => {
     for (const [letter, row] of Object.entries(SHAFT_MAIN))
       MAIN.forEach((_, k) => {
         for (const size of inside(MAIN, k)) {
@@ -242,7 +250,7 @@ describe('ISO 286 against the standard’s values', () => {
       });
   });
 
-  it('shaft deviations a, b and s to zc in every intermediate step', () => {
+  it('shaft deviations a to c and r to zc in every intermediate step', () => {
     for (const [letter, row] of Object.entries(SHAFT_FINE))
       FINE.forEach((u, k) => {
         const it7 = IT[7]?.[MAIN.findIndex((m) => u <= m)] as number;
@@ -253,10 +261,61 @@ describe('ISO 286 against the standard’s values', () => {
             expect(got, `${letter} at ${size}`).toBeTypeOf('string');
           else
             expect(got, `${letter}7 at ${size}`).toEqual(
-              letter === 'a' || letter === 'b' ? [-fd, -fd - it7] : [fd + it7, fd],
+              'abc'.includes(letter) ? [-fd, -fd - it7] : [fd + it7, fd],
             );
         }
       });
+  });
+
+  it('j and J have their own values, in their own grades only', () => {
+    MAIN.forEach((_, k) => {
+      for (const size of inside(MAIN, k))
+        for (let g = 1; g <= 18; g++) {
+          const t = IT[g]?.[k] as number;
+          const ei = J_EI[g]?.[k];
+          const es = J_ES[g]?.[k];
+          if (ei === undefined) expect(um(`j${g}`, size), `j${g} at ${size}`).toBeTypeOf('string');
+          else expect(um(`j${g}`, size), `j${g} at ${size}`).toEqual([ei + t, ei]);
+          if (es === undefined) expect(um(`J${g}`, size), `J${g} at ${size}`).toBeTypeOf('string');
+          else expect(um(`J${g}`, size), `J${g} at ${size}`).toEqual([es, es - t]);
+        }
+    });
+  });
+
+  it('holes C and P to ZC mirror the shaft, with Δ up to IT7', () => {
+    for (const letter of ['c', 'p', 'r', 's', 'u', 'x', 'z', 'zc'])
+      FINE.forEach((u, i) => {
+        const k = MAIN.findIndex((m) => u <= m);
+        const fd = (SHAFT_FINE[letter]?.[i] ?? SHAFT_MAIN[letter]?.[k]) as number;
+        for (const size of inside(FINE, i))
+          for (const g of [3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+            const t = IT[g]?.[k] as number;
+            const es = -fd + (DELTA[g]?.[k] ?? 0);
+            expect(um(`${letter.toUpperCase()}${g}`, size), `${letter}${g} at ${size}`).toEqual(
+              letter === 'c' ? [fd + t, fd] : [es, expect.closeTo(es - t, 6)],
+            );
+          }
+      });
+  });
+
+  it('the usual fits of these classes, as the tables of limits print them', () => {
+    expect(um('c11', 20)).toEqual([-110, -240]);
+    expect(um('C11', 20)).toEqual([240, 110]);
+    expect(um('j6', 20)).toEqual([9, -4]);
+    expect(um('J7', 20)).toEqual([12, -9]);
+    expect(um('p6', 20)).toEqual([35, 22]);
+    expect(um('P7', 20)).toEqual([-14, -35]);
+    expect(um('r6', 20)).toEqual([41, 28]);
+    expect(um('R7', 20)).toEqual([-20, -41]);
+    expect(um('s6', 20)).toEqual([48, 35]);
+    expect(um('S7', 20)).toEqual([-27, -48]);
+    // The standard's own example (table 3, note 3).
+    expect(um('S6', 20)).toEqual([-31, -44]);
+    const letters = (side: 'hole' | 'shaft', size: number) =>
+      fitClassChoices(side, size).map((c) => c.letter);
+    expect(letters('hole', 20)).toEqual(expect.arrayContaining(['C', 'J', 'P', 'R', 'S']));
+    expect(letters('shaft', 8)).toEqual(expect.arrayContaining(['c', 'cd', 'j', 'p', 'r', 's']));
+    expect(fitClassChoices('shaft', 20).find((c) => c.letter === 'j')?.grades).toEqual([5, 6, 7]);
   });
 
   it('H, JS and the K, M, N hole classes with their exceptions in every step', () => {
@@ -279,7 +338,7 @@ describe('ISO 286 against the standard’s values', () => {
 
   it('the keyway, press and interference fits the audit found wrong', () => {
     expect(um('N9', 8)).toEqual([0, -36]);
-    expect(um('P9', 8)).toBeTypeOf('string');
+    expect(um('P9', 8)).toEqual([-15, -51]);
     expect(um('u6', 240)).toEqual([313, 284]);
     expect(um('K7', 2)).toEqual([0, -10]);
     expect(um('H9', 200)).toEqual([115, 0]);
@@ -289,13 +348,15 @@ describe('ISO 286 against the standard’s values', () => {
     expect(um('A11', 45)).toEqual([480, 320]);
   });
 
-  it('ef and fg, which the standard gives up to 10 mm', () => {
-    for (const [size, ef, fg] of [
-      [3, 10, 4],
-      [6, 14, 6],
-      [10, 18, 8],
+  it('cd, ef and fg, which the standard gives up to 10 mm', () => {
+    for (const [size, cd, ef, fg] of [
+      [3, 34, 10, 4],
+      [6, 46, 14, 6],
+      [10, 56, 18, 8],
     ] as const) {
       const t = IT[6]?.[MAIN.indexOf(size)] as number;
+      expect(um('cd6', size)).toEqual([-cd, -cd - t]);
+      expect(um('CD6', size)).toEqual([cd + t, cd]);
       expect(um('ef6', size)).toEqual([-ef, -ef - t]);
       expect(um('FG6', size)).toEqual([fg + t, fg]);
     }
@@ -316,6 +377,10 @@ describe('ISO 286 against the standard’s values', () => {
       ['y6', 18],
       ['K9', 20],
       ['ef6', 12],
+      ['cd6', 12],
+      ['j8', 5],
+      ['j9', 20],
+      ['P1', 20],
       ['FG7', 10.5],
       ['a11', 1],
       ['B11', 0.8],

@@ -3868,5 +3868,8 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
   1):1993, the openly published edition identical to ISO 286-1:1988. The notes on small sizes are applied
   too: `ef` and `fg` end at 10 mm; `a`, `b`, IT14 to IT18 and hole `N` above IT8 start above 1 mm.
 - Results stay `provisional` (D9): the current edition is ISO 286-1:2010, which has not been checked.
-- Still not offered: `c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm. The same tables give them, so this is now
-  a choice and not a lack of a source.
+- `c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm were added on 2026-12-23 (owner's decision). They are listed
+  whole, because their formulas do not give the printed values. `j` (IT5 to IT7, and IT8 up to 3 mm) and `J`
+  (IT6 to IT8) have no rule that links them, so each has its own table. Apart from `cd`, they also agree with
+  an openly published transcription of the 2010 edition; that is a second source, not the standard itself.
+- Holes K to ZC in IT1 above 3 mm are refused: their correction Δ needs IT0, which Wren does not have.

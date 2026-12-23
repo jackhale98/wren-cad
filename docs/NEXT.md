@@ -11,8 +11,6 @@ This file is the single state file: update it at every merge; a new session star
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:
-  - The ISO 286 classes `c`, `cd`, `j`, `p`, `r`, and `s` up to 50 mm are still refused; the published tables
-    have them (ADR-107). Owner decides.
   - A trap inside a kernel thread is not tested, only one on the main kernel thread.
   - Cloudflare answers a missing precached script with the app shell. The service worker rejects that for
     kernel files only.
@@ -208,7 +206,7 @@ report and v2 mapping (app). Details: ADR-101 and its amendments, `PMI_VALIDATIO
   frame on the sheet and in SVG, PDF and DXF; not written to STEP (no field for it, the export
   says so). Lead fix: fit deviations and limits show at least three decimals (H7 on 20 mm was
   +0.02, is +0.021). Open: what the frame encloses follows the common reading of ISO 129-1,
-  not checked against the text; ISO 286 values are still computed from the formulas
+  not checked against the text; ISO 286 values follow the published tables since ADR-107
   ("provisional"); proposed for 6.0: `inspection` on hole callouts, an `inspectionConflict`
   issue kind.
 - Reviewer gate on the change preview and the tolerance editor (2026-11-23): pass with fixes,

@@ -137,6 +137,31 @@ test('choose Deviation, Fit and Inspection in the editor; the sheet follows; it 
   expect(after.tolerance?.kind).toBe('fit');
 });
 
+test('the transition and press fits p and j are offered, with their deviations on the sheet', async ({
+  page,
+}) => {
+  await dimension(page); // 80 mm
+  const editor = page.getByTestId('tolerance-editor');
+  await editor.getByRole('radio', { name: 'Fit' }).click();
+  await expect.poll(async () => (await first(page)).tolerance?.kind).toBe('fit');
+  const shaft = editor.getByTestId('fit-shaft');
+  await shaft.getByRole('combobox', { name: /letter/ }).selectOption('p');
+  await expect
+    .poll(async () => (await first(page)).tolerance)
+    .toMatchObject({ kind: 'fit', hole: 'H7', shaft: 'p6' });
+  await expect(editor.getByTestId('fit-deviations')).toContainText(/p6: \+0\.051 \/ \+0\.032/);
+  await expect.poll(async () => (await built(page)).texts.join(' ')).toContain('p6');
+
+  // j exists in IT5 to IT7 only at this size.
+  await shaft.getByRole('combobox', { name: /letter/ }).selectOption('j');
+  await expect(editor.getByTestId('fit-deviations')).toContainText(/j6: \+0\.012 \/ [-−]0\.007/);
+  await expect(shaft.getByRole('combobox', { name: /grade/ }).locator('option')).toHaveText([
+    '5',
+    '6',
+    '7',
+  ]);
+});
+
 test('undo steps back one edit at a time', async ({ page }) => {
   await dimension(page);
   const editor = page.getByTestId('tolerance-editor');

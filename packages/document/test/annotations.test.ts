@@ -480,16 +480,16 @@ describe('hole callouts and sources', () => {
   });
 });
 
-describe(`ISO 286 fits (${PROVISIONAL}; formulas, not copied tables)`, () => {
+describe(`ISO 286 fits (${PROVISIONAL})`, () => {
   it('fitClassChoices lists only the classes that have a deviation at the size', () => {
     const holes = fitClassChoices('hole', 20);
     const h = holes.find((c) => c.letter === 'H');
     expect(h?.grades).toContain(7);
     for (const c of holes)
       for (const g of c.grades) expect(fitDeviations(`${c.letter}${g}`, 20).ok).toBe(true);
-    // Letters without a closed formula (j, p, r) are not offered.
-    expect(holes.map((c) => c.letter)).not.toContain('J');
-    expect(holes.map((c) => c.letter)).toContain('JS');
+    // A letter with no value at the size is not offered (T starts above 24 mm).
+    expect(holes.map((c) => c.letter)).not.toContain('T');
+    expect(holes.map((c) => c.letter)).toEqual(expect.arrayContaining(['J', 'JS', 'P']));
     const shafts = fitClassChoices('shaft', 20);
     expect(shafts.find((c) => c.letter === 'g')?.grades).toContain(6);
     expect(shafts.every((c) => c.letter === c.letter.toLowerCase())).toBe(true);
@@ -576,8 +576,8 @@ describe(`ISO 286 fits (${PROVISIONAL}; formulas, not copied tables)`, () => {
     expect(r.ok && r.upper).toBeCloseTo(-(r.ok ? r.lower : 0), 12);
   });
 
-  it('is explicit about what it cannot compute', () => {
-    for (const c of ['p6', 'r6', 'j6', 'c11', 's6']) {
+  it('is explicit about what the standard does not have', () => {
+    for (const c of ['cd6', 'ef6', 't6', 'j9', 'K9']) {
       const r = fitDeviations(c, 20);
       expect(r.ok, c).toBe(false);
     }

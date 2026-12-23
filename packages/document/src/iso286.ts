@@ -6,13 +6,13 @@
  * `i = 0.45 ∛D + 0.001 D`, fundamental deviation formulas per letter) over the standard's main and
  * intermediate size steps. Where the standard's value is not the rounded formula, the value is
  * listed (`IT_ROUNDED`, `FD_ROUNDED`), so a result is the standard's value and not one step off it.
+ * The deviations without a usable closed formula are listed whole (`FD_LISTED`, `J_SHAFT`, `J_HOLE`).
  * **Provisional (secondary sources):** the owner decided (ADR-090, D9) to build from public sources
  * first and re-verify once the standards are bought, so every result carries `provisional: true`.
  * Checked against tables 1, 2, 3 and 5 of IS 919 (Part 1):1993, the openly published edition
  * identical to ISO 286-1:1988.
- * Letters left without a computed value (`c`, `cd`, `j`, `p`, `r`, `s` up to 50 mm, and sizes at
- * which a letter does not exist) are reported as unsupported; callers then show the symbol without
- * deviations. Nothing is ever guessed.
+ * A size or grade at which a letter does not exist is reported as unsupported; callers then show the
+ * symbol without deviations. Nothing is ever guessed.
  *
  * Units: input diameter in mm; deviations are returned in mm (signed, relative to the nominal).
  */
@@ -42,7 +42,7 @@ export function parseFitClass(text: string): FitClass | undefined {
   return { side: hole ? 'hole' : 'shaft', letter, grade: g === '01' ? 0 : Number(g) };
 }
 
-/** Fundamental deviation letters ISO 286-1 defines (`j` and `js`: only `js` is symmetric). */
+/** Fundamental deviation letters ISO 286-1 defines (`js` is symmetric, `j` is not). */
 const LETTERS = [
   'a',
   'b',
@@ -216,13 +216,50 @@ const FD_ROUNDED: Readonly<Record<string, Readonly<Record<number, number>>>> = {
   fg: { 3: 4 },
 };
 
+/**
+ * Whole rows of the standard (magnitudes, µm), from the first size step up; a letter whose row ends
+ * early goes on with its formula (`s`) or does not exist there (`cd`). `p` and `r` have no exact
+ * formula, `c` and `cd` are not rounded by the general rule.
+ */
+const FD_LISTED: Readonly<Record<string, readonly number[]>> = {
+  // Intermediate steps.
+  c: [
+    60, 70, 80, 95, 95, 110, 110, 120, 130, 140, 150, 170, 180, 200, 210, 230, 240, 260, 280, 300,
+    330, 360, 400, 440, 480,
+  ],
+  r: [
+    10, 15, 19, 23, 23, 28, 28, 34, 34, 41, 43, 51, 54, 63, 65, 68, 77, 80, 84, 94, 98, 108, 114,
+    126, 132,
+  ],
+  s: [14, 19, 23, 28, 28, 35, 35, 43, 43],
+  // Main steps.
+  cd: [34, 46, 56],
+  p: [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68],
+};
+
+/**
+ * `j` and `J` belong to a few grades only and have no rule that links them: the shaft's lower
+ * deviation `ei` and the hole's upper deviation `ES` (signed, µm) by grade and main step.
+ */
+const J_SHAFT_5_6 = [-2, -2, -2, -3, -4, -5, -7, -9, -11, -13, -16, -18, -20];
+const J_SHAFT: Readonly<Record<number, readonly number[]>> = {
+  5: J_SHAFT_5_6,
+  6: J_SHAFT_5_6,
+  7: [-4, -4, -5, -6, -8, -10, -12, -15, -18, -21, -26, -28, -32],
+  8: [-6],
+};
+const J_HOLE: Readonly<Record<number, readonly number[]>> = {
+  6: [2, 5, 5, 6, 8, 10, 13, 16, 18, 22, 25, 29, 33],
+  7: [4, 6, 8, 10, 12, 14, 18, 22, 26, 30, 36, 39, 43],
+  8: [6, 10, 12, 15, 20, 24, 28, 34, 41, 47, 55, 60, 66],
+};
+
 /** Letters without a value at small or large sizes: above the first and up to the second (mm). */
 const FD_SIZES: Readonly<Record<string, readonly [number, number]>> = {
   a: [1, ISO286_MAX_SIZE],
   b: [1, ISO286_MAX_SIZE],
   ef: [0, 10],
   fg: [0, 10],
-  s: [50, ISO286_MAX_SIZE],
   t: [24, ISO286_MAX_SIZE],
   v: [14, ISO286_MAX_SIZE],
   y: [18, ISO286_MAX_SIZE],
@@ -269,7 +306,7 @@ type Formula = (D: number, it: (grade: number) => number) => number;
 
 /**
  * Magnitude of the shaft's fundamental deviation in µm (`es` is minus it for a to g, `ei` plus it for
- * k to zc). Letters ISO 286-1 gives without a closed formula are absent.
+ * k to zc). Letters listed whole (`FD_LISTED`) are absent.
  */
 const SHAFT_FD: Readonly<Record<string, Formula>> = {
   a: (D) => (D <= 120 ? 265 + 1.3 * D : 3.5 * D),
@@ -295,7 +332,6 @@ const SHAFT_FD: Readonly<Record<string, Formula>> = {
 
 /** Letters built as the geometric mean of two neighbours. */
 const MEAN_OF: Readonly<Record<string, readonly [string, string]>> = {
-  cd: ['c', 'd'],
   ef: ['e', 'f'],
   fg: ['f', 'g'],
 };
@@ -307,11 +343,12 @@ function shaftFd(letter: string, size: number, grade: number): number | undefine
   if (letter === 'k' && (grade < 4 || grade > 7)) return 0;
   const sizes = FD_SIZES[letter];
   if (sizes && (size <= sizes[0] + RANGE_EPS || size > sizes[1] + RANGE_EPS)) return undefined;
-  const step = stepOf(size, FINE_LETTERS.has(letter) ? FINE_RANGE_UPPER : RANGE_UPPER);
+  const limits = FINE_LETTERS.has(letter) ? FINE_RANGE_UPPER : RANGE_UPPER;
+  const step = stepOf(size, limits);
   if (!step) return undefined;
   const upperSide = ES_LETTERS.has(letter);
   const signed = (um: number) => (upperSide ? -um : um);
-  const fixed = FD_ROUNDED[letter]?.[step.upper];
+  const fixed = FD_LISTED[letter]?.[limits.indexOf(step.upper)] ?? FD_ROUNDED[letter]?.[step.upper];
   if (fixed !== undefined) return signed(fixed);
   const pair = MEAN_OF[letter];
   if (pair) {
@@ -337,6 +374,8 @@ function holeEs(c: FitClass, size: number, D: number): number | undefined {
   const main = stepOf(size, RANGE_UPPER)?.upper;
   const kmn = 'kmn'.includes(c.letter);
   if (c.letter === 'k' && small) return 0;
+  // Δ in IT1 needs IT0, which is not among the grades here.
+  if (!small && c.grade <= 1) return undefined;
   // Above 3 mm, K is not defined above IT8 and N is 0 there (N9, the keyway class).
   if (c.letter === 'k' && c.grade > 8) return undefined;
   if (c.letter === 'n' && c.grade > 8 && !small) return 0;
@@ -349,7 +388,7 @@ function holeEs(c: FitClass, size: number, D: number): number | undefined {
     c.letter === 'k' ? Math.min(7, Math.max(4, c.grade)) : c.grade,
   );
   if (ei === undefined) return undefined;
-  const withDelta = !small && c.grade > 1 && c.grade <= (kmn ? 8 : 7);
+  const withDelta = !small && c.grade <= (kmn ? 8 : 7);
   return -ei + (withDelta ? itMicrometres(c.grade, D) - itMicrometres(c.grade - 1, D) : 0);
 }
 
@@ -364,7 +403,7 @@ export type FitDeviationResult =
   | { ok: false; reason: string };
 
 /**
- * Upper and lower deviations of a fit class for a nominal size, from the ISO 286-1 formulas.
+ * Upper and lower deviations of a fit class for a nominal size, as in ISO 286-1.
  * `size` in mm, 0 < size ≤ 500.
  */
 export function fitDeviations(fitClass: string, size: number): FitDeviationResult {
@@ -385,20 +424,24 @@ export function fitDeviations(fitClass: string, size: number): FitDeviationResul
     return { ok: false, reason: `‘${fitClass}’ is not for sizes up to 1 mm` };
   const it = itMicrometres(c.grade, D);
   const mm = (um: number): number => Math.round(um * 1000) / 1e6 + 0; // `+ 0` turns −0 into 0
-  const tabulated = (): FitDeviationResult => ({
+  const none = (): FitDeviationResult => ({
     ok: false,
-    reason:
-      c.letter in SHAFT_FD || c.letter === 'ef' || c.letter === 'fg'
-        ? `‘${fitClass}’ has no computed deviation at this size`
-        : `ISO 286-1 tabulates the ‘${c.letter}’ deviation without a closed formula`,
+    reason: `ISO 286 has no ‘${fitClass}’ at this size`,
   });
   if (c.letter === 'js') {
     return { ok: true, upper: mm(it / 2), lower: mm(-it / 2), provisional: true };
   }
-  if (c.letter === 'j' || c.letter === 'p' || c.letter === 'r') return tabulated();
+  if (c.letter === 'j') {
+    const k = RANGE_UPPER.indexOf(stepOf(size, RANGE_UPPER)?.upper ?? 0);
+    const fd = (c.side === 'shaft' ? J_SHAFT : J_HOLE)[c.grade]?.[k];
+    if (fd === undefined) return none();
+    return c.side === 'shaft'
+      ? { ok: true, upper: mm(fd + it), lower: mm(fd), provisional: true }
+      : { ok: true, upper: mm(fd), lower: mm(fd - it), provisional: true };
+  }
   if (c.side === 'shaft') {
     const fd = shaftFd(c.letter, size, c.grade);
-    if (fd === undefined) return tabulated();
+    if (fd === undefined) return none();
     return ES_LETTERS.has(c.letter)
       ? { ok: true, upper: mm(fd), lower: mm(fd - it), provisional: true }
       : { ok: true, upper: mm(fd + it), lower: mm(fd), provisional: true };
@@ -406,11 +449,11 @@ export function fitDeviations(fitClass: string, size: number): FitDeviationResul
   // Holes A–H mirror the shaft's upper deviation (EI = −es).
   if (ES_LETTERS.has(c.letter)) {
     const es = shaftFd(c.letter, size, c.grade);
-    if (es === undefined) return tabulated();
+    if (es === undefined) return none();
     return { ok: true, upper: mm(-es + it), lower: mm(-es), provisional: true };
   }
   const es = holeEs(c, size, D);
-  if (es === undefined) return tabulated();
+  if (es === undefined) return none();
   return { ok: true, upper: mm(es), lower: mm(es - it), provisional: true };
 }
 
