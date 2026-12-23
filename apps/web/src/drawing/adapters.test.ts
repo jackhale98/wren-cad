@@ -7,7 +7,7 @@ import type {
 } from '@wren-cad/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import { attentionRows, valueText } from './adapters';
-import { drawingKernelOver } from './kernel';
+import { createDrawingKernel, drawingKernelOver } from './kernel';
 import type { Built } from './pipeline';
 
 const dim = (kind: Annotation['kind'], extra: object = {}) =>
@@ -156,6 +156,31 @@ describe('the drawing kernel wrapper', () => {
     expect(sent[0]).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(sent[0]?.buffer).not.toBe(own.brep.buffer);
     expect(own.brep.byteLength).toBe(4);
+  });
+
+  it('a lost worker answers what is in flight, and the next request gets a new one', async () => {
+    // A worker that never answers, as one that is gone or whose script did not load.
+    const workers: (EventTarget & { terminate(): void })[] = [];
+    const spawn = () => {
+      const w = Object.assign(new EventTarget(), { postMessage: vi.fn(), terminate: vi.fn() });
+      workers.push(w);
+      return w as unknown as Worker;
+    };
+    const k = createDrawingKernel(spawn);
+    const a = k.project(shape, request());
+    const b = k.project(shape, request({ hidden: true }));
+    workers[0]?.dispatchEvent(new Event('error'));
+    for (const r of [await a, await b])
+      expect(r).toMatchObject({ ok: false, error: { message: 'The drawing kernel stopped.' } });
+    expect(workers[0]?.terminate).toHaveBeenCalled();
+
+    const c = k.project(shape, request());
+    expect(workers).toHaveLength(2);
+    k.dispose();
+    expect(await c).toMatchObject({ ok: false });
+    expect(workers[1]?.terminate).toHaveBeenCalled();
+    expect(await k.project(shape, request())).toMatchObject({ ok: false });
+    expect(workers).toHaveLength(2);
   });
 
   it('loads the shape again when the worker has dropped it, and gives up on a refused load', async () => {

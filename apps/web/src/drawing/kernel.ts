@@ -38,8 +38,29 @@ export function drawingKernelOver(
     dispose(): void;
     /** Hand a copy of the BREP's buffer to the worker instead of cloning it through the channel. */
     transfer?: boolean;
+    /** Called once with what to call when the worker is gone: a lost worker never answers. */
+    onLost?(lose: (error: KernelError) => void): void;
   },
 ): DrawingKernel {
+  let lost: KernelError | null = null;
+  const waiting = new Set<(error: KernelError) => void>();
+  options.onLost?.((error) => {
+    lost ??= error;
+    for (const f of [...waiting]) f(error);
+    waiting.clear();
+  });
+  /** The worker's answer, or the reason there will be none. */
+  const answer = <T extends { ok: boolean }>(
+    ask: () => Promise<T>,
+  ): Promise<T | { ok: false; error: KernelError }> =>
+    new Promise((resolve, reject) => {
+      if (lost) return resolve({ ok: false, error: lost });
+      const none = (error: KernelError) => resolve({ ok: false, error });
+      waiting.add(none);
+      ask()
+        .then(resolve, reject)
+        .finally(() => waiting.delete(none));
+    });
   const loaded = new Set<string>();
   const loading = new Map<string, Promise<{ ok: true } | { ok: false; error: KernelError }>>();
   const cache = new Map<string, ViewProjection>();
@@ -52,7 +73,7 @@ export function drawingKernelOver(
         const copy = { ...shape, brep: shape.brep.slice() };
         arg = transfer(copy, [copy.brep.buffer as ArrayBuffer]);
       }
-      p = api.loadShape(arg).then((r) => {
+      p = answer(() => api.loadShape(arg)).then((r) => {
         if (r.ok) loaded.add(shape.key);
         loading.delete(shape.key);
         return r;
@@ -74,13 +95,13 @@ export function drawingKernelOver(
       if (hit) return { ok: true, value: hit };
       const l = await load(shape);
       if (!l.ok) return l;
-      let r = await api.project(request);
+      let r = await answer(() => api.project(request));
       if (!r.ok && r.error.code === 'INVALID_HANDLE') {
         // The worker evicted the shape (its LRU is small): load it again, once.
         loaded.delete(shape.key);
         const again = await load(shape);
         if (!again.ok) return again;
-        r = await api.project(request);
+        r = await answer(() => api.project(request));
       }
       if (r.ok) {
         cache.set(key, r.value);
@@ -95,12 +116,52 @@ export function drawingKernelOver(
   };
 }
 
-/** The drawing worker. Its Wasm loads on the first call, not when it is created. */
-export function createDrawingKernel(): DrawingKernel {
-  const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-    type: 'module',
-    name: 'wren-drawing',
-  });
-  const api = wrap<DrawingKernelApi>(worker) as Remote<DrawingKernelApi>;
-  return drawingKernelOver(api, { transfer: true, dispose: () => worker.terminate() });
+const spawnDrawingWorker = (): Worker =>
+  new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'wren-drawing' });
+
+/**
+ * The drawing worker. Its Wasm loads on the first call, not when it is created. When the worker is
+ * lost (its script does not load, it crashes) the requests in flight fail with a message, and the
+ * next one starts a new worker.
+ */
+export function createDrawingKernel(spawn: () => Worker = spawnDrawingWorker): DrawingKernel {
+  let disposed = false;
+  let current: DrawingKernel | null = null;
+  const open = (): DrawingKernel => {
+    const worker = spawn();
+    const api = wrap<DrawingKernelApi>(worker) as Remote<DrawingKernelApi>;
+    let lose: (error: KernelError) => void = () => {};
+    const stop = (message: string, detail?: string) => {
+      worker.terminate();
+      if (current === kernel) current = null;
+      lose({ code: 'INTERNAL', message, ...(detail ? { detail } : {}) });
+    };
+    const kernel = drawingKernelOver(api, {
+      transfer: true,
+      onLost: (f) => {
+        lose = f;
+      },
+      dispose: () => stop('The drawing was closed.'),
+    });
+    worker.addEventListener('error', (e) => stop('The drawing kernel stopped.', e.message));
+    worker.addEventListener('messageerror', () =>
+      stop('The drawing kernel sent an unreadable answer.'),
+    );
+    return kernel;
+  };
+  current = open();
+  return {
+    project(shape, request) {
+      if (disposed) {
+        const error: KernelError = { code: 'INTERNAL', message: 'The drawing was closed.' };
+        return Promise.resolve({ ok: false, error });
+      }
+      current ??= open();
+      return current.project(shape, request);
+    },
+    dispose() {
+      disposed = true;
+      current?.dispose();
+    },
+  };
 }

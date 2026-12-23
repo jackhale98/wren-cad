@@ -3861,6 +3861,9 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
 - **Text** the font lacks is replaced by the closest characters in every renderer; what has none is listed
   before export. Inspector texts are stored on Enter or on leaving the field.
 - **Fit.** The sheet fits clear of the zoom control and follows its box until the user pans or zooms.
+- **A lost drawing worker is an answer.** A worker that crashes or whose script does not load never replies, and
+  builds run one at a time, so the sheet stayed at "Refining edges…" and an export waited for good. Requests in
+  flight now fail with a message on the sheet, and the next request starts a new worker.
 
 ## ADR-107: ISO 286 values are the standard's, step by step (2026-12-22, lead)
 
