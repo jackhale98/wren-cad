@@ -34,6 +34,7 @@ const EX = '01JREXTRUDE000000000000001';
 const BOX = '01JRBOX0000000000000000001';
 const CUT = '01JRBOX0000000000000000002';
 const HO = '01JRHOLE000000000000000001';
+const FI = '01JRFILLET0000000000000001';
 const PI = Math.PI;
 
 /** The plane z = c + x. */
@@ -341,6 +342,75 @@ for (const { variant } of VARIANTS) {
           holeInputs(body.shape, at, { '/diameter': 10, '/end/depth': 5 }),
         );
         relClose(ss.mass(r.shape).volume, 16_000 + 7_200 - PI * 25 * 5, 1e-7);
+      });
+
+      /** A 40 × 40 × 10 plate with a wall from x = 22 and an R2 fillet between: its foot is at x = 20. */
+      const filleted = (ss: Session) => {
+        const plate = ss.exec(boxFeature(BOX), boxValues(40, 40, 10));
+        const body = ss.exec(boxFeature(CUT, frameAt([22, 0, 10]), 'add'), {
+          ...boxValues(18, 40, 10),
+          target: plate.shape,
+        });
+        const edge = names(body, 'edge').find(
+          (n) => n.includes(`F${BOX}:face.zmax`) && n.includes(`F${CUT}:face.xmin`),
+        );
+        if (!edge) throw new Error(names(body, 'edge').join('\n'));
+        return ss.exec(
+          {
+            id: FI,
+            type: 'fillet',
+            name: 'Fillet',
+            suppressed: false,
+            edges: [{ name: edge, kind: 'edge' }],
+            radius: '2',
+          } as unknown as Feature,
+          {
+            target: body.shape,
+            values: { '/radius': 2 },
+            refs: {
+              '/edges/0': { shape: body.shape, kind: 'edge', index: indexOf(body, edge, 'edge') },
+            },
+          },
+        );
+      };
+
+      it.each(['simple', 'counterbore'])('%s: no lip of a fillet is left over the rim', (kind) => {
+        const ss = session();
+        const body = filleted(ss);
+        const before = ss.mass(body.shape);
+        const at = [down(15.5, 20, 10)]; // the rim, 5 mm out, is 0.5 mm under the fillet
+        const cbore = kind === 'counterbore';
+        const r = ss.exec(
+          hole(at, { kind }),
+          holeInputs(body.shape, at, {
+            '/diameter': cbore ? 6 : 10,
+            '/end/depth': 5,
+            ...(cbore ? { '/counterbore/diameter': 10, '/counterbore/depth': 2 } : {}),
+          }),
+        );
+        // What the fillet has over the hole: up to 0.064 mm high.
+        let lip = 0;
+        const n = 20_000;
+        for (let i = 0; i < n; i++) {
+          const x = 20 + (0.5 * (i + 0.5)) / n;
+          lip +=
+            2 * Math.sqrt(25 - (x - 15.5) ** 2) * (2 - Math.sqrt(4 - (x - 20) ** 2)) * (0.5 / n);
+        }
+        const drilled = cbore ? PI * (25 * 2 + 9 * 3) : PI * 25 * 5;
+        const after = ss.mass(r.shape);
+        expect(before.volume - after.volume).toBeCloseTo(drilled + lip, 5);
+        expect(after.faceCount).toBe(before.faceCount + (cbore ? 4 : 2));
+      });
+
+      it('a rim that goes past the fillet leaves the wall behind it whole', () => {
+        const ss = session();
+        const body = filleted(ss);
+        const at = [down(18, 20, 10)]; // the rim is at x = 23, the wall at x = 22
+        const r = ss.exec(
+          hole(at),
+          holeInputs(body.shape, at, { '/diameter': 10, '/end/depth': 5 }),
+        );
+        relClose(ss.mass(r.shape).volume, ss.mass(body.shape).volume - PI * 25 * 5, 1e-7);
       });
 
       it('the tool that patterns copy stops short of the ceiling too', () => {

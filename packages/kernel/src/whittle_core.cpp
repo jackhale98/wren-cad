@@ -82,6 +82,7 @@
 #include <NCollection_Array1.hxx>
 #include <Geom_Ellipse.hxx>
 #include <Geom_Line.hxx>
+#include <IntCurveSurface_TransitionOnCurve.hxx>
 #include <IntCurvesFace_ShapeIntersector.hxx>
 #include <Geom_Plane.hxx>
 #include <IFSelect_ReturnStatus.hxx>

@@ -281,7 +281,8 @@ std::string execCopies(const std::string& type, const Json& feature, const Json&
 // Hole wizard
 //
 // Each hole is a revolved profile in its frame (origin on the face, z into the material). On a flat
-// face it starts exactly there, so nothing above the face is touched (a slot's ceiling, a boss).
+// face it starts exactly there, so nothing above the face is touched (a slot's ceiling, a boss),
+// except the thin end of a fillet that runs onto the face inside the rim (filletToeClearance).
 // Elsewhere it extends above the origin to clear the rim, but never as far as the next material up
 // (holeClearance). Named roles:
 // F…:hole(<P>):wall, :bottom (flat blind end), :tip (drill point), :cbore.wall, :cbore.floor,
@@ -298,9 +299,79 @@ struct HoleSpec {
   double csinkAngle = 0;
 };
 
+// How far above a flat entry face the drill must start to clear the fillets that run onto the face
+// inside the hole's rim: starting on the face would leave the thin end of such a fillet hanging over
+// the hole. `entry`: the indices of the coplanar faces the hole starts on. 0 when nothing of the kind
+// is there, and also when the rim goes past a fillet and under what it leads to (a wall, a boss):
+// that is not the hole's to cut.
+double filletToeClearance(const TopoDS_Shape& target, const Topo& topo, const std::vector<int>& entry,
+                          const gp_Ax2& frame, double radius) {
+  const gp_Pnt o = frame.Location();
+  const gp_Dir out = frame.Direction().Reversed();
+  const TopoDS_Vertex centre = BRepBuilderAPI_MakeVertex(o);
+  ShapeListMap edgeFaces;
+  ShapeMap toes;
+  std::vector<gp_Dir> towards;  // directions in the face where a fillet starts nearest to the centre
+  for (int fi : entry) {
+    const TopoDS_Face& f = TopoDS::Face(topo.faces(fi));
+    for (TopExp_Explorer ex(f, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
+      if (BRep_Tool::Degenerated(e)) continue;
+      Bnd_Box box;
+      BRepBndLib::Add(e, box);
+      box.Enlarge(radius);
+      if (box.IsOut(o)) continue;
+      BRepExtrema_DistShapeShape near(centre, e);
+      if (!near.IsDone() || near.NbSolution() < 1 || near.Value() >= radius) continue;
+      if (edgeFaces.IsEmpty()) TopExp::MapShapesAndAncestors(target, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+      const ShapeList* faces = edgeFaces.Seek(e);
+      if (faces == nullptr) continue;
+      for (const TopoDS_Shape& g : *faces) {
+        gp_Pln plane;
+        gp_Dir n;
+        if (g.IsSame(f) || planeOf(TopoDS::Face(g), plane, n)) continue;
+        if (BRepLib::ContinuityOfFaces(e, f, TopoDS::Face(g), 1e-3) < GeomAbs_G1) continue;
+        toes.Add(g);
+        for (int i = 1; i <= near.NbSolution(); ++i) {
+          const gp_Vec v(o, near.PointOnShape2(i));
+          if (v.Magnitude() > 1e-6) towards.push_back(gp_Dir(v));
+        }
+      }
+    }
+  }
+  if (toes.IsEmpty()) return 0;
+  constexpr int kAround = 32;
+  for (int i = 0; i < kAround; ++i) {
+    const double t = 2 * kPi * i / kAround;
+    towards.push_back(gp_Dir(gp_Vec(frame.XDirection()) * std::cos(t) + gp_Vec(frame.YDirection()) * std::sin(t)));
+  }
+  // Look up from the rim: the first thing met is the top of what covers it there.
+  IntCurvesFace_ShapeIntersector up;
+  up.Load(target, 1e-7);
+  const double far = 4 * radius + 2;
+  double toe = 0;       // the highest a fillet gets over the hole
+  double other = far;   // the lowest anything else is
+  for (const gp_Dir& d : towards) {
+    up.Perform(gp_Lin(o.Translated(gp_Vec(d) * radius), out), 1e-7, far);
+    int first = 0;
+    for (int i = 1; i <= up.NbPnt(); ++i) {
+      if (first == 0 || up.WParameter(i) < up.WParameter(first)) first = i;
+    }
+    if (first == 0) continue;
+    const bool covered = up.Transition(first) == IntCurveSurface_Out;
+    if (covered && !toes.Contains(up.Face(first))) return 0;
+    if (covered) toe = std::max(toe, up.WParameter(first));
+    for (int i = 1; i <= up.NbPnt(); ++i) {
+      if (!(covered && i == first)) other = std::min(other, up.WParameter(i));
+    }
+  }
+  if (toe <= 0) return 0;
+  return toe < other ? std::min(2 * toe + 0.01, (toe + other) / 2) : 0;
+}
+
 // How far above its origin the drill may start without cutting anything that is not the hole's rim:
-// 0 on a flat face square to the drill; otherwise the full extension, or half the way to the next
-// material above. `forCopies`: the tool a mirror or pattern places elsewhere, where the face may be
+// on a flat face square to the drill only what clears a fillet's end; otherwise the full extension,
+// or half the way to the next material above. `forCopies`: the tool a mirror or pattern places elsewhere, where the face may be
 // a little higher, so it keeps an extension that only the material above the source hole limits.
 // Without a target nothing is known and the extension is the full one.
 double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecord* target, bool forCopies) {
@@ -310,6 +381,7 @@ double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecor
   const gp_Pnt o = frame.Location();
   const gp_Dir into = frame.Direction();
   const Topo& topo = target->topo();
+  std::vector<int> entry;
   for (int i = 1; i <= topo.faces.Extent() && !forCopies; ++i) {
     const TopoDS_Face face = TopoDS::Face(topo.faces(i));
     gp_Pln plane;
@@ -319,8 +391,9 @@ double holeClearance(const HoleSpec& spec, const gp_Ax2& frame, const ShapeRecor
     Bnd_Box box;  // the point may sit in an existing hole of the face: its box, not its inside
     BRepBndLib::Add(face, box);
     box.Enlarge(1e-6);
-    if (!box.IsOut(o)) return 0;
+    if (!box.IsOut(o)) entry.push_back(i);
   }
+  if (!entry.empty()) return filletToeClearance(target->shape, topo, entry, frame, widest);
   IntCurvesFace_ShapeIntersector up;
   up.Load(target->shape, 1e-7);
   up.Perform(gp_Lin(o, into.Reversed()), 1e-5, full * 2);

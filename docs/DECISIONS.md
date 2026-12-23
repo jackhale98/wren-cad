@@ -3802,7 +3802,9 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
 - **Holes.** On a flat face square to the drill the tool starts exactly at the face. Elsewhere it starts up to
   `max(1, 2r)` above it, but never more than half the way to the next material, so a slot's ceiling or a boss
   beside the hole is not cut. The tool that a mirror or pattern repeats keeps that extension, because the
-  copy's face may be higher.
+  copy's face may be higher. Where a fillet runs onto the entry face inside the hole's rim, the tool starts just
+  above the fillet's height there: starting at the face would leave its thin end (a few µm) hanging over the
+  hole. A rim that goes past the fillet and under the wall behind it still starts at the face.
 - **Extrude "up to"** is measured from the profile, not from the sketch's origin; regions in different planes
   each get their own distance. A tilted target behind the whole profile, and a parallel one behind any of its
   regions, is an error; so is a plane the extrude runs along (it would need an endless prism).
