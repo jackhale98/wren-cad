@@ -272,7 +272,10 @@ export interface DiffSubject {
     | 'placement'
     | 'drawingTable'
     | 'sheetNote'
-    | 'markup';
+    | 'markup'
+    // M6
+    | 'instance'
+    | 'mate';
   id?: Id;
   partId?: Id;
   /** For sketch entities and constraints: the sketch feature. */
@@ -281,6 +284,8 @@ export interface DiffSubject {
   drawingId?: Id;
   /** For features: its type, so the UI can show the feature's icon. */
   featureType?: FeatureType;
+  /** For instances and mates: the assembly. */
+  assemblyId?: Id;
   /** Display name at the time of the change: "Fillet 3", "width", "Line 2 in Sketch 1". */
   label: string;
 }

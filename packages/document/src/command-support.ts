@@ -22,7 +22,14 @@ export function usedIds(doc: WrenDoc): Set<string> {
     for (const c of p.configurations ?? []) ids.add(c.id);
     for (const a of p.annotations ?? []) ids.add(a.id);
   }
-  for (const a of doc.assemblies) ids.add(a.id);
+  for (const a of doc.assemblies) {
+    ids.add(a.id);
+    const views = a.explodedViews ?? [];
+    for (const l of [a.instances, a.mates, a.folders, a.configurations, a.annotations, views]) {
+      for (const x of l ?? []) ids.add(x.id);
+    }
+    for (const v of views) for (const s of v.steps) ids.add(s.id);
+  }
   for (const d of doc.drawings) {
     ids.add(d.id);
     for (const s of d.sheets) ids.add(s.id);

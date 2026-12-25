@@ -1517,6 +1517,13 @@
         "name": {
           "description": "Persistent name, e.g. `\"F3:side(S1:e7)\"`. See `naming.ts`.",
           "type": "string"
+        },
+        "path": {
+          "description": "M6: the instances from the owning assembly down to the part `name` belongs to, outermost first. Only on refs an assembly owns (mates, its annotations). Never empty.",
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
         }
       },
       "required": [

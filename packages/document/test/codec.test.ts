@@ -157,6 +157,7 @@ describe('project folder', () => {
       'parts/bracket-2.part.json',
       'drawings/bracket-drawing.drawing.json',
       'assemblies/asm.assembly.json',
+      'assemblies/pair.assembly.json',
     ]);
     const manifest = JSON.parse(text(files, MANIFEST_FILE));
     expect(manifest).toMatchObject({
@@ -311,7 +312,20 @@ describe('project folder', () => {
     const future = new Map(files);
     m.schemaVersion = 99;
     future.set(MANIFEST_FILE, strToU8(JSON.stringify(m)));
-    expect(() => fromFiles(future)).toThrow(/understands up to version 4/);
+    expect(() => fromFiles(future)).toThrow(/understands up to version 5/);
+  });
+});
+
+describe('the version a file says it is', () => {
+  const versionOf = (doc: WrenDoc): number =>
+    JSON.parse(text(toFiles(doc), MANIFEST_FILE)).schemaVersion;
+
+  it('is 4 until the project has an assembly, so older copies of Wren still open it', () => {
+    const doc = { ...sampleDoc(), assemblies: [] };
+    expect(doc.schemaVersion).toBe(5);
+    expect(versionOf(doc)).toBe(4);
+    expect(fromFiles(toFiles(doc))).toEqual(doc);
+    expect(versionOf(sampleDoc())).toBe(5);
   });
 });
 

@@ -49,6 +49,9 @@
  *    with a note. Markup is an append-mostly set. Afterwards `normalizeDrawings` restores the
  *    drawing invariants, overrides of removed annotations are dropped, and the report notes what
  *    went, duplicate placements, datum letters and promotions.
+ *  - M6 (ADR-108): an assembly's instances, mates, folders, configurations and exploded views merge
+ *    by id; a placement and a side of a mate merge whole. What one side needs and the other deleted
+ *    (an instance's part, a mate's instance) stays, needs attention, and is in the notes.
  */
 
 import type {
@@ -64,8 +67,9 @@ import type {
   Part,
   WrenDoc,
 } from '@wren-cad/contracts';
-import { normalizeFolders, validateDoc } from '@wren-cad/document';
+import { normalizeAssemblies, normalizeFolders, validateDoc } from '@wren-cad/document';
 import { normalizeDrawings, registerDrawingSupport } from '@wren-cad/document/drawing';
+import { type AssemblyMergeNote, assemblyValueText, finishAssemblies } from './assembly-merge';
 import {
   type ConfigurationNote,
   configurationValueText,
@@ -106,6 +110,7 @@ import {
   fromPointer,
   type Identified,
   idsOf,
+  isAssemblyRecordPath,
   isAtomicObject,
   isCollectionPath,
   isObj,
@@ -133,7 +138,7 @@ export interface FolderMergeNote {
  * folder kept whole (M3.6), or a configuration rule (M3.7): "Overrides of Fillet 3 in Long were
  * removed with the feature".
  */
-export type MergeNote = FolderMergeNote | ConfigurationNote | DrawingMergeNote;
+export type MergeNote = FolderMergeNote | ConfigurationNote | DrawingMergeNote | AssemblyMergeNote;
 
 /**
  * A conflict from `StructuralMerger`. `text` (configuration values, M3.7) holds each side's value
@@ -230,7 +235,9 @@ class MergeRun {
     const normalized = this.normalizeDrawings(doc);
     doc = normalized.doc;
     this.notes.push(...sheetNotes, ...drawingMergeNotes(doc, this.sides, normalized.notes));
-    return doc;
+    const finished = finishAssemblies(doc, this.sides);
+    this.notes.push(...finished.notes);
+    return finished.doc;
   }
 
   /**
@@ -305,6 +312,14 @@ class MergeRun {
       }
       if (Object.keys(text).length > 0) c.text = text;
     }
+    if (segs[0] === 'assemblies') {
+      const text: NonNullable<StructuralMergeConflict['text']> = {};
+      for (const side of ['base', 'ours', 'theirs'] as const) {
+        const t = assemblyValueText(segs, values[side], docs);
+        if (t !== undefined) text[side] = t;
+      }
+      if (Object.keys(text).length > 0) c.text = text;
+    }
     if (owner !== undefined) {
       const kept = owner.deletedBy === 'ours' ? 'theirs' : 'ours';
       c.text = { [kept]: keptText(owner), [owner.deletedBy]: 'deleted' };
@@ -349,7 +364,8 @@ class MergeRun {
     }
     if (isVisibilityPath(segs)) return this.visibility(segs, b, o, t);
     const objOrNone = (v: unknown) => v === undefined || isObj(v);
-    if (isConfigRecordPath(segs) && objOrNone(b) && objOrNone(o) && objOrNone(t)) {
+    const record = isConfigRecordPath(segs) || isAssemblyRecordPath(segs);
+    if (record && objOrNone(b) && objOrNone(o) && objOrNone(t)) {
       return this.record(segs, b as Obj | undefined, o as Obj | undefined, t as Obj | undefined);
     }
     if (equal(o, t)) return o;
@@ -773,7 +789,7 @@ function setAt(doc: Obj, segs: Segs, value: unknown): void {
     if (node === undefined && isObj(parent) && value !== undefined) {
       const at = segs.slice(0, i + 1);
       if (isCollectionPath(at)) parent[seg] = node = [];
-      else if (isConfigRecordPath(at)) parent[seg] = node = {};
+      else if (isConfigRecordPath(at) || isAssemblyRecordPath(at)) parent[seg] = node = {};
     }
     if (node === undefined) return; // the parent is gone: nothing to set
   }
@@ -856,7 +872,7 @@ function resolveByPath(
       else if (part.folders.length > 0) delete part.folders;
     }
   }
-  return normalizeDrawings(doc as unknown as WrenDoc).doc;
+  return normalizeAssemblies(normalizeDrawings(doc as unknown as WrenDoc).doc);
 }
 
 /** Part annotations are a set kept sorted by id (ADR-090 decision 1). */

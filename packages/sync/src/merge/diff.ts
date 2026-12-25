@@ -15,6 +15,7 @@
  */
 
 import type {
+  Assembly,
   DiffChange,
   DiffSubject,
   DocDiffer,
@@ -36,8 +37,26 @@ import { configurationChanges } from './configuration-diff';
 import { annotationChanges, drawingChanges } from './drawing-diff';
 import { visibilityOf } from './folders';
 import { featureDims, formatValue, listText, plural, type Units } from './format';
-import { constraintText, fieldLabel, subjectAt, visibilityText } from './labels';
-import { barIdOf, byId, equal, idsOf, isAtomicObject, isObj, type Segs, toPointer } from './tree';
+import {
+  assemblyFieldLabel,
+  assemblyItemNoun,
+  constraintText,
+  fieldLabel,
+  subjectAt,
+  visibilityText,
+} from './labels';
+import {
+  barIdOf,
+  byId,
+  equal,
+  fromPointer,
+  idsOf,
+  isAtomicObject,
+  isObj,
+  isUnorderedCollectionPath,
+  type Segs,
+  toPointer,
+} from './tree';
 
 /** Ids of `after` that changed place relative to the others (complement of a longest kept run). */
 export function movedIds(before: readonly string[], after: readonly string[]): Set<string> {
@@ -126,6 +145,23 @@ function fieldText(fc: FieldChange, units: Units, dims?: Map<string, NamedDimens
   return `${fc.label} changed`;
 }
 
+type Named = { id: string; name: string };
+
+const ASSEMBLY_COLLECTIONS = [
+  'instances',
+  'mates',
+  'folders',
+  'configurations',
+  'explodedViews',
+  'annotations',
+] as const;
+const NAME_ONLY: ReadonlySet<string> = new Set(['id', 'name']);
+const ASSEMBLY_OWN_FIELDS: ReadonlySet<string> = new Set([...NAME_ONLY, ...ASSEMBLY_COLLECTIONS]);
+const OFFSET_DIMS = new Map<string, NamedDimension>([
+  ['/offset/distance', 'length'],
+  ['/offset/angle', 'angle'],
+]);
+
 class DiffRun {
   readonly out: DiffChange[] = [];
   constructor(
@@ -146,7 +182,7 @@ class DiffRun {
     this.params();
     this.parts();
     this.drawings();
-    this.simple('assemblies', 'assembly');
+    this.assemblies();
     return this.out;
   }
 
@@ -655,6 +691,88 @@ class DiffRun {
       for (const c of drawingChanges(before, after, old, d)) this.push(c);
       const m = moved.get(d.id);
       if (m) this.push(m);
+    }
+  }
+
+  /** Assemblies: added, removed, renamed, and what changed inside each. */
+  private assemblies(): void {
+    this.simple('assemblies', 'assembly');
+    const { before, after } = this;
+    const bm = byId(before.assemblies);
+    for (const a of after.assemblies) {
+      const old = bm.get(a.id) as Assembly | undefined;
+      if (!old) continue;
+      const root = ['assemblies', a.id];
+      this.assemblyFields(root, a.name, old, a, ASSEMBLY_OWN_FIELDS);
+      for (const coll of ASSEMBLY_COLLECTIONS) this.assemblyItems([...root, coll], old, a, coll);
+    }
+  }
+
+  /** One `modified` line for the fields of `after` (not `skip`) that differ from `before`. */
+  private assemblyFields(
+    segs: Segs,
+    name: string,
+    before: unknown,
+    after: unknown,
+    skip: ReadonlySet<string>,
+  ): void {
+    const fs: FieldChange[] = [];
+    fields(segs, [], before, after, skip, fs);
+    if (fs.length === 0) return;
+    const text = new Set<string>();
+    for (const fc of fs) {
+      const rel = fromPointer(fc.path);
+      fc.label = assemblyFieldLabel(rel);
+      // Ids, references and placements say nothing to a reader.
+      const plain = ['color', 'fixed', 'flip', 'hidden', 'offset', 'suppressed', 'type'];
+      const say = plain.includes(rel[0] as string) || rel[0] === 'properties';
+      text.add(say ? fieldText(fc, this.after.units, OFFSET_DIMS) : `${fc.label} changed`);
+    }
+    this.push({
+      kind: 'modified',
+      subject: this.subject(segs),
+      fields: fs,
+      summary: `${name}: ${[...text].join('; ')}`,
+    });
+  }
+
+  private assemblyItems(
+    segs: Segs,
+    before: Assembly,
+    after: Assembly,
+    coll: (typeof ASSEMBLY_COLLECTIONS)[number],
+  ): void {
+    type Item = { id: string; name?: string };
+    const [bl, al] = [(before[coll] ?? []) as Item[], (after[coll] ?? []) as Item[]];
+    const [bm, am] = [byId(bl), byId(al)];
+    const noun = assemblyItemNoun(coll) ?? coll;
+    const label = (x: Item) => x.name ?? noun;
+    for (const x of al) {
+      const old = bm.get(x.id) as Item | undefined;
+      const at = [...segs, x.id];
+      if (!old) {
+        const summary = `Added ${x.name === undefined ? '' : `${noun} `}${label(x)} to ${after.name}`;
+        this.push({ kind: 'added', subject: this.subject(at), summary });
+        continue;
+      }
+      if (old.name !== x.name) {
+        this.push({
+          kind: 'renamed',
+          subject: this.subject(at),
+          fields: [{ path: '/name', label: 'name', before: old.name, after: x.name }],
+          summary: `Renamed ${noun} ${label(old)} → ${label(x)}`,
+        });
+      }
+      this.assemblyFields(at, label(x), old, x, NAME_ONLY);
+    }
+    for (const x of bl) {
+      if (am.has(x.id)) continue;
+      const summary = `Removed ${x.name === undefined ? '' : `${noun} `}${label(x)} from ${after.name}`;
+      this.push({ kind: 'removed', subject: this.subject([...segs, x.id], true), summary });
+    }
+    if (isUnorderedCollectionPath(segs)) return;
+    for (const c of this.moves(segs, bl as Named[], al as Named[], (x) => x.name).values()) {
+      this.push(c);
     }
   }
 

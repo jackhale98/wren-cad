@@ -1,13 +1,16 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `82656ff` on wren-cad.app and github.io (released 2026-11-24; both deploys of that
-run succeeded). Work happens on a `claude/**` session
+Live: main `aaf9ada` on wren-cad.app and github.io (released 2026-12-25 with the audit round; both
+deploys succeeded and both sites answer). Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
 
 ## 0. Status
 
+- Phase 3 (assemblies) has started, on `claude/elegant-euler-9z26fk`, not on main. **6.0 and the document half
+  of 6.1 are done** (ADR-108): contract, schema 5 with a migration from 4, validation, 16 commands with
+  undo, expressions, merge, compare. Nothing in the app shows an assembly yet. Next: 6.1b, then 6.1c.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:
@@ -287,10 +290,13 @@ Playwright and the real-kernel regen tests all run here. CI cancels the other E2
 first failure (`fail-fast: true`), so a local run is the quickest way to see every failure.
 
 **Phase 3 — assemblies (M6), each slice released behind the preview setting.**
-- 6.0 Contracts: `Assembly`, instances, mates, instance paths, the part cache record, assembly
-  configurations, annotation owner. File format section and migration. The same revision takes
-  the Phase 1 leftovers (§0): the four PMI and modeling additions and the datum-target kind.
-- 6.1 Document model and file format; per-part-version cache.
+- 6.0 Contracts. **Done** (ADR-108), without the part cache record, which lands with 6.1c, and without the
+  Phase 1 leftovers (§0), which land with what uses them (datum targets: Phase 4).
+- 6.1a Document model, file format, merge and compare. **Done.**
+- 6.1b Several parts in one project (PLAN §2.3 "multi-part documents"; missing from this list until
+  2026-12-25). The app edits `doc.parts[0]` in about 40 places, so an assembly would have one part to
+  place: an active part, and add, rename, duplicate, remove and switch parts in the tree.
+- 6.1c Per-part-version cache with the frames mates need (measure the size on the NIST models first).
 - 6.2 Viewport: instanced drawing, picking that returns the instance path.
 - 6.3 Insert, move, fasten; assembly tree. First usable slice.
 - 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF.

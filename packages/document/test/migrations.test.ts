@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { WrenDoc } from '@wren-cad/contracts';
+import { SCHEMA_VERSION, type WrenDoc } from '@wren-cad/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   createDocumentStore,
@@ -13,8 +13,28 @@ import { KNOWN_FEATURE_TYPES } from '../src/features';
 import { id, req, sampleDoc } from './fixtures';
 
 describe('migration framework', () => {
-  it('has no steps before 1.0 (ADR-090 amendment)', () => {
-    expect(MIGRATIONS).toEqual([]);
+  it('converts from version 4 on, one step per version', () => {
+    expect(MIGRATIONS.map((m) => [m.from, m.to])).toEqual([[4, 5]]);
+    expect(MIGRATIONS.at(-1)?.to).toBe(SCHEMA_VERSION);
+  });
+
+  it('4 → 5: a project opens with nothing changed but the version', () => {
+    const doc = { ...sampleDoc(), assemblies: [] };
+    const r = migrateDoc({ ...doc, schemaVersion: 4 });
+    expect(r.ok && r.applied).toEqual([5]);
+    expect(r.ok && r.doc).toEqual(doc);
+  });
+
+  it('4 → 5: an assembly that was only a name becomes an empty one', () => {
+    const r = migrateDoc({
+      ...newDoc(),
+      schemaVersion: 4,
+      assemblies: [{ id: id(6), name: 'Asm' }],
+    });
+    expect(r.ok && r.doc.assemblies).toEqual([
+      { id: id(6), name: 'Asm', instances: [], mates: [] },
+    ]);
+    expect(migrateDoc({ ...newDoc(), schemaVersion: 4, assemblies: ['x'] }).ok).toBe(false);
   });
 
   it('a current document passes through unchanged (no-op) and is copied', () => {
@@ -36,7 +56,7 @@ describe('migration framework', () => {
     }
   });
 
-  it('chains steps from a registry (what the first post-1.0 bump looks like)', () => {
+  it('chains steps from a registry', () => {
     const v4to5: Migration = {
       from: 4,
       to: 5,
@@ -58,11 +78,14 @@ describe('migration framework', () => {
         return d;
       },
     };
-    const r = migrateDoc(newDoc({ name: 'hello' }), {
-      migrations: [v4to5, v5to6],
-      target: 6,
-      validate: false,
-    });
+    const r = migrateDoc(
+      { ...newDoc({ name: 'hello' }), schemaVersion: 4 },
+      {
+        migrations: [v4to5, v5to6],
+        target: 6,
+        validate: false,
+      },
+    );
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.applied).toEqual([5, 6]);
@@ -80,11 +103,14 @@ describe('migration framework', () => {
         throw new Error('kaboom');
       },
     };
-    const failing = migrateDoc(newDoc(), { migrations: [boom], target: 5 });
+    const failing = migrateDoc(
+      { ...newDoc(), schemaVersion: 4 },
+      { migrations: [boom], target: 5 },
+    );
     expect(failing).toEqual({ ok: false, error: 'Migration 4→5 failed: kaboom' });
     const newer = migrateDoc({ ...newDoc(), schemaVersion: 7 });
     expect(newer.ok).toBe(false);
-    expect(!newer.ok && newer.error).toMatch(/version 7.*up to version 4/);
+    expect(!newer.ok && newer.error).toMatch(/version 7.*up to version 5/);
     expect(migrateDoc({ schemaVersion: -1 }).ok).toBe(false);
     expect(migrateDoc({ schemaVersion: 1.5 }).ok).toBe(false);
     expect(migrateDoc([]).ok).toBe(false);

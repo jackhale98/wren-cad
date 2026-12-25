@@ -125,6 +125,27 @@ function everything(): WrenDoc {
     if (v.kind === 'base') v.rotation = E;
   }
   doc.drawings = [drawing as Drawing];
+  const offset = { distance: E, angle: E };
+  const on = { ref: face };
+  doc.assemblies = [
+    {
+      id: id(600),
+      name: 'Asm',
+      instances: [],
+      mates: [{ id: id(601), name: 'M', type: 'fasten', a: on, b: on, offset }],
+      configurations: [{ id: id(602), name: 'Long', mates: { [id(601)]: { offset } } }],
+      explodedViews: [
+        {
+          id: id(603),
+          name: 'V',
+          steps: [{ id: id(604), instances: [], direction: [0, 0, 1], distance: E }],
+        },
+      ],
+      annotations: [
+        { ...(structuredClone(ANNOTATIONS[0]) as Annotation), id: id(605) } as Annotation,
+      ],
+    },
+  ];
   part.configurations = [
     {
       id: id(700),
@@ -205,13 +226,16 @@ const WHERE: Record<string, string> = {
   'ToleranceZone.perUnit.width': A(3, '/zone/perUnit/width'),
   'SurfaceRequirement.value': A(4, '/requirements/0/value'),
   'SurfaceFinishAnnotation.allowance': A(4, '/allowance'),
+  'MateOffset.distance': '/assemblies/0/mates/0/offset/distance',
+  'MateOffset.angle': '/assemblies/0/mates/0/offset/angle',
+  'ExplodeStep.distance': '/assemblies/0/explodedViews/0/steps/0/distance',
   'Sheet.scale': '/drawings/0/sheets/0/scale',
   'ViewBase.scale': '/drawings/0/views/0/scale',
   'BaseView.rotation': '/drawings/0/views/0/rotation',
   'DetailView.scale': '/drawings/0/views/3/scale',
 };
 
-/** The places a configuration repeats some of them. */
+/** The places a configuration or an assembly repeats some of them. */
 const CONFIGURED = [
   '/parts/0/configurations/0/material/density',
   '/parts/0/configurations/0/material/properties/youngsModulus',
@@ -220,6 +244,9 @@ const CONFIGURED = [
   `/parts/0/configurations/0/features/${id(100)}/fields/~1dx`,
   `/parts/0/configurations/0/features/${id(121)}/fields/~1end~1depth`,
   `/parts/0/configurations/0/annotations/${id(900)}/fields/~1nominal`,
+  `/assemblies/0/configurations/0/mates/${id(601)}/offset/distance`,
+  `/assemblies/0/configurations/0/mates/${id(601)}/offset/angle`,
+  '/assemblies/0/annotations/0/nominal',
 ];
 
 describe('every stored expression', () => {

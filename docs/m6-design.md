@@ -1,8 +1,9 @@
-# M6 design: assembly contracts (draft for slice 6.0)
+# M6 design: assembly contracts
 
-> Draft by the lead, 2026-11-23, written while Phase 2 runs (NEXT.md §3). Not landed: the contract
-> commit is slice 6.0, after spike S1 (`docs/spikes/mate-solver.md`) fixes the mate and result
-> shapes and after the rule 9 audit. Sections marked **open** need the spike or the owner.
+> Drafted by the lead on 2026-11-23. **§1 to §3, the configurations and exploded views of §6, and §8
+> landed on 2026-12-25** with the changes in ADR-108: `packages/contracts/src/assembly.ts` and
+> `docs/FILE_FORMAT.md` §4.5 are the reference for them, not the sketches below. §4 (the cache record),
+> §5 (solver results) and the drawing subject are still drafts and land with the slice that uses them.
 
 All of it is additive except the `Assembly` placeholder gaining fields, which no stored document
 uses yet (`assemblies` is always `[]`). `SCHEMA_VERSION` goes 4 → 5 only because a v4 reader
@@ -226,6 +227,11 @@ table are drawing items (6.6), not model annotations.
 Canonical JSON as every other file; `instances` in tree order, `mates` and `annotations` sorted
 by id. Merge is keyed by id at every level, so adding an instance on one branch and a mate on
 another merges cleanly.
+
+**Open for 6.4:** a mate edit writes the solved poses of every instance it moved. Two devices that each edit
+a mate in one chain then conflict on placements nobody set by hand. Once the solver runs after a merge, a
+placement that mates determine completely can take either side and be solved again; one with a free degree
+of freedom must still conflict, because the user chose it.
 
 ## 9. Owner decisions (2026-11-23)
 

@@ -465,18 +465,130 @@
     },
     "Assembly": {
       "additionalProperties": false,
-      "description": "Placeholder until M6; kept so documents are forward compatible.",
+      "properties": {
+        "activeConfigurationId": {
+          "$ref": "#/definitions/Id",
+          "description": "Absent = Default."
+        },
+        "annotations": {
+          "description": "Annotations that measure the assembly; their refs carry a `path`. A set sorted by id.",
+          "items": {
+            "$ref": "#/definitions/Annotation"
+          },
+          "type": "array"
+        },
+        "configurations": {
+          "description": "Sparse overrides over an implicit Default, as `Part.configurations` (ADR-074).",
+          "items": {
+            "$ref": "#/definitions/AssemblyConfiguration"
+          },
+          "type": "array"
+        },
+        "explodedViews": {
+          "items": {
+            "$ref": "#/definitions/ExplodedView"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "description": "Tree folders of instances and of mates; a set sorted by id. Members point at their folder.",
+          "items": {
+            "$ref": "#/definitions/AssemblyFolder"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "description": "Tree order. It carries no geometric meaning.",
+          "items": {
+            "$ref": "#/definitions/Instance"
+          },
+          "type": "array"
+        },
+        "mates": {
+          "description": "A set, kept sorted by id (store, merge and loader), so concurrent adds never conflict.",
+          "items": {
+            "$ref": "#/definitions/Mate"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "properties": {
+          "$ref": "#/definitions/PartProperties"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "instances",
+        "mates"
+      ],
+      "type": "object"
+    },
+    "AssemblyConfiguration": {
+      "additionalProperties": false,
+      "description": "One configuration of an assembly: only what differs from Default is stored.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "additionalProperties": {
+            "$ref": "#/definitions/InstanceOverride"
+          },
+          "propertyNames": {
+            "description": "ULID (26-char Crockford base32)."
+          },
+          "type": "object"
+        },
+        "mates": {
+          "additionalProperties": {
+            "$ref": "#/definitions/MateOverride"
+          },
+          "propertyNames": {
+            "description": "ULID (26-char Crockford base32)."
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "properties": {
+          "$ref": "#/definitions/PartProperties"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AssemblyFolder": {
+      "additionalProperties": false,
+      "description": "A tree folder. Members name it (`Instance.folderId`, `Mate.folderId`), so moving one is an edit of that member alone and two people filing different things never conflict. Display only: a folder is not a sub-assembly. Members need not be next to each other.",
       "properties": {
         "id": {
           "$ref": "#/definitions/Id"
         },
         "name": {
           "type": "string"
+        },
+        "of": {
+          "enum": [
+            "instances",
+            "mates"
+          ],
+          "type": "string"
         }
       },
       "required": [
         "id",
-        "name"
+        "name",
+        "of"
       ],
       "type": "object"
     },
@@ -2380,11 +2492,70 @@
         "name": {
           "description": "Persistent name, e.g. `\"F3:side(S1:e7)\"`. See `naming.ts`.",
           "type": "string"
+        },
+        "path": {
+          "description": "M6: the instances from the owning assembly down to the part `name` belongs to, outermost first. Only on refs an assembly owns (mates, its annotations). Never empty.",
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
         }
       },
       "required": [
         "name",
         "kind"
+      ],
+      "type": "object"
+    },
+    "ExplodeStep": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "$ref": "#/definitions/Vec3",
+          "description": "Unit vector in the assembly's frame."
+        },
+        "distance": {
+          "$ref": "#/definitions/Expr"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "instances",
+        "direction",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "ExplodedView": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "description": "Applied in order.",
+          "items": {
+            "$ref": "#/definitions/ExplodeStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "steps"
       ],
       "type": "object"
     },
@@ -3574,6 +3745,113 @@
       ],
       "type": "object"
     },
+    "Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "description": "CSS hex; replaces the part's colour for this instance.",
+          "type": "string"
+        },
+        "configurationId": {
+          "$ref": "#/definitions/Id",
+          "description": "The configuration of the part or sub-assembly. Absent = its Default, never \"whatever is active there\": an assembly must not change because someone switched a part's view."
+        },
+        "fixed": {
+          "description": "The solver may not move it. The app fixes the first instance of an assembly.",
+          "type": "boolean"
+        },
+        "folderId": {
+          "$ref": "#/definitions/Id",
+          "description": "An `AssemblyFolder` with `of: 'instances'`."
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "description": "Shown in the tree, e.g. \"Bracket 2\".",
+          "type": "string"
+        },
+        "of": {
+          "$ref": "#/definitions/InstanceSource"
+        },
+        "placement": {
+          "$ref": "#/definitions/Frame",
+          "description": "Where the instance is, in the assembly's frame (mm). With mates it is also where the solver starts, and that decides which way a linkage folds, so a solved pose is written back here when a drag or a mate edit ends. `z` and `x` are unit vectors at right angles."
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "of",
+        "placement"
+      ],
+      "type": "object"
+    },
+    "InstanceOverride": {
+      "additionalProperties": false,
+      "properties": {
+        "configurationId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` = the part's Default; absent = as the instance says."
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "InstanceSource": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "part",
+              "type": "string"
+            },
+            "partId": {
+              "$ref": "#/definitions/Id"
+            }
+          },
+          "required": [
+            "kind",
+            "partId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assemblyId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "assembly",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "assemblyId"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What an instance is a copy of. Both live in the same project."
+    },
     "IsoCorner": {
       "enum": [
         "topLeft",
@@ -4072,6 +4350,102 @@
         "strokes"
       ],
       "type": "object"
+    },
+    "Mate": {
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/MateConnector",
+          "description": "`a`'s frame is brought onto `b`'s, with `flip` and `offset` applied to `b`'s."
+        },
+        "b": {
+          "$ref": "#/definitions/MateConnector"
+        },
+        "flip": {
+          "description": "The z axes point against each other (two faces touching) instead of the same way.",
+          "type": "boolean"
+        },
+        "folderId": {
+          "$ref": "#/definitions/Id",
+          "description": "An `AssemblyFolder` with `of: 'mates'`."
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offset": {
+          "$ref": "#/definitions/MateOffset",
+          "description": "Along (length) and about (angle) the z axis of `b`'s frame, where the type fixes them."
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/definitions/MateType"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "a",
+        "b"
+      ],
+      "type": "object"
+    },
+    "MateConnector": {
+      "additionalProperties": false,
+      "description": "A frame taken from picked geometry, so it follows the part when that changes. `ref.path` names the instance; without a path the ref is the assembly's own origin (`origin:O`, `origin:XY` …). `at` picks the point on the entity; absent: a planar face's centroid, the middle of a cylinder's axis, a circular edge's centre, a straight edge's middle, the vertex.",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/RefPoint"
+        },
+        "ref": {
+          "$ref": "#/definitions/EntityRef"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "type": "object"
+    },
+    "MateOffset": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "$ref": "#/definitions/Expr"
+        },
+        "distance": {
+          "$ref": "#/definitions/Expr"
+        }
+      },
+      "type": "object"
+    },
+    "MateOverride": {
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "$ref": "#/definitions/MateOffset"
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MateType": {
+      "description": "What the two may still do: `fasten` nothing; `revolute` turn about z; `slider` slide along z; `cylindrical` both; `planar` slide in the plane and turn about z; `ball` turn any way.",
+      "enum": [
+        "fasten",
+        "revolute",
+        "slider",
+        "cylindrical",
+        "planar",
+        "ball"
+      ],
+      "type": "string"
     },
     "Material": {
       "additionalProperties": false,
@@ -6885,7 +7259,7 @@
       "additionalProperties": false,
       "properties": {
         "assemblies": {
-          "description": "M6.",
+          "description": "M6 (assembly.ts).",
           "items": {
             "$ref": "#/definitions/Assembly"
           },

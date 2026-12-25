@@ -41,11 +41,16 @@ export const DRAWING_SUPPORT_MISSING = 'Drawing support has not loaded yet. Try 
 export function usesDrawingFeatures(doc: Record<string, unknown>): boolean {
   if (Array.isArray(doc.drawings) && doc.drawings.length > 0) return true;
   if (doc.drawingDefaults !== undefined) return true;
+  const annotated = (x: unknown): boolean => {
+    const list = typeof x === 'object' && x !== null && (x as Record<string, unknown>).annotations;
+    return Array.isArray(list) && list.length > 0;
+  };
+  if (Array.isArray(doc.assemblies) && doc.assemblies.some(annotated)) return true;
   if (!Array.isArray(doc.parts)) return false;
   return doc.parts.some((p) => {
     if (typeof p !== 'object' || p === null) return false;
+    if (annotated(p)) return true;
     const part = p as Record<string, unknown>;
-    if (Array.isArray(part.annotations) && part.annotations.length > 0) return true;
     return (
       Array.isArray(part.configurations) &&
       part.configurations.some(

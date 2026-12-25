@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 /** The contract files that describe what a document stores. */
-const FILES = ['document', 'sketch', 'annotation', 'drawing'] as const;
+const FILES = ['document', 'sketch', 'annotation', 'assembly', 'drawing'] as const;
 
 /** `kind` / `shape` of a union member, to tell its branches apart. */
 function tagOf(members: ts.NodeArray<ts.TypeElement>): string {

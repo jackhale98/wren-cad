@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type {
   Annotation,
+  Assembly,
   BooleanFeature,
   ChamferFeature,
   Drawing,
@@ -9,6 +10,9 @@ import type {
   ExtrudeFeature,
   Feature,
   FilletFeature,
+  Id,
+  Instance,
+  Mate,
   PlaneFeature,
   PrimitiveFeature,
   PushPullFeature,
@@ -434,6 +438,123 @@ export function sampleDrawing(): Drawing {
 }
 
 /** A document exercising every feature type, a material, params, annotations and a drawing. */
+/** Ids inside `sampleAssemblies()`; the parts are `sampleDoc()`'s 3 and 4. */
+export const ASM = {
+  asm: id(6),
+  sub: id(690),
+  base: id(600),
+  block: id(601),
+  pair: id(602),
+  subA: id(610),
+  subB: id(611),
+  mate: id(620),
+  hinge: id(621),
+  subMate: id(622),
+  things: id(630),
+  joints: id(631),
+  config: id(640),
+  view: id(650),
+  step: id(651),
+  note: id(660),
+};
+
+export const at = (x = 0, y = 0, z = 0): Instance['placement'] => ({
+  origin: [x, y, z],
+  z: [0, 0, 1],
+  x: [1, 0, 0],
+});
+
+export const instance = (n: Id, name: string, partId: Id, x = 0): Instance => ({
+  id: n,
+  name,
+  of: { kind: 'part', partId },
+  placement: at(x),
+});
+
+/** ‘Asm’ (two parts and a sub-assembly, every optional member used) and ‘Pair’ inside it. */
+export function sampleAssemblies(): Assembly[] {
+  const on = (path: Id[], name = 'F12:top'): Mate['a'] => ({ ref: { ...ref(name), path } });
+  return [
+    {
+      id: ASM.asm,
+      name: 'Asm',
+      instances: [
+        { ...instance(ASM.base, 'Bracket 1', id(3)), fixed: true },
+        { ...instance(ASM.block, 'Block 1', id(4), 50), color: '#336699', folderId: ASM.things },
+        {
+          id: ASM.pair,
+          name: 'Pair 1',
+          of: { kind: 'assembly', assemblyId: ASM.sub },
+          placement: { origin: [0, 0, 100], z: [1, 0, 0], x: [0, 1, 0] },
+        },
+      ],
+      mates: [
+        {
+          id: ASM.mate,
+          name: 'Fasten 1',
+          type: 'fasten',
+          a: on([ASM.block]),
+          b: { ...on([ASM.base]), at: 'center' },
+          flip: true,
+          offset: { distance: 'width / 4', angle: '15deg' },
+          folderId: ASM.joints,
+        },
+        {
+          id: ASM.hinge,
+          name: 'Revolute 1',
+          type: 'revolute',
+          a: on([ASM.pair, ASM.subB]),
+          b: { ref: ref('origin:XY') },
+        },
+      ],
+      folders: [
+        { id: ASM.things, name: 'Things', of: 'instances' },
+        { id: ASM.joints, name: 'Joints', of: 'mates' },
+      ],
+      properties: { partNumber: 'A-1', description: 'Sample' },
+      configurations: [
+        {
+          id: ASM.config,
+          name: 'Short',
+          instances: { [ASM.block]: { suppressed: true, configurationId: null } },
+          mates: { [ASM.mate]: { offset: { distance: '5mm' } } },
+          properties: { partNumber: 'A-1S' },
+        },
+      ],
+      activeConfigurationId: ASM.config,
+      explodedViews: [
+        {
+          id: ASM.view,
+          name: 'Exploded 1',
+          steps: [
+            {
+              id: ASM.step,
+              instances: [ASM.block, ASM.pair],
+              direction: [0, 0, 1],
+              distance: '40mm',
+            },
+          ],
+        },
+      ],
+      annotations: [{ ...(sampleAnnotations()[0] as Annotation), id: ASM.note }],
+    },
+    {
+      id: ASM.sub,
+      name: 'Pair',
+      instances: [instance(ASM.subA, 'Block 1', id(4)), instance(ASM.subB, 'Block 2', id(4), 10)],
+      mates: [
+        {
+          id: ASM.subMate,
+          name: 'Planar 1',
+          type: 'planar',
+          a: on([ASM.subA]),
+          b: on([ASM.subB]),
+        },
+      ],
+    },
+  ];
+}
+
 export function sampleDoc(): WrenDoc {
   const doc = newDoc({ name: 'Bracket', now: '2026-01-02T03:04:05.000Z', app: 'wren/test' });
   const filletF: Feature = fillet(14, 12);
@@ -486,7 +607,7 @@ export function sampleDoc(): WrenDoc {
     projection: 'third',
     fields: { owner: 'Wren' },
   };
-  doc.assemblies = [{ id: id(6), name: 'Asm' }];
+  doc.assemblies = sampleAssemblies();
   return doc;
 }
 

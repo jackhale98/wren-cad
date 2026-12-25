@@ -10,6 +10,7 @@
  */
 
 import type { Annotation, AnnotationOverride } from './annotation';
+import type { Assembly } from './assembly';
 import type { Drawing, DrawingDefaults } from './drawing';
 import type { SketchConstraint, SketchEntity } from './sketch';
 
@@ -25,7 +26,8 @@ export type Vec2 = [number, number];
 export type LengthUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
 export type AngleUnit = 'deg' | 'rad';
 
-export const SCHEMA_VERSION = 4 as const;
+/** 5: assemblies (M6). A file states the lowest version that can read it (`fileSchemaVersion`). */
+export const SCHEMA_VERSION = 5 as const;
 
 export interface WrenDoc {
   schemaVersion: number;
@@ -33,7 +35,7 @@ export interface WrenDoc {
   /** Global variables. */
   params: Param[];
   parts: Part[];
-  /** M6. */
+  /** M6 (assembly.ts). */
   assemblies: Assembly[];
   /** M4 (drawing.ts). */
   drawings: Drawing[];
@@ -176,12 +178,6 @@ export interface Material {
     poissonsRatio?: Expr;
     yieldStrength?: Expr;
   };
-}
-
-/** Placeholder until M6; kept so documents are forward compatible. */
-export interface Assembly {
-  id: Id;
-  name: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -584,4 +580,9 @@ export interface EntityRef {
   name: string;
   kind: EntityKind;
   fingerprint?: Fingerprint;
+  /**
+   * M6: the instances from the owning assembly down to the part `name` belongs to, outermost
+   * first. Only on refs an assembly owns (mates, its annotations). Never empty.
+   */
+  path?: Id[];
 }

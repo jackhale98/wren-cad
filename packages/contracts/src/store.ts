@@ -7,6 +7,7 @@
  */
 
 import type { Annotation, RefPoint } from './annotation';
+import type { Assembly, AssemblyFolder, Instance, Mate } from './assembly';
 import type {
   Configuration,
   ConfiguredValue,
@@ -14,6 +15,7 @@ import type {
   Expr,
   Feature,
   FeatureFolder,
+  Frame,
   Id,
   Material,
   Param,
@@ -67,6 +69,8 @@ export type ConfigTarget =
 export type Command =
   | { kind: 'addPart'; part: Part }
   | { kind: 'renamePart'; partId: Id; name: string }
+  /** Refused while an assembly or a drawing uses the part, and for the last part (the error says which). */
+  | { kind: 'removePart'; partId: Id }
   | { kind: 'setMaterial'; partId: Id; material: Material | null }
   | { kind: 'addFeature'; partId: Id; feature: Feature; index?: number }
   | { kind: 'updateFeature'; partId: Id; featureId: Id; feature: Feature }
@@ -136,7 +140,44 @@ export type Command =
   | { kind: 'setDocName'; name: string }
   | { kind: 'patch'; ops: JsonPatchOp[] }
   | AnnotationCommand
-  | DrawingCommand;
+  | DrawingCommand
+  | AssemblyCommand;
+
+/** Solved or dragged placements to write with an edit, by instance id. */
+export type InstancePoses = Record<Id, Frame>;
+
+/**
+ * M6. Every command refuses an instance that would make an assembly contain itself, and one of a
+ * part, assembly or configuration that is not in the project. Mates may point at anything: whether
+ * a reference resolves is known only when the assembly is solved.
+ */
+export type AssemblyCommand =
+  | { kind: 'addAssembly'; assembly: Assembly }
+  | { kind: 'renameAssembly'; assemblyId: Id; name: string }
+  /** Refused while another assembly uses it. */
+  | { kind: 'removeAssembly'; assemblyId: Id }
+  | { kind: 'addInstances'; assemblyId: Id; instances: Instance[]; index?: number }
+  /** Whole replacements, like `updateFeature`. Several at once are one undo step. */
+  | { kind: 'updateInstances'; assemblyId: Id; instances: Instance[] }
+  /**
+   * Also removes this assembly's mates on them, their configuration overrides and their place in
+   * exploded views (the undo label counts the mates). A parent assembly's mate that reached
+   * through a removed instance stays, and needs attention.
+   */
+  | { kind: 'removeInstances'; assemblyId: Id; instanceIds: Id[] }
+  | { kind: 'moveInstance'; assemblyId: Id; instanceId: Id; toIndex: number }
+  /** The end of a drag. Coalesces like any continuous edit. */
+  | { kind: 'placeInstances'; assemblyId: Id; poses: InstancePoses }
+  /** `poses`: where the mate put the instances, in the same undo step. */
+  | { kind: 'addMate'; assemblyId: Id; mate: Mate; poses?: InstancePoses }
+  | { kind: 'updateMate'; assemblyId: Id; mate: Mate; poses?: InstancePoses }
+  | { kind: 'removeMates'; assemblyId: Id; mateIds: Id[] }
+  | { kind: 'addAssemblyFolder'; assemblyId: Id; folder: AssemblyFolder; members: Id[] }
+  | { kind: 'renameAssemblyFolder'; assemblyId: Id; folderId: Id; name: string }
+  /** Ungroup: the members stay. */
+  | { kind: 'removeAssemblyFolder'; assemblyId: Id; folderId: Id }
+  /** `folderId: null` takes them out of their folder. */
+  | { kind: 'fileInAssemblyFolder'; assemblyId: Id; members: Id[]; folderId: Id | null };
 
 /** Fields `updateDrawing` may set; absent = unchanged. `configurationId: null` = Default. */
 export interface DrawingChanges {

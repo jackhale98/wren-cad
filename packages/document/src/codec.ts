@@ -9,6 +9,7 @@
  */
 
 import type { ProjectFiles, WrenDoc } from '@wren-cad/contracts';
+import { fileSchemaVersion } from './file-version';
 import type { ManifestEntry, ParamsFile, ProjectManifest } from './files';
 
 export const MANIFEST_FILE = 'wren.project.json';
@@ -139,7 +140,7 @@ export function toFiles(doc: WrenDoc): ProjectFiles {
   const assemblies = entries(doc.assemblies, 'assemblies', 'assembly', 'assembly');
   const manifest: ProjectManifest = {
     format: 'wren-project',
-    schemaVersion: doc.schemaVersion,
+    schemaVersion: fileSchemaVersion(doc),
     units: doc.units,
     meta: doc.meta,
     parts,

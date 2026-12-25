@@ -2,7 +2,7 @@
 
 # Wren project file format
 
-Version: **schema 4** · Status: M1 · Licence of this specification: **CC-BY-4.0** (the reference
+Version: **schema 5** (a project without assemblies is written as schema 4, §7) · Status: M1 · Licence of this specification: **CC-BY-4.0** (the reference
 implementation, `packages/document`, is GPL-3.0-or-later).
 
 A Wren project is a **folder of deterministic text files**. A `.wrencad` file is that folder
@@ -147,7 +147,7 @@ reused.
     "partNumber": "BR-001"                // optional
   },
   "parts": [{ "file": "parts/bracket.part.json", "id": "01J…", "name": "Bracket" }],
-  "schemaVersion": 4,
+  "schemaVersion": 4,                  // 5 when there are assemblies (§7)
   "units": { "angle": "deg", "length": "mm" }
 }
 ```
@@ -383,7 +383,66 @@ resolved values, the frame and title block and table rows are derived and cached
 - `template.version` pins the layout generator and is at most the app's latest version
   (`LATEST_TEMPLATE_VERSION`).
 
-**Assemblies** are still `{ "id", "name" }` placeholders until M6.
+### 4.5 `assemblies/<slug>.assembly.json` (v5)
+
+An assembly places copies ("instances") of the project's parts and of its other assemblies and
+holds them together with mates. It stores placements and references, never geometry.
+
+```jsonc
+{
+  "activeConfigurationId": "01J…",     // optional; absent = Default
+  "annotations": [ /* Annotation[] sorted by id; optional; their refs carry a `path` */ ],
+  "configurations": [{                 // optional; ordered; only what differs from Default
+    "id": "01J…", "name": "Short",
+    "instances": { "<instance id>": { "suppressed": true, "configurationId": null } },
+    "mates": { "<mate id>": { "suppressed": true, "offset": { "distance": "5mm" } } },
+    "properties": { "partNumber": "A-1S" }
+  }],
+  "explodedViews": [{                  // optional; steps apply in order
+    "id": "01J…", "name": "Exploded 1",
+    "steps": [{ "id": "01J…", "instances": ["01J…"], "direction": [0, 0, 1], "distance": "40mm" }]
+  }],
+  "folders": [{ "id": "01J…", "name": "Fasteners", "of": "instances" }], // optional; sorted by id
+  "id": "01J…",
+  "instances": [{                      // tree order; no geometric meaning
+    "id": "01J…", "name": "Bracket 1",
+    "of": { "kind": "part", "partId": "01J…" },   // or { "kind": "assembly", "assemblyId": "01J…" }
+    "placement": { "origin": [0, 0, 0], "x": [1, 0, 0], "z": [0, 0, 1] },
+    "fixed": true                      // optional, as are: configurationId, suppressed, hidden,
+  }],                                  // color, folderId
+  "mates": [{                          // sorted by id
+    "id": "01J…", "name": "Fasten 1", "type": "fasten",
+    "a": { "ref": { "kind": "face", "name": "F…:top", "path": ["<instance id>"] } },
+    "b": { "at": "center", "ref": { "kind": "face", "name": "F…:top", "path": ["<instance id>"] } },
+    "flip": true,                      // optional, as are: offset, suppressed, folderId
+    "offset": { "angle": "15deg", "distance": "2mm" }
+  }],
+  "name": "Gearbox",
+  "properties": { "description": "…", "partNumber": "…" }   // optional
+}
+```
+
+- **Placement.** A `Frame` in the assembly's coordinates (mm). `z` and `x` must be unit vectors at
+  right angles (1e-6). It is stored also for instances that mates hold: it is where a solver
+  starts, and that decides which way a linkage folds.
+- **Configuration of an instance.** `configurationId` absent means the part's or sub-assembly's
+  **Default**, never whichever is active there. In an override, `null` means Default and absent
+  means as the instance says.
+- **Instance paths.** An `EntityRef` in an assembly carries `path`: the instances from this
+  assembly down to the part the name belongs to, outermost first, never empty. Without a path the
+  ref is the assembly's own origin (`origin:O`, `origin:XY`, …).
+- **Mates.** `type` ∈ `fasten revolute slider cylindrical planar ball`. Each side reduces to a frame
+  (`at` picks the point on the entity); the frame of `a` is brought onto that of `b`. Without
+  `flip` the z axes point the same way, with it against each other. `offset` is along and about
+  the z axis of `b`'s frame. A sub-assembly is rigid in its parent.
+- **Folders** group instances or mates (`of`) in the tree. Members name their folder
+  (`folderId`); a `folderId` of no folder, or of one for the other kind, is dropped on load.
+- **What fails a load:** wrong types, ids used twice, a placement that is not rigid, a mate side
+  that names geometry without a path, an `activeConfigurationId` that does not exist (§8).
+- **What does not:** an instance of a part, assembly or configuration that is gone, a path that leads
+  nowhere, an assembly that contains itself. The project opens, readers **must** show these as
+  needing attention, and must not pick something else in their place. Overrides and explode steps of
+  instances or mates that are gone are dropped on load.
 
 ## 5. Units and expressions
 
@@ -496,25 +555,28 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
 
 ## 7. Versioning and migrations
 
-`schemaVersion` (manifest and in-memory document) is an integer, currently **4**.
+`schemaVersion` (manifest and in-memory document) is an integer, currently **5**.
 
 - Readers **must** reject a `schemaVersion` greater than they understand, with a message telling
   the user to update ("This file uses document version N, but this copy of Wren understands up
   to version M").
-- **Before 1.0, schema bumps do not migrate.** Nobody has files to carry over, so a file whose
-  `schemaVersion` is below the current one (or missing) is refused with "This file was made by an
-  earlier preview of Wren and can't be opened". Nothing is converted. The migration registry in
-  `packages/document/src/migrations.ts` exists but has no steps.
-- From 1.0 on, readers **must** migrate older versions forward in memory, one step at a time
-  (`n → n+1`), then validate. Every such bump ships with a migration function and a test with a
-  fixture of the old shape.
-- Writers always write the current version. Files are not downgraded.
+- **Versions 1 to 3 are refused** (as is a missing one) with "This file was made by an earlier
+  preview of Wren and can't be opened": nobody had files to carry over.
+- From version 4 on, readers **must** migrate older versions forward in memory, one step at a time
+  (`n → n+1`), then validate. Every bump ships with a migration function in
+  `packages/document/src/migrations.ts` and a test with a fixture of the old shape.
+- Writers write the **lowest version that can hold the document**: 4 when `assemblies` is empty,
+  otherwise 5. A project that uses nothing new therefore keeps its bytes and still opens in a copy
+  of Wren that has not updated.
 - **Version history.**
   - **v1 to v3 (pre-release):** baseline, folders and sketch visibility (M3.6), configurations
     (M3.7). Not readable any more (see above).
   - **v4 (M4):** annotations move from features to the part (`Part.annotations`, §4.3), drawings
     become real (§4.4), `Configuration.annotations` overrides are keyed by annotation id, and the
     manifest gains `drawingDefaults` (§4.1). `Feature.annotations` and `PmiAnnotation` are gone.
+  - **v5 (M6):** assemblies hold instances and mates (§4.5), and an `EntityRef` in one carries
+    `path`. The migration gives an assembly that was only `id` and `name` empty `instances` and
+    `mates`; nothing else changes.
 - Within a version, readers ignore unknown *files* but treat unknown *properties* in the files
   above as invalid (the schemas set `additionalProperties: false`); additive changes therefore
   bump the version.

@@ -3878,3 +3878,27 @@ ADR-105 to ADR-107; the rest are ordinary bug fixes with tests.
   (IT6 to IT8) have no rule that links them, so each has its own table. Apart from `cd`, they also agree with
   an openly published transcription of the 2010 edition; that is a second source, not the standard itself.
 - Holes K to ZC in IT1 above 3 mm are refused: their correction Δ needs IT0, which Wren does not have.
+
+## ADR-108: What an assembly stores (M6 slices 6.0 and 6.1, 2026-12-25, lead)
+
+Implements the owner's decisions of 2026-11-23 (`docs/m6-design.md` §9). Where it differs from the draft:
+
+- **Members name their folder** (`folderId` on the instance or mate) instead of the folder listing them.
+  Filing two things at once on two devices then never conflicts, and a folder needs no repair rules.
+- **Sets and lists.** Mates, folders and annotations are sets sorted by id, so concurrent adds never
+  conflict. Instances have an order (the tree's). Explode steps got ids so that they merge.
+- **A placement merges whole, and so does a side of a mate:** one device's origin with the other's
+  directions is a place nobody chose. Changing a mate's type is one field's edit.
+- **Files say version 4 until there is an assembly.** Validation refuses unknown properties, so a new
+  version number is needed; but writing it into every project would lock out devices that have not
+  updated, for nothing. `fileSchemaVersion` writes the lowest version that can hold the document.
+- **Dangling is not invalid.** A missing part, configuration or instance and a circular project open and are
+  listed by `assemblyProblems`. Commands refuse to create them; a merge can still produce them (one side
+  deletes the part the other inserted), and then its report says so.
+- **`removePart`** is refused while an assembly or a drawing uses the part. Removing an instance takes its
+  mates with it, in the same undo step, with the count in the label.
+- **`flip` and `offset`** follow the S1 solver: without `flip` the z axes point the same way; the offset is
+  along and about the z axis of side `b`.
+- **Left out until used:** mate limits (P2), `collapsed` folders (a view setting), the assembly as a
+  drawing's subject (6.6), the solver's result type (6.4), the part cache record (with the cache), and the
+  Phase 1 leftovers. All are additive.

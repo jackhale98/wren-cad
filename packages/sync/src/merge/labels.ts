@@ -73,6 +73,7 @@ export function subjectAt(segs: Segs, docs: readonly (WrenDoc | undefined)[]): D
       const item = drawingItemSubject(docs, id, sub, fid);
       if (item) return item;
     }
+    if (top === 'assemblies' && sub !== undefined) return assemblyItemSubject(docs, id, sub, fid);
     const x = find<{ name: string }>(docs, [top, id]);
     return { kind, id, label: x?.name ?? id };
   }
@@ -149,6 +150,56 @@ export function subjectAt(segs: Segs, docs: readonly (WrenDoc | undefined)[]): D
   }
   return { kind: 'doc', label: top === 'schemaVersion' ? 'Document version' : 'Document' };
 }
+
+const ASSEMBLY_ITEMS: Record<string, string> = {
+  instances: 'component',
+  mates: 'mate',
+  folders: 'folder',
+  configurations: 'configuration',
+  explodedViews: 'exploded view',
+  annotations: 'annotation',
+};
+
+/** The noun of an assembly collection's items ("component", "mate"), if `coll` is one. */
+export const assemblyItemNoun = (coll: string): string | undefined => ASSEMBLY_ITEMS[coll];
+
+const ASSEMBLY_FIELD: Record<string, string> = {
+  placement: 'position',
+  of: 'source',
+  a: 'first side',
+  b: 'second side',
+  configurationId: 'configuration',
+  activeConfigurationId: 'active configuration',
+  folderId: 'folder',
+};
+
+/** A field inside an assembly item, in words: `/offset/distance` → "distance". */
+export const assemblyFieldLabel = (rel: Segs): string =>
+  ASSEMBLY_FIELD[rel[0] ?? ''] ?? fieldLabel(rel);
+
+/** An item of an assembly ("Bracket 2 in Gearbox"), or a field of the assembly itself. */
+function assemblyItemSubject(
+  docs: readonly (WrenDoc | undefined)[],
+  id: string,
+  coll: string,
+  item: string | undefined,
+): DiffSubject {
+  const assembly = find<{ name: string }>(docs, ['assemblies', id])?.name ?? id;
+  const noun = ASSEMBLY_ITEMS[coll];
+  if (noun === undefined) return { kind: 'assembly', id, label: assembly };
+  if (item === undefined) {
+    return { kind: 'assembly', id, label: `${capital(noun)} order in ${assembly}` };
+  }
+  const name = find<{ name?: string }>(docs, ['assemblies', id, coll, item])?.name;
+  if (coll === 'instances' || coll === 'mates') {
+    const kind = coll === 'instances' ? 'instance' : 'mate';
+    return { kind, id: item, assemblyId: id, label: `${name ?? item} in ${assembly}` };
+  }
+  const label = name === undefined ? capital(noun) : `${capital(noun)} ${name}`;
+  return { kind: 'assembly', id, label: `${label} in ${assembly}` };
+}
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * Subjects inside a part's configurations (M3.7). A cell's label names the configuration and the
@@ -346,7 +397,8 @@ function subjectDepth(segs: Segs): number {
     if (sub === 'activeConfigurationId' || sub === 'properties') return segs.length;
     return 2;
   }
-  if (top === 'drawings' && segs.length >= 4 && isCollectionPath(segs.slice(0, 3))) return 4;
+  const inFile = top === 'drawings' || top === 'assemblies';
+  if (inFile && segs.length >= 4 && isCollectionPath(segs.slice(0, 3))) return 4;
   if (top === 'params' || top === 'drawings' || top === 'assemblies') return 2;
   return segs.length; // document fields: the subject's label already names the field
 }
@@ -360,6 +412,7 @@ export function conflictField(c: Pick<MergeConflict, 'path' | 'file'>): string {
   const inItem =
     (segs[0] === 'parts' && segs[2] === 'annotations') ||
     (segs[0] === 'drawings' && isCollectionPath(segs.slice(0, 3)));
+  if (segs[0] === 'assemblies') return assemblyFieldLabel(rel);
   return inItem ? annotationFieldLabel(rel) : fieldLabel(rel);
 }
 

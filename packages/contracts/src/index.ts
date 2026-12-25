@@ -1,4 +1,5 @@
 export * from './annotation';
+export * from './assembly';
 export * from './document';
 export * from './drawing';
 export * from './expressions';

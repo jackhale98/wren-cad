@@ -24,6 +24,9 @@ export const DRAWING_SETS = [
 ] as const;
 export type DrawingSet = (typeof DRAWING_SETS)[number];
 
+/** The assembly collections that are sets kept sorted by id (ADR-108). */
+export const ASSEMBLY_SETS = ['mates', 'folders', 'annotations'] as const;
+
 /**
  * Every array in document.ts / sketch.ts whose items carry a stable `id`. `*` matches one item id.
  * Everything else that is an array (EntityRef lists, Vec3, frames, `skip`, `CopySource.features`)
@@ -47,6 +50,12 @@ export const COLLECTIONS: readonly Segs[] = [
   ['parts', '*', 'annotations'],
   ['drawings', '*', 'sheets'],
   ...DRAWING_SETS.map((k) => ['drawings', '*', k]),
+  // M6 (ADR-108).
+  ['assemblies', '*', 'instances'],
+  ['assemblies', '*', 'configurations'],
+  ['assemblies', '*', 'explodedViews'],
+  ['assemblies', '*', 'explodedViews', '*', 'steps'],
+  ...ASSEMBLY_SETS.map((k) => ['assemblies', '*', k]),
 ];
 
 /**
@@ -56,6 +65,7 @@ export const COLLECTIONS: readonly Segs[] = [
 export const UNORDERED_COLLECTIONS: readonly Segs[] = [
   ['parts', '*', 'annotations'],
   ...DRAWING_SETS.map((k) => ['drawings', '*', k]),
+  ...ASSEMBLY_SETS.map((k) => ['assemblies', '*', k]),
 ];
 
 const matches = (pat: Segs, segs: Segs): boolean =>
@@ -100,7 +110,7 @@ export function equal(a: unknown, b: unknown): boolean {
 }
 
 const ENTITY_KINDS: readonly EntityKind[] = ['face', 'edge', 'vertex', 'region', 'body'];
-const REF_KEYS = new Set(['name', 'kind', 'fingerprint']);
+const REF_KEYS = new Set(['name', 'kind', 'fingerprint', 'path']);
 
 /** A persistent topological reference: always merged whole (its name and fingerprint belong together). */
 export function isEntityRef(v: unknown): boolean {
@@ -112,6 +122,33 @@ export function isEntityRef(v: unknown): boolean {
   );
 }
 
+/** A placement (`Frame`): one side's origin with the other's directions is neither placement. */
+const isFrame = (v: unknown): boolean =>
+  isObj(v) &&
+  Object.keys(v).length === 3 &&
+  Array.isArray(v.origin) &&
+  Array.isArray(v.z) &&
+  Array.isArray(v.x);
+
+/** A side of a mate: its point belongs to its reference. */
+const isConnectorPath = (segs: Segs): boolean =>
+  matches(['assemblies', '*', 'mates', '*', 'a'], segs) ||
+  matches(['assemblies', '*', 'mates', '*', 'b'], segs);
+
+/**
+ * A record of an assembly whose absence means "empty", as a part's configuration records: values
+ * two sides add to it merge one by one, and one left empty is dropped.
+ */
+export function isAssemblyRecordPath(segs: Segs): boolean {
+  if (segs[0] !== 'assemblies') return false;
+  if (segs.length === 3) return segs[2] === 'properties';
+  if (segs[2] === 'mates') return segs.length === 5 && segs[4] === 'offset';
+  if (segs[2] !== 'configurations') return false;
+  const items = segs[4] === 'instances' || segs[4] === 'mates';
+  if (segs.length === 5) return items || segs[4] === 'properties';
+  return (segs.length === 6 && items) || (segs.length === 7 && segs[6] === 'offset');
+}
+
 /** Keys that select a variant of a discriminated union; a variant change replaces the object whole. */
 const DISCRIMINANTS = ['type', 'kind', 'shape'] as const;
 
@@ -120,17 +157,20 @@ function discriminantsOf(segs: Segs): readonly string[] {
   if (segs.length === 3 && segs[0] === 'parts' && segs[2] === 'material') {
     return [...DISCRIMINANTS, 'libraryId'];
   }
+  // Every type of mate has the same fields, so changing it is one field's edit.
+  if (matches(['assemblies', '*', 'mates', '*'], segs)) return [];
   return DISCRIMINANTS;
 }
 
 /**
- * Whether three versions of an object at `segs` must merge as one leaf: entity references, and
- * objects whose union variant differs between any two versions (merging the fields of two
- * variants could produce an object that is neither, which the schema rejects).
+ * Whether three versions of an object at `segs` must merge as one leaf: entity references,
+ * placements, a mate's connectors, and objects whose union variant differs between any two
+ * versions (merging the fields of two variants could produce an object that is neither, which the
+ * schema rejects).
  */
 export function isAtomicObject(segs: Segs, ...versions: unknown[]): boolean {
   const present = versions.filter((v) => v !== undefined);
-  if (present.some(isEntityRef)) return true;
+  if (present.some(isEntityRef) || present.some(isFrame) || isConnectorPath(segs)) return true;
   for (const k of discriminantsOf(segs)) {
     const first = (present[0] as Obj | undefined)?.[k];
     if (present.some((v) => (v as Obj)[k] !== first)) return true;

@@ -14,6 +14,7 @@
 
 import type {
   AnnotationCommand,
+  AssemblyCommand,
   Command,
   DrawingCommand,
   Feature,
@@ -25,6 +26,7 @@ import type {
   SketchVisibility,
   WrenDoc,
 } from '@wren-cad/contracts';
+import { compileAssemblyCommand, compileRemovePart } from './assembly-commands';
 import { type Compiled, err, usedIds } from './command-support';
 import { compileConfigCommand } from './config-commands';
 import { configurationPruneOps } from './configurations';
@@ -69,6 +71,27 @@ export function renameInExpr(expr: string, from: string, to: string): string {
 }
 
 type M4Command = Extract<Command, { kind: AnnotationCommand['kind'] | DrawingCommand['kind'] }>;
+
+const ASSEMBLY_COMMANDS: Record<AssemblyCommand['kind'], true> = {
+  addAssembly: true,
+  renameAssembly: true,
+  removeAssembly: true,
+  addInstances: true,
+  updateInstances: true,
+  removeInstances: true,
+  moveInstance: true,
+  placeInstances: true,
+  addMate: true,
+  updateMate: true,
+  removeMates: true,
+  addAssemblyFolder: true,
+  renameAssemblyFolder: true,
+  removeAssemblyFolder: true,
+  fileInAssemblyFolder: true,
+};
+
+const isAssemblyCommand = (cmd: M4Command | AssemblyCommand): cmd is AssemblyCommand =>
+  Object.hasOwn(ASSEMBLY_COMMANDS, cmd.kind);
 
 function compileM4Command(doc: WrenDoc, cmd: M4Command): Compiled {
   const support = drawingSupport();
@@ -132,6 +155,8 @@ export function compileCommand(doc: WrenDoc, cmd: Command): Compiled {
         ops: [{ op: 'add', path: '/parts/-', value: part }],
       };
     }
+    case 'removePart':
+      return compileRemovePart(doc, cmd);
     case 'renamePart': {
       const i = partIndex(doc, cmd.partId);
       if (i < 0) return err(`Part ‘${cmd.partId}’ was not found`);
@@ -352,7 +377,7 @@ export function compileCommand(doc: WrenDoc, cmd: Command): Compiled {
     case 'moveFolder':
       return compileMoveFolder(doc, cmd);
   }
-  return compileM4Command(doc, cmd);
+  return isAssemblyCommand(cmd) ? compileAssemblyCommand(doc, cmd) : compileM4Command(doc, cmd);
 }
 
 /**

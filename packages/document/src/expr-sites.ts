@@ -10,6 +10,7 @@ import type {
   Configuration,
   ConfiguredValue,
   Feature,
+  MateOffset,
   Material,
   Part,
   WrenDoc,
@@ -86,7 +87,9 @@ function configurationSites(s: Sites, base: string, part: Part, c: Configuration
 }
 
 /** Every expression stored in `doc`. Parameters' own expressions come first, in table order. */
-export function documentExprSites(doc: Pick<WrenDoc, 'params' | 'parts' | 'drawings'>): ExprSite[] {
+export function documentExprSites(
+  doc: Pick<WrenDoc, 'params' | 'parts' | 'assemblies' | 'drawings'>,
+): ExprSite[] {
   const s = new Sites();
   doc.params.forEach((p, i) => {
     s.add(`/params/${i}/expr`, p.expr);
@@ -109,6 +112,33 @@ export function documentExprSites(doc: Pick<WrenDoc, 'params' | 'parts' | 'drawi
         `${base}/features/${fi}`,
         f,
         exprFields(f).map((x) => x.pointer),
+      );
+    });
+  });
+  doc.assemblies.forEach((a, ai) => {
+    const base = `/assemblies/${ai}`;
+    const offset = (at: string, o: MateOffset | undefined): void => {
+      s.add(`${at}/offset/distance`, o?.distance);
+      s.add(`${at}/offset/angle`, o?.angle);
+    };
+    a.mates.forEach((m, k) => {
+      offset(`${base}/mates/${k}`, m.offset);
+    });
+    (a.configurations ?? []).forEach((c, k) => {
+      for (const [id, o] of Object.entries(c.mates ?? {})) {
+        offset(`${base}/configurations/${k}${pointerOf('mates', id)}`, o.offset);
+      }
+    });
+    (a.explodedViews ?? []).forEach((v, k) => {
+      v.steps.forEach((step, n) => {
+        s.add(`${base}/explodedViews/${k}/steps/${n}/distance`, step.distance);
+      });
+    });
+    (a.annotations ?? []).forEach((x, k) => {
+      s.fields(
+        `${base}/annotations/${k}`,
+        x,
+        annotationExprFields(x).map((f) => f.pointer),
       );
     });
   });

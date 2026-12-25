@@ -8,6 +8,7 @@
  */
 
 import { type Part, SCHEMA_VERSION, type WrenDoc } from '@wren-cad/contracts';
+import { checkAssembly, normalizeAssemblies } from './assemblies';
 import { Checker, sortedById } from './check';
 import { DRAWING_SUPPORT_MISSING, drawingSupport, usesDrawingFeatures } from './drawing-hooks';
 import { exprFields, KNOWN_FEATURE_TYPES } from './features';
@@ -25,11 +26,25 @@ export interface Migration {
 }
 
 /**
- * Pre-1.0 schema bumps do not migrate (ADR-090 amendment): nobody has files to carry over, so a
- * file below `SCHEMA_VERSION` is refused. The registry stays so the first post-1.0 bump has a
- * place to add a step (`from: n, to: n+1` plus a test with a fixture of the old shape).
+ * Versions 1 to 3 are refused (ADR-090 amendment: nobody had files to carry over). From 4 on, the
+ * version of the first public release, every bump converts.
  */
-export const MIGRATIONS: readonly Migration[] = [];
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    from: 4,
+    to: 5,
+    description: 'assemblies hold instances and mates (M6, ADR-108)',
+    migrate(doc) {
+      // Version 4 reserved the list and never wrote anything to it but an id and a name.
+      if (Array.isArray(doc.assemblies)) {
+        doc.assemblies = doc.assemblies.map((a: unknown) =>
+          isObj(a) ? { instances: [], mates: [], ...a } : a,
+        );
+      }
+      return doc;
+    },
+  },
+];
 
 export interface MigrateOptions {
   migrations?: readonly Migration[];
@@ -83,6 +98,7 @@ export function migrateDoc(raw: unknown, options: MigrateOptions = {}): MigrateR
   doc.schemaVersion = version;
   repairFolders(doc);
   sortAnnotations(doc);
+  doc = normalizeAssemblies(doc);
   if (!drawingSupport() && usesDrawingFeatures(doc)) {
     return { ok: false, error: DRAWING_SUPPORT_MISSING };
   }
@@ -211,18 +227,13 @@ export function validateDoc(doc: unknown): string[] {
       validatePart(part, `parts[${i}]`, errs, str, arr, id);
     });
   }
-  if (arr(doc.assemblies, 'assemblies')) {
-    doc.assemblies.forEach((x, i) => {
-      if (!isObj(x)) {
-        errs.push(`assemblies[${i}] must be an object`);
-        return;
-      }
-      id(x.id, `assemblies[${i}].id`);
-      str(x.name, `assemblies[${i}].name`);
+  const checker = new Checker(id);
+  if (checker.arr(doc.assemblies, 'assemblies')) {
+    doc.assemblies.forEach((a, i) => {
+      checkAssembly(checker, a, `assemblies[${i}]`);
     });
   }
   // M4: drawings (structure only; dangling references are repaired by `normalizeDrawings`).
-  const checker = new Checker(id);
   const support = drawingSupport();
   if (arr(doc.drawings, 'drawings') && doc.drawings.length > 0) {
     if (!support) errs.push(DRAWING_SUPPORT_MISSING);

@@ -37,7 +37,7 @@ describe('JSON Schema', () => {
 
   it('every file of a full project validates against its schema', () => {
     const files = toFiles(doc);
-    expect(files.size).toBe(6);
+    expect(files.size).toBe(7);
     for (const [path, bytes] of files) {
       const kind = kindOf(path);
       expect(kind, path).toBeDefined();
