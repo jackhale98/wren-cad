@@ -13,7 +13,7 @@ export function viewDoc(wb: Workbench): WrenDoc {
   const doc = wb.config.resolved().doc;
   const u = wb.ui.get();
   const p = u.picking;
-  const part = doc.parts[0];
+  const part = wb.partIn(doc);
   if (!part) return doc;
   if (u.before && u.featureId) {
     const idx = part.features.findIndex((f) => f.id === u.featureId);
@@ -32,9 +32,10 @@ export const rolledBackDocs = new WeakSet<WrenDoc>();
 
 function rolledBack(wb: Workbench, doc: WrenDoc, part: Part, idx: number): WrenDoc {
   const memo = wb.viewMemo;
-  if (memo && memo.doc === doc && memo.index === idx) return memo.out;
-  const out = { ...doc, parts: [{ ...part, rollbackIndex: idx }, ...doc.parts.slice(1)] };
+  if (memo?.doc === doc && memo.partId === part.id && memo.index === idx) return memo.out;
+  const parts = doc.parts.map((p) => (p === part ? { ...part, rollbackIndex: idx } : p));
+  const out = { ...doc, parts };
   rolledBackDocs.add(out);
-  wb.viewMemo = { doc, index: idx, out };
+  wb.viewMemo = { doc, partId: part.id, index: idx, out };
   return out;
 }

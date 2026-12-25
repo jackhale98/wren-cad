@@ -354,6 +354,11 @@ export function DesktopShell(props: DesktopShellProps) {
                       </RTabs.Trigger>
                     </RTabs.List>
                   </div>
+                  {props.partBar && tab === 'features' ? (
+                    <div className="px-2.5 pb-1.5" data-testid="part-bar">
+                      {props.partBar}
+                    </div>
+                  ) : null}
                   <RTabs.Content value="features" className="min-h-0 flex-1 overflow-y-auto">
                     {featureTree ? (
                       <TreePanel {...featureTree} />

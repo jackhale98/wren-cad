@@ -646,23 +646,38 @@ export function configurationPruneOps(
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The part number: the user-set one, else "<document name>-<configuration name>". Default (no
- * configuration) falls back to the document name alone. A configuration inherits Default's
- * user-set number unless it sets its own; setting it to "" clears the inherited one so the
- * generated name applies. `configurationId`: omitted = active, `null` = Default.
+ * The part number: the user-set one, else the generated one (`generatedPartNumber`). A
+ * configuration inherits Default's user-set number unless it sets its own; setting it to "" clears
+ * the inherited one so the generated name applies. `configurationId`: omitted = active, `null` =
+ * Default.
  */
 export function partNumberFor(doc: WrenDoc, partId: Id, configurationId?: Id | null): string {
   const part = doc.parts.find((p) => p.id === partId);
-  const docName = doc.meta.name;
-  if (!part) return docName;
+  if (!part) return doc.meta.name;
   const id = wantedId(part, configurationId);
   const clean = (s: string | undefined): string | undefined =>
     s !== undefined && s.trim() !== '' ? s.trim() : undefined;
-  if (id === null) return clean(part.properties?.partNumber) ?? docName;
+  const generated = generatedPartNumber(doc, partId, id);
+  if (id === null) return clean(part.properties?.partNumber) ?? generated;
   const config = part.configurations?.find((c) => c.id === id);
   const own = config?.properties?.partNumber;
   const set = own !== undefined ? clean(own) : clean(part.properties?.partNumber);
-  return set ?? `${docName}-${config?.name ?? id}`;
+  return set ?? generated;
+}
+
+/**
+ * "<document name>-<configuration name>", Default being the document name alone. In a project of
+ * several parts the part's name comes between, or every part would have the same number (and
+ * export to the same file).
+ */
+export function generatedPartNumber(doc: WrenDoc, partId: Id, configurationId: Id | null): string {
+  const part = doc.parts.find((p) => p.id === partId);
+  const config = part?.configurations?.find((c) => c.id === configurationId);
+  return [
+    doc.meta.name,
+    ...(part && doc.parts.length > 1 ? [part.name] : []),
+    ...(configurationId === null ? [] : [config?.name ?? configurationId]),
+  ].join('-');
 }
 
 export interface ExportFileName {

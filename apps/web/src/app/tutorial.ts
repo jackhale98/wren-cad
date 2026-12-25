@@ -19,7 +19,7 @@ export interface TutorialSnapshot {
   paramsInUse: Readonly<Record<string, string>>;
 }
 
-const features = (doc: WrenDoc): readonly Feature[] => doc.parts[0]?.features ?? [];
+const features = (doc: WrenDoc): readonly Feature[] => doc.parts.flatMap((p) => p.features);
 
 const ok = (s: TutorialSnapshot, f: Feature) => {
   const st = s.statuses?.find((x) => x.featureId === f.id);

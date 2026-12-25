@@ -10,6 +10,7 @@ import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { SketchSession } from '../app/sketch-session';
 import type { SketchUi } from '../app/state';
 import type { Workbench } from '../app/workbench';
+import { featureIn } from '../model/parts';
 import { linkHosts } from '../sketch/links';
 import { entityAnchor } from '../sketch/overlay';
 import { displayFeature } from '../sketch/shown';
@@ -71,9 +72,7 @@ export default function SketchLayer({
 }) {
   useCameraTick(session);
   const v = wb.viewport;
-  const stored = doc.parts[0]?.features.find((x) => x.id === ui.featureId) as
-    | SketchFeature
-    | undefined;
+  const stored = featureIn(doc, ui.featureId) as SketchFeature | undefined;
   // Which shapes are connected (topology only: recomputed when the sketch changes, not per frame).
   const pieces = useMemo(
     () =>

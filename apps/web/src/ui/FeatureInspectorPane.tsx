@@ -43,7 +43,7 @@ export default function FeatureInspectorPane({
   tables?: HoleTables;
   density: 'compact' | 'touch';
 }) {
-  const part = doc.parts[0];
+  const { part } = wb;
   const lineage = featureLineage(doc, f.id);
   const active = wb.config.active;
   const activeId = active?.id ?? null;

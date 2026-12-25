@@ -29,6 +29,7 @@ import type {
   MergeResolution,
   MergeResult,
   MeshQuality,
+  Part,
   ProjectFiles,
   ProjectLink,
   ProviderKind,
@@ -103,6 +104,7 @@ import {
   syncFetch,
 } from './env';
 import { isGitRepo, openLocalGit } from './local-git';
+import { releaseExports } from './release-exports';
 import {
   cloneUrl,
   linkOf,
@@ -140,6 +142,8 @@ export interface RemoteResult {
 export interface SyncHost {
   currentId(): string | undefined;
   doc(): WrenDoc;
+  /** The part on screen (`modeling` holds its live model); null in a project without parts. */
+  part(): Part | null;
   extra(): ProjectFiles;
   /** Runs `fn` with the library, one at a time with the app's own saves (null: no storage). */
   lockLibrary<T>(fn: (lib: DocLibrary) => Promise<T>): Promise<T | null>;
@@ -167,7 +171,10 @@ export interface SyncHost {
   openNewProject(doc: WrenDoc, extra: ProjectFiles): Promise<boolean>;
   modeling(): Promise<Modeling | null>;
   viewport(): TouchViewport | null;
-  attachments(doc: WrenDoc): Record<string, Uint8Array>;
+  /** The files a part's imports read. */
+  attachments(doc: WrenDoc, partId: Id): Record<string, Uint8Array>;
+  /** The engine was asked to build a part that is not on screen: it is released later. */
+  partBuilt(partId: Id): void;
   evaluate(expr: Expr): EvalResult;
   toast(text: string, tone?: 'info' | 'error'): void;
   /** Top bar state. */
@@ -1294,7 +1301,7 @@ export class SyncController {
     await this.switchBranch(name);
   }
 
-  /** Freezes a STEP export (AP214 for now; PDF drawings arrive in M4) into `releases/<slug>/`. */
+  /** Freezes a STEP export of every part (AP214 for now; PDF drawings arrive in M4) into `releases/<slug>/`. */
   async release(versionId: string, name: string): Promise<void> {
     const h = this.history;
     if (!h) return;
@@ -1310,15 +1317,20 @@ export class SyncController {
       return;
     }
     const modeling = await this.host.modeling();
-    const part = this.host.doc().parts[0];
+    const part = this.host.part();
     if (!modeling || !part)
       return void this.patchProject({
         notice: 'The geometry kernel is needed to export the release.',
       });
-    const step = await modeling.exportPart(part.id, 'step', { stepSchema: 'AP214' });
-    if (!step.ok) return void this.patchProject({ notice: step.error.message });
-    const exports: ProjectFiles = new Map([[`${slugify(part.name, 'part')}.step`, step.bytes]]);
-    const r = await h.release(versionId, name, exports, AUTHOR);
+    const exports = await releaseExports({
+      modeling,
+      doc: this.host.doc(),
+      openPartId: part.id,
+      attachments: (doc, id) => this.host.attachments(doc, id),
+      built: (id) => this.host.partBuilt(id),
+    });
+    if (!exports.ok) return void this.patchProject({ notice: exports.error.message });
+    const r = await h.release(versionId, name, exports.value, AUTHOR);
     if (!r.ok) return this.fail(r);
     if (h.backend === 'snapshot') await this.host.persist();
     else if (this.engine) await this.engine.syncNow();
@@ -1602,7 +1614,7 @@ export class SyncController {
     show: CompareMode['overlay'],
   ): Promise<GeometricDiff | null> {
     const modeling = await this.host.modeling();
-    const part = this.host.doc().parts[0];
+    const part = this.host.part();
     const port = modeling?.port;
     if (!port?.compare || !part || !doc.parts.some((p) => p.id === part.id)) return null;
     const quality: MeshQuality = 'fine';
@@ -1619,7 +1631,7 @@ export class SyncController {
       quality,
       slot,
       massProperties: true,
-      attachments: this.host.attachments(doc),
+      attachments: this.host.attachments(doc, part.id),
     });
     this.compareSlot = { partId: part.id, slot };
     const r = await port.compare(part.id, slot, 'main', quality);

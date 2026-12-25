@@ -130,6 +130,7 @@ export function syncHost(wb: Workbench): SyncHost {
   return {
     currentId: () => wb.doc.meta.id,
     doc: () => wb.doc,
+    part: () => wb.part,
     extra: () => wb.extra,
     lockLibrary: async (fn) => {
       const lib = await wb.library();
@@ -178,7 +179,9 @@ export function syncHost(wb: Workbench): SyncHost {
     },
     modeling: async () => ((await wb.whenLive()) ? wb.modeling : null),
     viewport: () => wb.viewport,
-    attachments: (doc) => Object.fromEntries(wb.attachmentsFor(doc).map((a) => [a.path, a.bytes])),
+    attachments: (doc, partId) =>
+      Object.fromEntries(wb.attachmentsFor(doc, partId).map((a) => [a.path, a.bytes])),
+    partBuilt: (id) => wb.partBuilt(id),
     evaluate: (e) => wb.evaluate(e),
     toast: (t, tone) => wb.toast(t, tone),
     setBar: (bar) => wb.projectBar.set(bar),

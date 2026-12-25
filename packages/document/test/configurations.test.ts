@@ -939,10 +939,12 @@ describe('configurations stay consistent with other edits', () => {
 });
 
 describe('part numbers and export file names (D4)', () => {
-  const d = withConfigs([
-    cfg(500, 'Long'),
-    cfg(501, 'Short', { properties: { partNumber: 'BR-7' } }),
-  ]);
+  /** A project of one part; several parts are numbered in duplicate-part.test.ts. */
+  const onePart = (list: Configuration[]): WrenDoc => {
+    const doc = withConfigs(list);
+    return { ...doc, parts: doc.parts.filter((p) => p.id === PART) };
+  };
+  const d = onePart([cfg(500, 'Long'), cfg(501, 'Short', { properties: { partNumber: 'BR-7' } })]);
 
   it('falls back to "<document name>-<configuration name>"', () => {
     expect(partNumberFor(d, PART, LONG)).toBe('Bracket-Long');
@@ -963,24 +965,21 @@ describe('part numbers and export file names (D4)', () => {
   });
 
   it('a configuration inherits Default’s number; an empty override clears it', () => {
-    const e = withConfigs([
-      cfg(500, 'Long'),
-      cfg(501, 'Short', { properties: { partNumber: '' } }),
-    ]);
+    const e = onePart([cfg(500, 'Long'), cfg(501, 'Short', { properties: { partNumber: '' } })]);
     part(e).properties = { partNumber: 'BR-1' };
     expect(partNumberFor(e, PART, LONG)).toBe('BR-1');
     expect(partNumberFor(e, PART, SHORT)).toBe('Bracket-Short');
   });
 
   it('blank numbers count as unset; unknown configurations name themselves', () => {
-    const e = withConfigs([cfg(500, 'Long', { properties: { partNumber: '  ' } })]);
+    const e = onePart([cfg(500, 'Long', { properties: { partNumber: '  ' } })]);
     expect(partNumberFor(e, PART, LONG)).toBe('Bracket-Long');
     expect(partNumberFor(e, PART, id(9))).toBe(`Bracket-${id(9)}`);
     expect(partNumberFor(e, id(8), LONG)).toBe('Bracket');
   });
 
   it('exportFileNames lists names and reports collisions without renaming', () => {
-    const e = withConfigs([
+    const e = onePart([
       cfg(500, 'Long'),
       cfg(501, 'long'),
       cfg(502, 'A/B:C'),

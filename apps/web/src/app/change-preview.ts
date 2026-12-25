@@ -24,6 +24,7 @@ import type {
   TouchViewport,
 } from '@wren-cad/contracts';
 import { extrudePrism, featureEffect, hasSolidPreview, ownedFaces } from '../model/feature-effect';
+import { featureIn } from '../model/parts';
 import type { RegenView } from './state';
 import type { Workbench } from './workbench';
 
@@ -93,17 +94,16 @@ export class ChangePreview {
   requestId(): Id | null {
     const u = this.wb.ui.get();
     if (!u.featureId || u.sketch || u.before || u.pushPull) return null;
-    const f = this.wb
-      .viewDoc()
-      .parts[0]?.features.find((x) => x.id === u.featureId && !x.suppressed);
-    return f && hasSolidPreview(f) ? f.id : null;
+    const f = featureIn(this.wb.viewDoc(), u.featureId);
+    return f && !f.suppressed && hasSolidPreview(f) ? f.id : null;
   }
 
   /** The feature being created or edited in the inspector (not a sketch, not while viewing Before). */
   private editedFeature(view: RegenView | null): Feature | undefined {
     const u = this.wb.ui.get();
     if (!u.featureId || u.sketch || u.before || u.pushPull) return undefined;
-    return view?.doc.parts[0]?.features.find((f) => f.id === u.featureId && !f.suppressed);
+    const f = view ? featureIn(view.doc, u.featureId) : undefined;
+    return f?.suppressed ? undefined : f;
   }
 
   /** The live result on screen is of the displayed document and already carries this solid. */

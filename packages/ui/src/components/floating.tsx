@@ -19,7 +19,8 @@ export type FloatingPlacement = 'bottom-start' | 'bottom-end' | 'top-start' | 'r
 export interface FloatingLayerProps {
   anchor: FloatingAnchor;
   placement?: FloatingPlacement;
-  onDismiss(): void;
+  /** Escape or a press outside (which one, for a layer that keeps what was typed on `outside`). */
+  onDismiss(reason: 'escape' | 'outside'): void;
   children: ReactNode;
   className?: string;
   /** Accessible name. */
@@ -134,13 +135,13 @@ export function FloatingLayer({
       const t = e.target as Node;
       if (ref.current?.contains(t)) return;
       if (anchor instanceof HTMLElement && anchor.contains(t)) return;
-      dismiss.current();
+      dismiss.current('outside');
     }
     function key(e: KeyboardEvent) {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
       e.preventDefault();
-      dismiss.current();
+      dismiss.current('escape');
     }
     document.addEventListener('pointerdown', down, true);
     document.addEventListener('keydown', key, true);

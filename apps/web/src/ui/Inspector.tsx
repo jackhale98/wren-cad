@@ -4,7 +4,7 @@
  */
 
 import type { EntityRef, Material, WrenDoc } from '@wren-cad/contracts';
-import { MATERIALS } from '@wren-cad/document';
+import { generatedPartNumber, MATERIALS } from '@wren-cad/document';
 import {
   Button,
   Kbd,
@@ -25,6 +25,7 @@ import { refAcks } from '../app/ref-notes';
 import type { Workbench } from '../app/workbench';
 import type { FeatureTool, ModelTool } from '../features/factories';
 import { selectionLineage } from '../model/lineage';
+import { featureNamed } from '../model/parts';
 import { selectionKind } from '../selection/pick';
 import { useConfigurationView } from './config-view';
 
@@ -65,9 +66,8 @@ export function describeRef(doc: WrenDoc, ref: EntityRef): string {
     'origin:Z': 'Z axis',
   };
   if (origin[ref.name]) return origin[ref.name] as string;
-  const part = doc.parts[0];
   // The most recent feature the name mentions (an extrude's edge also names its sketch).
-  const owner = part?.features.findLast((f) => ref.name.includes(f.id));
+  const owner = featureNamed(doc, ref.name);
   const kind = ref.kind === 'region' ? 'Region' : ref.kind[0]?.toUpperCase() + ref.kind.slice(1);
   if (ref.kind === 'body') return owner ? `Body of ${owner.name}` : 'Body';
   if (ref.kind === 'region') {
@@ -155,7 +155,9 @@ function useHoleTables(needed: boolean): HoleTables | null {
   return tables;
 }
 
+/** The document, re-rendering on every change of it and when another part is opened (`wb.part`). */
 export function useDoc(wb: Workbench): WrenDoc {
+  useObservable(wb.openPartId);
   return useSyncExternalStore(wb.subscribeDoc, wb.getDoc);
 }
 
@@ -184,7 +186,7 @@ export function Inspector({
   const doc = useDoc(wb);
   const regen = useObservable(wb.regen);
   useObservable(refAcks.version); // accepted reference notes drop out of the status
-  const part = doc.parts[0];
+  const { part } = wb;
   const view = useConfigurationView(wb);
   const editingType = part?.features.find((x) => x.id === ui.featureId)?.type;
   const tables = useHoleTables(editingType === 'hole' || editingType === 'thread');
@@ -306,7 +308,7 @@ export function Inspector({
     );
   }
 
-  const shown = wb.config.resolved().doc.parts[0] ?? part;
+  const shown = wb.partIn(wb.config.resolved().doc) ?? part;
   const active = wb.config.active;
   const activeName = active?.name ?? null;
   return (
@@ -325,7 +327,7 @@ export function Inspector({
           properties: {
             partNumber: shown.properties?.partNumber ?? '',
             description: shown.properties?.description ?? '',
-            generatedPartNumber: active ? `${doc.meta.name}-${active.name}` : doc.meta.name,
+            generatedPartNumber: generatedPartNumber(doc, part.id, active?.id ?? null),
             overridden: {
               partNumber: overrideIn(active, { kind: 'property', key: 'partNumber' }).has,
               description: overrideIn(active, { kind: 'property', key: 'description' }).has,

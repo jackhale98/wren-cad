@@ -45,7 +45,7 @@ export interface BuildsView {
 
 const hashOf = (doc: WrenDoc, partId: Id, id: Id | null): { hash: string; issues: string[] } => {
   const r = resolveConfiguration(doc, partId, id);
-  return { hash: valueKey(r.doc), issues: r.issues.map((i) => i.reason) };
+  return { hash: valueKey(r.doc, partId), issues: r.issues.map((i) => i.reason) };
 };
 
 export class ConfigBuilds {
@@ -65,14 +65,14 @@ export class ConfigBuilds {
 
   /** The current hash of a configuration of the open document (memoised per document). */
   currentHash(doc: WrenDoc, id: Id | null): string | undefined {
-    const part = doc.parts[0];
+    const part = this.wb.partIn(doc);
     if (!part) return undefined;
     let m = this.hashes.get(doc);
     if (!m) {
       m = new Map();
       this.hashes.set(doc, m);
     }
-    const k = keyOf(id);
+    const k = `${part.id}|${keyOf(id)}`;
     let h = m.get(k);
     if (h === undefined) {
       const x = hashOf(doc, part.id, id);
@@ -141,7 +141,7 @@ export class ConfigBuilds {
       for (const id of this.targets()) {
         if (t !== this.token) return;
         const doc = wb.doc;
-        const part = doc.parts[0];
+        const part = wb.partIn(doc);
         if (!part) return;
         const key = keyOf(id);
         const want = this.currentHash(doc, id);

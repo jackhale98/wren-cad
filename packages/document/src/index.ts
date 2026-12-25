@@ -19,6 +19,7 @@ export * from './codec';
 export * from './commands';
 export * from './configurations';
 export * from './drawing-hooks';
+export * from './duplicate-part';
 export * from './evaluate';
 export * from './expr-sites';
 export * from './expressions';

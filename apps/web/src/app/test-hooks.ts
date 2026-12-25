@@ -26,7 +26,7 @@ export function testHooks(wb: Workbench) {
             revision: r.revision,
             source: view.source,
             quality: view.quality,
-            rollback: view.doc.parts[0]?.rollbackIndex ?? null,
+            rollback: wb.partIn(view.doc)?.rollbackIndex ?? null,
             bodies: r.bodies.map((b) => ({
               id: b.id,
               volume: b.massProperties?.volume ?? null,
@@ -279,8 +279,7 @@ export function testHooks(wb: Workbench) {
      * background builds; the active one from the live regen) and the last switch's timing.
      */
     configurations: () => {
-      const doc = wb.doc;
-      const part = doc.parts[0];
+      const { doc, part } = wb;
       const active = part?.activeConfigurationId ?? null;
       const live = wb.regen.get();
       const out: Record<

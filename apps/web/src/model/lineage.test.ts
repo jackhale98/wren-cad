@@ -56,6 +56,13 @@ describe('selection lineage ("Made by")', () => {
     expect(l.madeBy?.name).toBe('Fillet 1');
     expect(l.sketch?.name).toBe('Sketch 1'); // the sketch of the feature it built on
   });
+  it('finds the part itself in a project of several', () => {
+    const d = doc();
+    const first = { id: 'P0', name: 'Other', features: [], rollbackIndex: 0 };
+    const two = { ...d, parts: [first, ...d.parts] };
+    expect(selectionLineage(two, `F${EX}:end`).madeBy?.name).toBe('Extrude 1');
+    expect(featureLineage(two, EX).children.map((p) => p.name)).toEqual(['Fillet 1']);
+  });
   it('has nothing for geometry no feature made', () => {
     expect(selectionLineage(doc(), 'origin:XY')).toEqual({});
   });

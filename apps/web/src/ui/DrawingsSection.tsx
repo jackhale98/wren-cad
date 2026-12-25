@@ -4,14 +4,15 @@
  * only needed when the inspector shows the document, and the drawing route itself loads on open.
  */
 
-import type { Drawing } from '@wren-cad/contracts';
+import type { Drawing, Part } from '@wren-cad/contracts';
 import { DrawingList, type DrawingListItem } from '@wren-cad/ui/drawing';
 import { useMemo, useSyncExternalStore } from 'react';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 
-const summary = (d: Drawing): string =>
-  `${d.standard.family === 'iso' ? 'ISO' : 'ASME'} · ${d.projection === 'first' ? 'first' : 'third'} angle · ${d.sheets.length} sheet${d.sheets.length === 1 ? '' : 's'}`;
+/** “ISO · first angle · 2 sheets”, after the part's name when the project has several. */
+const summary = (d: Drawing, parts: readonly Part[]): string =>
+  `${parts.length > 1 ? `${parts.find((p) => p.id === d.subject.partId)?.name ?? 'Missing part'} · ` : ''}${d.standard.family === 'iso' ? 'ISO' : 'ASME'} · ${d.projection === 'first' ? 'first' : 'third'} angle · ${d.sheets.length} sheet${d.sheets.length === 1 ? '' : 's'}`;
 
 export default function DrawingsSection({
   wb,
@@ -24,8 +25,8 @@ export default function DrawingsSection({
 }) {
   const doc = useSyncExternalStore(wb.subscribeDoc, wb.getDoc);
   const items = useMemo<DrawingListItem[]>(
-    () => doc.drawings.map((d) => ({ id: d.id, name: d.name, summary: summary(d) })),
-    [doc.drawings],
+    () => doc.drawings.map((d) => ({ id: d.id, name: d.name, summary: summary(d, doc.parts) })),
+    [doc.drawings, doc.parts],
   );
   return (
     <section

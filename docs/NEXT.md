@@ -10,7 +10,8 @@ This file is the single state file: update it at every merge; a new session star
 
 - Phase 3 (assemblies) has started, on `claude/elegant-euler-9z26fk`, not on main. **6.0 and the document half
   of 6.1 are done** (ADR-108): contract, schema 5 with a migration from 4, validation, 16 commands with
-  undo, expressions, merge, compare. Nothing in the app shows an assembly yet. Next: 6.1b, then 6.1c.
+  undo, expressions, merge, compare. **6.1b is done** (ADR-109): several parts in one project, in the app.
+  Nothing in the app shows an assembly yet. Next: 6.1c.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:
@@ -293,9 +294,8 @@ first failure (`fail-fast: true`), so a local run is the quickest way to see eve
 - 6.0 Contracts. **Done** (ADR-108), without the part cache record, which lands with 6.1c, and without the
   Phase 1 leftovers (§0), which land with what uses them (datum targets: Phase 4).
 - 6.1a Document model, file format, merge and compare. **Done.**
-- 6.1b Several parts in one project (PLAN §2.3 "multi-part documents"; missing from this list until
-  2026-12-25). The app edits `doc.parts[0]` in about 40 places, so an assembly would have one part to
-  place: an active part, and add, rename, duplicate, remove and switch parts in the tree.
+- 6.1b Several parts in one project. **Done** (ADR-109): the open part, and add, rename, duplicate, remove
+  and switch in the tree's header, the palette and (switch only) the phone's Parts tab.
 - 6.1c Per-part-version cache with the frames mates need (measure the size on the NIST models first).
 - 6.2 Viewport: instanced drawing, picking that returns the instance path.
 - 6.3 Insert, move, fasten; assembly tree. First usable slice.

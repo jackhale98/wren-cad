@@ -17,6 +17,8 @@ const NEEDS: Readonly<Record<string, keyof DeviceCapabilities>> = {
   boolean: 'editFeatures',
   [TREE_COMMAND_IDS.addToFolder]: 'editFeatures',
   'new-drawing': 'editDrawings',
+  'new-part': 'editFeatures',
+  'duplicate-part': 'editFeatures',
 };
 
 export function allowedCommands(

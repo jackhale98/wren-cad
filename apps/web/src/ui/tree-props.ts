@@ -42,7 +42,7 @@ export function useTreeProps(wb: Workbench, o: TreeOptions): TreeProps {
   const { density, nestSketches, setNestSketches, statuses, actions = 'full', values = false } = o;
   const doc = useDoc(wb);
   const ui = useObservable(wb.ui);
-  const part = doc.parts[0];
+  const { part } = wb;
   const shownIds = useObservable(wb.shownSketchIds);
   const shownRefs = useObservable(wb.shownReferenceIds);
   const collapsed = useObservable(wb.collapsedFolders);
@@ -57,7 +57,7 @@ export function useTreeProps(wb: Workbench, o: TreeOptions): TreeProps {
 
   // The eye of each sketch matches the viewport exactly: `shown` comes from the same resolver.
   // M3.7: the rows show suppression as the active configuration sees it.
-  const effective = wb.config.resolved().doc.parts[0];
+  const effective = wb.partIn(wb.config.resolved().doc);
   const items = useMemo<FeatureTreeItem[]>(() => {
     const eff = new Map((effective?.features ?? []).map((f) => [f.id, f.suppressed === true]));
     return (part?.features ?? []).map((f) => {

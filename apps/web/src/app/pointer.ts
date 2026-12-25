@@ -4,6 +4,7 @@
 
 import type {
   CircularPatternFeature,
+  EntityQuery,
   EntityRef,
   Feature,
   Id,
@@ -489,7 +490,10 @@ export async function refFor(
   const part = wb.part;
   const modeling = wb.modeling;
   if (!part || wb.config.exportingAll) return null;
-  return refForHit(hit, part.id, (p, q) => modeling?.refFor(p, q) ?? Promise.resolve(null), as);
+  const ask = (p: Id, q: EntityQuery) => modeling?.refFor(p, q) ?? Promise.resolve(null);
+  const ref = await refForHit(hit, part.id, ask, as);
+  // Another part was opened meanwhile: this one's geometry means nothing there.
+  return wb.part?.id === part.id ? ref : null;
 }
 
 export function pickRef(wb: Workbench, ref: EntityRef): void {

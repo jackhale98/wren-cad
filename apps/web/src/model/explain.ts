@@ -8,12 +8,12 @@
 
 import type { Feature, FeatureStatus, Id, WrenDoc } from '@wren-cad/contracts';
 import { Namer } from '@wren-cad/sketch';
+import { featureIn } from './parts';
 
 /** "fillet face of Fillet 1", "side of Arc 2 (Extrude 1)", "end face of Extrude 1". */
 export function describeFaceName(doc: WrenDoc, name: string): string {
-  const part = doc.parts[0];
   const m = /^F([0-9A-Z]+):(.*)$/.exec(name);
-  const f = m ? part?.features.find((x) => x.id === m[1]) : undefined;
+  const f = m ? featureIn(doc, m[1]) : undefined;
   if (!m || !f) return 'a face';
   const role = m[2] as string;
   // Boolean / push-pull images keep the original face name inside `face(...)`.
@@ -21,7 +21,7 @@ export function describeFaceName(doc: WrenDoc, name: string): string {
   if (inner) return describeFaceName(doc, inner[1] as string);
   const side = /^side\(S([0-9A-Z]+):e\(([^)]+)\)\)$/.exec(role);
   if (side) {
-    const sk = part?.features.find((x) => x.id === side[1]);
+    const sk = featureIn(doc, side[1]);
     const curve = sk?.type === 'sketch' ? new Namer(sk.entities).entity(side[2] as Id) : 'a curve';
     return `side of ${curve} (${f.name})`;
   }
@@ -72,7 +72,7 @@ export function explainStatus(doc: WrenDoc, status: FeatureStatus): FeatureStatu
   const e = status.error;
   if (!e) return status;
   if (e.code !== 'UNSUPPORTED_FEATURE') return status;
-  const f = doc.parts[0]?.features.find((x) => x.id === status.featureId);
+  const f = featureIn(doc, status.featureId);
   if (!isBlend(f) || f.propagate !== false) return status;
   const picked = new Set(f.edges.map((r) => r.name));
   const extra = (e.entityRefs ?? []).filter((n) => !picked.has(n) && n.startsWith('edge('));

@@ -54,20 +54,25 @@ export const isMissingActive = (part: Part | null | undefined): boolean => {
 
 /**
  * What a regen reads, without the configuration data itself: two configurations that resolve to
- * the same values have the same key, whatever the other configurations override.
+ * the same values have the same key, whatever the other configurations override. With `partId`,
+ * only that part counts: an edit of another part is no change to it.
  */
-export function valueKey(resolved: WrenDoc): string {
-  const part = resolved.parts[0];
-  if (!part) return docKey(resolved);
-  const {
-    configurations: _c,
-    activeConfigurationId: _a,
-    properties: _p,
-    folders: _f,
-    color: _col,
-    ...rest
-  } = part;
-  return docKey({ ...resolved, parts: [rest as Part] });
+export function valueKey(resolved: WrenDoc, partId?: Id): string {
+  const parts = resolved.parts.filter((p) => partId === undefined || p.id === partId);
+  return docKey({
+    ...resolved,
+    parts: parts.map((part) => {
+      const {
+        configurations: _c,
+        activeConfigurationId: _a,
+        properties: _p,
+        folders: _f,
+        color: _col,
+        ...rest
+      } = part;
+      return rest as Part;
+    }),
+  });
 }
 
 /* --------------------------------------------------------------------------- mass */

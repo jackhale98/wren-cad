@@ -12,6 +12,7 @@ import type {
   GeometricConstraintDraft,
   HighlightItem,
   Id,
+  Part,
   PickHit,
   RegenResult,
   SketchConstraint,
@@ -33,6 +34,7 @@ import {
 import { recognizeStroke, strokeFragment } from '@wren-cad/sketch/recognize';
 import type { GeometricConstraintKind, SketchToolId } from '@wren-cad/ui';
 import { toWorld } from '../model/frames';
+import { partWithFeature } from '../model/parts';
 import { toleranceFor } from '../selection/pick';
 import { ToggleGuard } from '../selection/toggle-guard';
 import {
@@ -270,8 +272,13 @@ export class SketchSession {
 
   // ------------------------------------------------------------------ lifecycle
 
+  /** The sketch's own part: edits still being solved land there, whichever part is open by then. */
+  private part(): Part | undefined {
+    return partWithFeature(this.wb.doc, this.featureId);
+  }
+
   feature(): SketchFeature | null {
-    const f = this.wb.part?.features.find((x) => x.id === this.featureId);
+    const f = this.part()?.features.find((x) => x.id === this.featureId);
     return f?.type === 'sketch' ? f : null;
   }
 
@@ -357,7 +364,7 @@ export class SketchSession {
 
   private discardIfEmpty(finish: boolean): void {
     const f = this.feature();
-    const part = this.wb.part;
+    const part = this.part();
     if (!finish || !f || !part || !this.isNew || f.entities.length > 0) return;
     this.wb.apply(
       { kind: 'removeFeature', partId: part.id, featureId: f.id },
@@ -567,7 +574,7 @@ export class SketchSession {
     return this.serial('refit', async () => {
       this.refitPending = false;
       const f = this.feature();
-      const part = this.wb.part;
+      const part = this.part();
       if (!f || !part || this.disposed || this.drag) return;
       const res = await this.solveData(f, true);
       if (res.status === 'solved' && JSON.stringify(res.entities) !== JSON.stringify(f.entities)) {
@@ -680,7 +687,7 @@ export class SketchSession {
   ): Promise<void> {
     return this.serial('commit', async () => {
       const f = this.feature();
-      const part = this.wb.part;
+      const part = this.part();
       if (!f || !part) return;
       const next = edit(f);
       // An edit that changed nothing (a refused operation) is not an undo step.
@@ -1376,7 +1383,7 @@ export class SketchSession {
 
   private applyDragResult(res: SketchSolveResult, key: string): void {
     const f = this.feature();
-    const part = this.wb.part;
+    const part = this.part();
     if (!f || !part || res.status === 'failed') {
       // No result to show: the links it was carrying are not highlighted any more.
       this.patch({ carrying: [] });

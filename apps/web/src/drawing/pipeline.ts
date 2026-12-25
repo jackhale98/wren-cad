@@ -33,6 +33,7 @@ import {
 } from '@wren-cad/drawing';
 import type { HoleCalloutData, HoleDepth } from '@wren-cad/drawing/annotation';
 import { drawingDocument } from '../doc/drawing-support';
+import { featureIn } from '../model/parts';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
 import type { DrawingKernel } from './kernel';
@@ -88,7 +89,7 @@ export function chamferCalloutData(
 ): { distance?: number; angle?: number } | undefined {
   if (a.source?.kind !== 'feature') return undefined;
   const featureId = a.source.featureId;
-  const f = doc.parts[0]?.features.find((x) => x.id === featureId);
+  const f = featureIn(doc, featureId);
   if (f?.type !== 'chamfer') return undefined;
   const ev = evalWith(doc);
   const distance = ev(f.mode.distance, 'length');
@@ -109,7 +110,7 @@ export function holeCalloutData(
   a: HoleCalloutAnnotation,
   count: number,
 ): HoleCalloutData | undefined {
-  const f = doc.parts[0]?.features.find((x) => x.id === a.source.featureId);
+  const f = featureIn(doc, a.source.featureId);
   const ev = evalWith(doc);
   const depthOf = (e: Expr): HoleDepth => ev(e, 'length') ?? 'unknown';
   // Without a length the thread runs along its whole face: nothing to state.

@@ -6,6 +6,7 @@
 
 import type { Feature, Id, WrenDoc } from '@wren-cad/contracts';
 import { copiedFeatures, entityRefs, nameTouchesFeature } from '@wren-cad/document';
+import { partWithFeature } from './parts';
 
 export interface LineageRef {
   id: Id;
@@ -29,7 +30,8 @@ export function selectionLineage(
   doc: WrenDoc,
   name: string,
 ): { madeBy?: LineageRef; sketch?: LineageRef } {
-  const features = doc.parts[0]?.features ?? [];
+  // A name only points into the part it belongs to.
+  const features = doc.parts.find((p) => touching(p.features, name).length > 0)?.features ?? [];
   const hit = touching(features, name);
   const madeBy = hit.findLast((f) => f.type !== 'sketch');
   const sketches = hit.filter((f) => f.type === 'sketch');
@@ -46,7 +48,7 @@ export function selectionLineage(
 
 /** What `feature` is built from: the latest feature each of its references points into. */
 export function featureParents(doc: WrenDoc, feature: Feature): Feature[] {
-  const features = doc.parts[0]?.features ?? [];
+  const features = partWithFeature(doc, feature.id)?.features ?? [];
   const out = new Map<Id, Feature>();
   for (const r of entityRefs(feature)) {
     const maker = touching(features, r.name).findLast((f) => f.id !== feature.id);
@@ -65,7 +67,7 @@ export function featureLineage(
   doc: WrenDoc,
   id: Id,
 ): { parents: LineageRef[]; children: LineageRef[] } {
-  const features = doc.parts[0]?.features ?? [];
+  const features = partWithFeature(doc, id)?.features ?? [];
   const self = features.find((f) => f.id === id);
   if (!self) return { parents: [], children: [] };
   return {

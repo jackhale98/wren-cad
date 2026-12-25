@@ -203,8 +203,8 @@ export async function exportAll(wb: Workbench, request: ExportRequest): Promise<
               });
             }
           } else {
-            const color =
-              resolved.doc.parts[0]?.color ?? resolved.doc.parts[0]?.material?.appearance;
+            const shown = resolved.doc.parts.find((p) => p.id === part.id);
+            const color = shown?.color ?? shown?.material?.appearance;
             const r = await guard(exportMeshes(modeling, part.id, request, color));
             if (!r.ok) {
               skipped.push(nameOf(f.configurationId));

@@ -10,6 +10,8 @@ const ids = [
   'plane',
   'boolean',
   'new-drawing',
+  'new-part',
+  'duplicate-part',
   'section',
   'undo',
   'open-file',

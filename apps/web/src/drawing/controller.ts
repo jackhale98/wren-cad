@@ -238,8 +238,7 @@ export class DrawingController {
   async create(defaults: DrawingDefaults | null = null): Promise<Id | null> {
     await ensureDrawingSupport();
     const wb = this.wb;
-    const doc = wb.doc;
-    const part = doc.parts[0];
+    const { doc, part } = wb;
     if (!part) {
       this.toast('There is no part to draw yet.', 'error');
       return null;

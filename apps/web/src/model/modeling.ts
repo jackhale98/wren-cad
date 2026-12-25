@@ -306,6 +306,7 @@ export function createRegenLoop(options: RegenLoopOptions): RegenLoop {
       const stale =
         mySeq < lastDelivered ||
         result.revision <= (lastRevision.get(result.partId) ?? Number.NEGATIVE_INFINITY) ||
+        partId !== partOf(getDoc()) || // another part was opened meanwhile
         (quality === 'fine' && doc !== getDoc());
       if (!stale) {
         lastDelivered = mySeq;

@@ -8,6 +8,7 @@ import type { DeviceCapabilities, WrenDoc } from '@wren-cad/contracts';
 import { lazy, type ReactNode, Suspense } from 'react';
 import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
+import { featureIn } from '../model/parts';
 import { inlineFeatureValues } from '../platform/value-edit';
 
 const FeatureValuesPane = lazy(() => import('./FeatureValuesPane'));
@@ -21,9 +22,7 @@ export function useFeatureValues(
   const ui = useObservable(wb.ui);
   if (!inlineFeatureValues(caps) || !ui.featureId || ui.sketch) return undefined;
   // The feature as the active configuration shows it (M3.7); Default's is the stored one.
-  const f =
-    wb.config.effectiveFeature(ui.featureId) ??
-    doc.parts[0]?.features.find((x) => x.id === ui.featureId);
+  const f = wb.config.effectiveFeature(ui.featureId) ?? featureIn(doc, ui.featureId);
   if (!f || f.type === 'sketch') return undefined;
   return (
     <Suspense fallback={null}>

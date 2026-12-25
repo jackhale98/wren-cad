@@ -6,7 +6,8 @@ import { EmptyState } from '../shells/shared';
 export interface PartListItem {
   id: string;
   name: string;
-  visible: boolean;
+  /** Shown in the view; absent for a part that is not open (nothing of it is on screen to hide). */
+  visible?: boolean;
   /** CSS colour of the part's material swatch. */
   color?: string;
 }
@@ -21,7 +22,7 @@ export interface PartsPanelProps {
   className?: string;
 }
 
-/** Parts list (phone sheet): tap a part to focus it, the eye hides or shows it. */
+/** Parts list (phone sheet): tap a part to open it (the open one: zoom to it); the eye hides it. */
 export function PartsPanel({
   parts,
   selectedId,
@@ -69,25 +70,27 @@ export function PartsPanel({
                 <span
                   className={cn(
                     'min-w-0 flex-1 truncate text-sm font-medium',
-                    p.visible ? 'text-fg' : 'text-fg-muted line-through',
+                    p.visible === false ? 'text-fg-muted line-through' : 'text-fg',
                   )}
                 >
                   {p.name}
                 </span>
               </button>
-              <button
-                type="button"
-                aria-label={`${p.visible ? 'Hide' : 'Show'} ${p.name}`}
-                aria-pressed={!p.visible}
-                onClick={() => onToggleVisible?.(p.id, !p.visible)}
-                className="flex size-14 shrink-0 items-center justify-center rounded-control text-fg-muted active:bg-surface-3"
-              >
-                {p.visible ? (
-                  <Eye className="size-5" aria-hidden />
-                ) : (
-                  <EyeOff className="size-5" aria-hidden />
-                )}
-              </button>
+              {p.visible === undefined ? null : (
+                <button
+                  type="button"
+                  aria-label={`${p.visible ? 'Hide' : 'Show'} ${p.name}`}
+                  aria-pressed={!p.visible}
+                  onClick={() => onToggleVisible?.(p.id, !p.visible)}
+                  className="flex size-14 shrink-0 items-center justify-center rounded-control text-fg-muted active:bg-surface-3"
+                >
+                  {p.visible ? (
+                    <Eye className="size-5" aria-hidden />
+                  ) : (
+                    <EyeOff className="size-5" aria-hidden />
+                  )}
+                </button>
+              )}
             </li>
           );
         })}

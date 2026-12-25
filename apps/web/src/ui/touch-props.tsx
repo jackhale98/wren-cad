@@ -210,15 +210,22 @@ export function useSectionProps(wb: Workbench): SectionPanelProps {
   };
 }
 
-/** Phone Parts tab: the document's parts, visibility and focus. */
+/** Phone Parts tab: the project's parts. Tap to open one, or to zoom to the open one. */
 export function usePartsProps(wb: Workbench): PartsPanelProps {
   const doc = useDoc(wb);
   useObservable(wb.ui);
+  const open = wb.part?.id;
   return {
     parts: doc.parts.map((p) => {
       const color = p.color ?? p.material?.appearance;
-      return { id: p.id, name: p.name, visible: wb.partVisible(p.id), ...(color ? { color } : {}) };
+      return {
+        id: p.id,
+        name: p.name,
+        ...(p.id === open ? { visible: wb.partVisible(p.id) } : {}),
+        ...(color ? { color } : {}),
+      };
     }),
+    ...(doc.parts.length > 1 ? { selectedId: open ?? null } : {}),
     onSelect: (id) => wb.focusPart(id),
     onToggleVisible: (id, visible) => wb.setPartVisible(id, visible),
     // M4: drawings, review only on a phone (PLAN §9.1: editing there is parameters and simple features).

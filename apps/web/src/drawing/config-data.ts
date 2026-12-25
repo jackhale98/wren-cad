@@ -72,7 +72,7 @@ export class ConfigDataSource {
   async get(configId: Id | null): Promise<ConfigLookup> {
     const { wb } = this;
     const doc = wb.doc;
-    const part = doc.parts[0];
+    const part = wb.partIn(doc); // the drawing's: opening a drawing opens its part
     if (!part) return { ok: false, reason: 'missing', message: 'The part is gone' };
     if (configId !== null && !(part.configurations ?? []).some((c) => c.id === configId))
       return { ok: false, reason: 'missing', message: 'That configuration no longer exists' };
@@ -99,7 +99,7 @@ export class ConfigDataSource {
     }
 
     const resolved = host.resolveConfiguration(doc, part.id, configId).doc;
-    const key = `${host.keyOf(configId)}|${modelKey(resolved)}`;
+    const key = `${part.id}|${host.keyOf(configId)}|${modelKey(resolved)}`;
     const hit = this.others.get(key);
     if (hit) return { ok: true, data: hit };
     const modeling = wb.modeling;
@@ -183,7 +183,8 @@ export class ConfigDataSource {
 function massOf(result: RegenResult, doc: WrenDoc): number | 'building' | undefined {
   const m = host.summarizeMass(result.bodies)?.mass;
   if (m !== undefined) return m;
-  return doc.parts[0]?.material !== undefined && result.bodies.length > 0 ? 'building' : undefined;
+  const part = doc.parts.find((p) => p.id === result.partId);
+  return part?.material !== undefined && result.bodies.length > 0 ? 'building' : undefined;
 }
 
 const withMass = (m: number | 'building' | undefined): { mass?: number | 'building' } =>

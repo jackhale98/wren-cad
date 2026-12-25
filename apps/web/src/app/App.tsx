@@ -55,6 +55,8 @@ const ConfigNotices = lazy(() =>
   import('../ui/ConfigNotices').then((m) => ({ default: m.ConfigNotices })),
 );
 const ConfigurationBar = lazy(() => import('../ui/ConfigurationBar'));
+// M6 6.1b: which part is open, and the list to switch, add, rename, duplicate and delete.
+const PartBar = lazy(() => import('../ui/PartBar'));
 // M5a: the PMI export/import report, fetched only when there is one.
 const PmiNotice = lazy(() => import('../ui/PmiNotice').then((m) => ({ default: m.PmiNotice })));
 const ConfigurationPanel = lazy(() => import('../ui/ConfigurationPanel'));
@@ -105,7 +107,7 @@ export function App({ wb }: { wb: Workbench }) {
   const regen = useObservable(wb.regen);
   const engine = useObservable(wb.engine);
   const exportFolder = useExportFolder(wb);
-  const part = doc.parts[0];
+  const { part } = wb;
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => onSwUpdateAvailable(() => setUpdateReady(true)), []);
   useEffect(() => installKernelMemoryHook(wb), [wb]);
@@ -227,6 +229,21 @@ export function App({ wb }: { wb: Workbench }) {
         hint: 'Put this part on a sheet',
         run: () => wb.openDrawing(null),
       },
+      { id: 'new-part', label: 'New part', hint: 'In this project', run: () => wb.addPart() },
+      {
+        id: 'duplicate-part',
+        label: 'Duplicate part',
+        hint: 'A copy in this project',
+        run: () => part && wb.duplicatePart(part.id),
+      },
+      ...doc.parts
+        .filter((p) => p.id !== part?.id)
+        .map((p) => ({
+          id: `open-part-${p.id}`,
+          label: `Open ${p.name}`,
+          hint: 'Part',
+          run: () => wb.openPart(p.id),
+        })),
       {
         id: 'origin-planes',
         label: originPlanes ? 'Hide origin planes' : 'Show origin planes',
@@ -276,6 +293,8 @@ export function App({ wb }: { wb: Workbench }) {
       originPlanes,
       projection,
       fullEditor,
+      doc.parts,
+      part,
     ],
   );
 
@@ -382,6 +401,11 @@ export function App({ wb }: { wb: Workbench }) {
           projectBar={
             <Suspense fallback={null}>
               <ProjectBar wb={wb} caps={caps} />
+            </Suspense>
+          }
+          partBar={
+            <Suspense fallback={null}>
+              <PartBar wb={wb} caps={caps} />
             </Suspense>
           }
           configurationBar={

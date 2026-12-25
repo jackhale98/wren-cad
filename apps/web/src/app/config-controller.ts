@@ -29,6 +29,7 @@ import {
   ulid,
 } from '@wren-cad/document';
 import type { ConfigTableEdit, EditScope, PastePlan } from '@wren-cad/ui';
+import { featureIn } from '../model/parts';
 import { ConfigBuilds } from './config-builds';
 import {
   activeIdOf,
@@ -75,12 +76,12 @@ export class ConfigController {
   });
   readonly builds: ConfigBuilds;
   readonly lastSwitch: Observable<SwitchTiming | null> = observable<SwitchTiming | null>(null);
-  private memo: { raw: unknown; out: ResolvedConfiguration } | null = null;
+  private memo: { raw: unknown; partId: Id | undefined; out: ResolvedConfiguration } | null = null;
   private switching: { id: Id | null; at: number } | null = null;
   private seq = 0;
   /** An inherited-value edit is in progress (previews) and will be announced on commit. */
   private pendingInherited: ConfigTarget | null = null;
-  private tableMemo: { raw: unknown; model: TableModel } | null = null;
+  private tableMemo: { raw: unknown; partId: Id; model: TableModel } | null = null;
 
   constructor(private readonly wb: Workbench) {
     this.builds = new ConfigBuilds(wb);
@@ -88,13 +89,13 @@ export class ConfigController {
 
   // ------------------------------------------------------------------ what is regenerated
 
-  /** The effective document of the active configuration (memoised per stored document). */
+  /** The effective document of the open part's active configuration (memoised). */
   resolved(): ResolvedConfiguration {
     const raw = this.wb.store.getDoc();
-    if (this.memo?.raw === raw) return this.memo.out;
-    const part = raw.parts[0];
-    const out = part ? resolveConfiguration(raw, part.id) : { doc: raw, issues: [] };
-    this.memo = { raw, out };
+    const partId = this.wb.partIn(raw)?.id;
+    if (this.memo?.raw === raw && this.memo.partId === partId) return this.memo.out;
+    const out = partId ? resolveConfiguration(raw, partId) : { doc: raw, issues: [] };
+    this.memo = { raw, partId, out };
     return out;
   }
 
@@ -115,16 +116,17 @@ export class ConfigController {
 
   /** The feature as the active configuration shows it. */
   effectiveFeature(id: Id): Feature | undefined {
-    return this.resolved().doc.parts[0]?.features.find((f) => f.id === id);
+    return featureIn(this.resolved().doc, id);
   }
 
   table(lengthUnit: string): TableModel | null {
     const raw = this.wb.store.getDoc();
-    if (this.tableMemo?.raw === raw) return this.tableMemo.model;
-    const part = raw.parts[0];
+    const part = this.wb.partIn(raw);
     if (!part) return null;
+    if (this.tableMemo?.raw === raw && this.tableMemo.partId === part.id)
+      return this.tableMemo.model;
     const model = buildTableModel(raw, part, lengthUnit);
-    this.tableMemo = { raw, model };
+    this.tableMemo = { raw, partId: part.id, model };
     return model;
   }
 

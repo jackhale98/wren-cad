@@ -436,6 +436,11 @@ export {
   NavigationSettings,
   type NavigationSettingsProps,
 } from './panels/NavigationSettings';
+export {
+  PartSwitcher,
+  type PartSwitcherItem,
+  type PartSwitcherProps,
+} from './panels/PartSwitcher';
 export { type PartListItem, PartsPanel, type PartsPanelProps } from './panels/PartsPanel';
 export {
   RadialEditor,

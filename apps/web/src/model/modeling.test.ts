@@ -94,6 +94,33 @@ describe('regen loop', () => {
     loop.dispose();
   });
 
+  it('drops the result of a part that is no longer the open one (the same document)', async () => {
+    const doc: WrenDoc = newDoc({ firstPart: 'P' });
+    doc.parts.push({ id: 'Q', name: 'Q', features: [], rollbackIndex: 0 });
+    const [first] = doc.parts;
+    const s = scripted();
+    const got: RegenOutcome[] = [];
+    let open = first?.id ?? '';
+    const loop = createRegenLoop({
+      port: s.port,
+      getDoc: () => doc,
+      partOf: () => open,
+      onResult: (o) => got.push(o),
+      idle: manualIdle().idle,
+    });
+    loop.request();
+    open = 'Q'; // another part was opened while the first was regenerating
+    loop.request();
+    s.answer(0);
+    await tick();
+    expect(got).toEqual([]);
+    expect(s.calls[1]?.request.partId).toBe('Q');
+    s.answer(1);
+    await tick();
+    expect(got.map((o) => o.result.partId)).toEqual(['Q']);
+    loop.dispose();
+  });
+
   it('coarse immediately, fine on idle, one call in flight, latest doc wins', async () => {
     let doc: WrenDoc = newDoc({ firstPart: 'P' });
     const s = scripted();

@@ -503,6 +503,19 @@ them.
 See [Import and export](#import-and-export). An imported file becomes a feature, and you can set its
 operation (New, Add, Cut or Intersect) like any other solid.
 
+### Several parts in one project
+
+A project can hold several parts. You see and edit one at a time, the open part. They share the
+project's parameters, so one value can drive two parts.
+
+- **Switch.** The button above the feature tree names the open part. Press it for the list of parts,
+  and choose one to open it. On the phone, use the **Parts** tab.
+- **New part**, **Duplicate**, **Rename** and **Delete** are in the same list (desktop and tablet), and
+  **New part**, **Duplicate part** and **Open** are in the command palette. A duplicate is independent:
+  changing it leaves the original as it is. A part that a drawing shows cannot be deleted.
+- **Undo** opens the part it changes, so you always see what it did.
+- **Export** writes the open part. Drawings, configurations and materials belong to one part each.
+
 ### Bodies
 
 A part can have several bodies. A new feature with the **Add** operation joins the bodies it
@@ -611,7 +624,7 @@ A part can have several **configurations**, such as a Long and a Short version, 
   - **Reset to default** on an Override marker removes the override.
 - **Suppressing.** In the feature tree's actions choose **Suppress in this configuration only** or **Suppress in all configurations**. A new feature is never suppressed in the other configurations. On the phone, Suppress affects the active configuration only.
 - **The table.** **Manage…** in the pill opens the configuration table (desktop and tablet). Rows are configurations, columns are parameters, each feature's expressions and options, suppression, material, colour, part number and description. Cells that differ from Default are highlighted. Type expressions with units in a cell, press Delete to reset it, double-click a feature value to jump to it in the inspector, and paste a block from a spreadsheet (configuration names in the first column, optional header row) to create configurations in one undo step. The Status and Mass columns come from the background check.
-- **Part properties.** The part inspector has Part number and Description. Without a part number, the name is the document name plus the configuration name, such as "Bracket-Long". The inspector also lists the mass of every configuration.
+- **Part properties.** The part inspector has Part number and Description. Without a part number, the name is the document name plus the configuration name, such as "Bracket-Long" (with several parts, the part's name comes between them). The inspector also lists the mass of every configuration.
 - **Exporting.** The Export form offers **Active** or **All**: one file per configuration, named by part number. If two configurations would write the same file name, Wren warns and exports nothing. Give them different part numbers.
 - **Needs attention.** An override that no longer fits (for example a field that was removed) marks that feature "needs attention" in that configuration only, with the reason; the override is kept. If the active configuration itself is missing, Wren says so and shows Default only until you choose a configuration. It never switches silently.
 - **Versions.** Compare lists configuration changes ("Long: width 45 mm"); merges combine edits to different configurations and flag the same cell edited on both sides.
@@ -687,7 +700,8 @@ A field that uses a parameter shows a small **fx** badge, and screen readers ann
 width". A dimension label shows **width = 80**.
 
 In the **Params** tab each parameter says **Used by N**. Press it to list the features and sketch
-dimensions that use it (and other parameters that refer to it). Choose an entry to select that feature. For
+dimensions that use it (and other parameters that refer to it). Choose an entry to select that feature
+(in a project with several parts this opens its part). For
 a sketch dimension, the sketch opens if needed and the dimension is selected. A parameter nothing uses says
 **Not used yet**.
 

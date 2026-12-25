@@ -55,6 +55,7 @@ export function onRegen(wb: Workbench, raw: RegenView): void {
     wb.heals = healsFrom(outcome.result.features);
     wb.healsFor = outcome.doc;
   }
+  if (outcome.source === 'live') wb.partBuilt(outcome.result.partId);
   wb.regen.set(outcome);
   // Before shows other geometry: the selection waits for the real result.
   if (!wb.ui.get().before) wb.remapSelection(outcome.result);
@@ -115,12 +116,17 @@ export function keepInView(wb: Workbench, view: RegenView): void {
   if (wb.fitOnFirstGeometry || outside) v.fitAll(false);
 }
 
+/** What the cached meshes were made from: an edit of another part leaves them valid. */
+const cacheKeyOf = (doc: WrenDoc): string => docKey({ ...doc, parts: doc.parts.slice(0, 1) });
+
 export function showCached(wb: Workbench, doc: WrenDoc): void {
-  const geometry = decodeCache(wb.cache, docKey(doc));
+  // The cache holds the first part, the one a project opens with (6.1c: every part).
+  const part = wb.partIn(doc);
+  if (part !== doc.parts[0]) return;
+  const geometry = decodeCache(wb.cache, cacheKeyOf(doc));
   if (!geometry) return;
-  wb.cacheKey = geometry.key;
-  wb.savedCacheKey = geometry.key;
-  const part = doc.parts[0];
+  // Just read from storage; coming back to this part later, the cache may be newer than that.
+  if (wb.cacheKey === null) wb.cacheKey = wb.savedCacheKey = geometry.key;
   const current = wb.regen.get();
   // Never replace live geometry of this very part (only a previous document's, or nothing).
   if (!part || (current?.source === 'live' && current.result.partId === part.id)) return;
@@ -155,7 +161,8 @@ export function markCachedFrame(wb: Workbench): void {
 export function updateMeshCache(wb: Workbench, view: RegenView): void {
   // Keyed by the stored document (what a reload reads), not the resolved one (M3.7); only the
   // current document is ever cached, so the stored one is the view's own.
-  const key = docKey(wb.doc);
+  if (view.result.partId !== wb.doc.parts[0]?.id) return;
+  const key = cacheKeyOf(wb.doc);
   if (key === wb.cacheKey) return;
   const geometry: CachedGeometry = {
     key,
@@ -172,7 +179,7 @@ export function updateMeshCache(wb: Workbench, view: RegenView): void {
 export function scheduleCacheSave(wb: Workbench): void {
   clearTimeout(wb.cacheTimer);
   wb.cacheTimer = setTimeout(() => {
-    if (wb.cacheKey !== wb.savedCacheKey && docKey(wb.doc) === wb.cacheKey)
+    if (wb.cacheKey !== wb.savedCacheKey && cacheKeyOf(wb.doc) === wb.cacheKey)
       void wb.autosaver
         .flush()
         .then(() => wb.saveToLibrary(wb.doc))

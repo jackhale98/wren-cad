@@ -22,6 +22,7 @@ import type { SketchSession } from '../app/sketch-session';
 import type { SketchUi } from '../app/state';
 import type { Workbench } from '../app/workbench';
 import { describeEdgeName } from '../model/explain';
+import { featureIn } from '../model/parts';
 import { describeRef } from './Inspector';
 
 /** Entity ids of a sketch whose linked source no longer resolves (needs attention). */
@@ -57,7 +58,7 @@ export function SketchEditPanels({
   touch: boolean;
 }) {
   useObservable(wb.treeStatuses);
-  const f = doc.parts[0]?.features.find((x) => x.id === ui.featureId);
+  const f = featureIn(doc, ui.featureId);
   if (f?.type !== 'sketch') return null;
   const size = touch ? 'touch' : 'md';
   const tools = session.edits;

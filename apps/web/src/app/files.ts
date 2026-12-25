@@ -32,9 +32,11 @@ export function setProjectFiles(
   wb.fitOnFirstGeometry = true;
 }
 
-export function attachmentsFor(wb: Workbench, doc: WrenDoc): Attachment[] {
+/** The files the imports of a part read (the open part unless another is named). */
+export function attachmentsFor(wb: Workbench, doc: WrenDoc, partId?: Id): Attachment[] {
   const out: Attachment[] = [];
-  for (const f of doc.parts[0]?.features ?? []) {
+  const part = partId === undefined ? wb.partIn(doc) : doc.parts.find((p) => p.id === partId);
+  for (const f of part?.features ?? []) {
     if (f.type !== 'import') continue;
     const bytes = wb.extra.get(f.source.path);
     if (bytes) out.push({ path: f.source.path, sha256: f.source.sha256, bytes });
@@ -132,7 +134,6 @@ export function loadDocument(
     chooser: null,
     candidates: null,
   });
-  const old = wb.part?.id;
   // Edits made while a switch was in flight are still pending for the outgoing document: save
   // them with that document's own files (snapshotted here), then let the new one load.
   const outgoing = wb.doc.meta.id;
@@ -150,18 +151,18 @@ export function loadDocument(
         wb.retired.delete(outgoing);
     });
   }
+  // The new project opens at its first part (a copy of a project has the same part ids).
+  const openPart = wb.openPartId.get();
+  wb.openPartId.set(null);
   const r = wb.store.load(bundle.doc);
   if (!r.ok) {
+    wb.openPartId.set(openPart);
     wb.toast(r.error, 'error');
     return false;
   }
   clearTimeout(wb.cacheTimer);
   wb.setProjectFiles(bundle, inLibrary);
   writeLastDoc(bundle.doc.meta.id);
-  if (old && old !== wb.part?.id) {
-    wb.loop?.forget(old);
-    void wb.modeling?.closePart(old);
-  }
   wb.showCached(wb.doc);
   wb.kernelIfNothingCached();
   wb.pushPull.cancel();
@@ -197,7 +198,8 @@ export function setPartVisible(wb: Workbench, id: Id, visible: boolean): void {
 
 export function focusPart(wb: Workbench, id: Id): void {
   const view = wb.regen.get();
-  if (!view || view.result.partId !== id) return;
+  if (wb.part?.id !== id) return void wb.openPart(id);
+  if (view?.result.partId !== id) return;
   const b = wb.bounds();
   if (!b) return;
   const c: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];

@@ -57,6 +57,17 @@ function docWith(
 }
 
 describe('paramUsage (Params tab "Used by")', () => {
+  it('says which part an entry is in when the project has several', () => {
+    const one = docWith([['depth', '5 mm']], [extrude('depth')]);
+    expect(paramUsage(one).P1?.map((u) => u.label)).toEqual(['Extrude 1']);
+    const [part] = one.parts;
+    if (!part) throw new Error('no part');
+    const pin = { ...part, id: 'PB', name: 'Pin', features: [{ ...extrude('depth'), id: 'X2' }] };
+    const two = paramUsage({ ...one, parts: [part, pin] }).P1 ?? [];
+    expect(two.map((u) => u.label)).toEqual(['Part 1: Extrude 1', 'Pin: Extrude 1']);
+    expect(two.map((u) => u.featureId)).toEqual(['X1', 'X2']);
+  });
+
   it('lists features, sketch dimensions and other parameters that use each parameter', () => {
     const doc = docWith(
       [

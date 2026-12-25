@@ -68,6 +68,7 @@ import type { FaceInfo, SectionSettings } from '../model/faces';
 import { isOriginPlane, ORIGIN_FRAMES, type PlaneFrame, toPlaneFrame } from '../model/frames';
 import { foldHeals, type Heal } from '../model/heal';
 import { type Attachment, createRegenLoop, type Modeling, type RegenLoop } from '../model/modeling';
+import { openPartOf } from '../model/parts';
 import { readOriginToggle, writeOriginToggle } from '../model/reference-names';
 import { getDiagnostics } from '../platform/diagnostics';
 import { capabilitiesFor, policyFor, type TierPolicy } from '../platform/tier-policy';
@@ -86,6 +87,7 @@ import * as librarySave from './library-save';
 import { MeasureTool } from './measure-tool';
 import type { MotionPrefs } from './motion';
 import { type Observable, observable } from './observable';
+import * as parts from './open-part';
 import * as pointer from './pointer';
 import { PointerDowns } from './pointers';
 import * as sync from './project-sync';
@@ -493,6 +495,7 @@ export class Workbench {
       // Phones settle at coarse meshes (viewer-first, memory); others refine on idle.
       fine: this.policy.meshQuality === 'fine',
       getDoc: () => this.viewDoc(),
+      partOf: (doc) => this.partIn(doc)?.id ?? null,
       onResult: (o) => this.onRegen({ ...o, source: 'live' }),
       onMass: (o) => regenView.onMass(this, o.result),
       // As the engine resolves it (outputs.ts `densityOf`), for the deferred mass fetch (ADR-084).
@@ -518,7 +521,7 @@ export class Workbench {
     return docView.viewDoc(this);
   }
 
-  viewMemo: { doc: WrenDoc; index: number; out: WrenDoc } | null = null;
+  viewMemo: { doc: WrenDoc; partId: Id; index: number; out: WrenDoc } | null = null;
   private lastPickKey = '';
   /** Feature statuses of the last regen of the real (not rolled-back-for-picking) document. */
   readonly treeStatuses = observable<RegenResult['features'] | undefined>(undefined);
@@ -569,8 +572,52 @@ export class Workbench {
     return this.store.getDoc();
   }
 
+  // ------------------------------------------------------------------ parts (M6 6.1b)
+
+  /** The open part's id (`null`: the first). Set by `openPart` and document loads only. */
+  readonly openPartId = observable<Id | null>(null);
+  /** The part that was open before, to go back to when the open one is deleted. */
+  partBefore: Id | null = null;
+  /** Parts the engine holds shapes of, least recently built first. */
+  readonly builtParts = new Set<Id>();
+
+  /** The part being shown and edited. */
   get part(): Part | null {
-    return this.doc.parts[0] ?? null;
+    return openPartOf(this.doc, this.openPartId.get());
+  }
+
+  /** The open part as another document has it: a configuration's, a version's. */
+  partIn(doc: WrenDoc): Part | null {
+    const id = this.part?.id;
+    return doc.parts.find((p) => p.id === id) ?? null;
+  }
+
+  openPart(id: Id): boolean {
+    return parts.openPart(this, id);
+  }
+
+  openPartWith(featureId: Id): boolean {
+    return parts.openPartWith(this, featureId);
+  }
+
+  partBuilt(id: Id): void {
+    parts.partBuilt(this, id);
+  }
+
+  addPart(): boolean {
+    return parts.addPart(this);
+  }
+
+  duplicatePart(id: Id): boolean {
+    return parts.copyPart(this, id);
+  }
+
+  renamePart(id: Id, name: string): void {
+    parts.renamePart(this, id, name);
+  }
+
+  removePart(id: Id): boolean {
+    return parts.removePart(this, id);
   }
 
   // ------------------------------------------------------------------ document changes
@@ -584,6 +631,7 @@ export class Workbench {
   /** `loaded`: the document was replaced (open/new), not edited: nothing to autosave yet. */
   private onDocChange(doc: WrenDoc, loaded: boolean): void {
     this.syncCollapsed();
+    parts.followDocument(this, doc);
     if (loaded) this.config.reset();
     else this.config.builds.cancel();
     if (!this.ui.get().ready) return;
@@ -701,7 +749,9 @@ export class Workbench {
   undo(): void {
     const run = () => {
       this.changePreview.clear();
-      if (!this.store.undo()) this.toast('Nothing to undo', 'info');
+      const before = this.doc;
+      if (this.store.undo()) parts.followStep(this, before);
+      else this.toast('Nothing to undo', 'info');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));
@@ -711,7 +761,9 @@ export class Workbench {
   redo(): void {
     const run = () => {
       this.changePreview.clear();
-      if (!this.store.redo()) this.toast('Nothing to redo', 'info');
+      const before = this.doc;
+      if (this.store.redo()) parts.followStep(this, before);
+      else this.toast('Nothing to redo', 'info');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));
@@ -1469,8 +1521,8 @@ export class Workbench {
   }
 
   /** Attachment bytes of the document's import features (ImportFeature.source.path). */
-  attachmentsFor(doc: WrenDoc): Attachment[] {
-    return fileOps.attachmentsFor(this, doc);
+  attachmentsFor(doc: WrenDoc, partId?: Id): Attachment[] {
+    return fileOps.attachmentsFor(this, doc, partId);
   }
 
   saveToLibrary(doc: WrenDoc): Promise<void> {
@@ -1534,9 +1586,11 @@ export class Workbench {
     return fileOps.newDocument(this);
   }
 
-  /** Opens an editable copy of the demo bracket (saved to the library right away). */
-  /** Opens the drawing route (M4); `null` starts a new drawing of the part. */
+  /** Opens the drawing route (M4) and the part it draws; `null` starts a new one of the open part. */
   openDrawing(id: Id | null = null): void {
+    const subject = this.doc.drawings.find((d) => d.id === id)?.subject.partId;
+    // A part that is gone still opens its drawing, which says so.
+    if (this.doc.parts.some((p) => p.id === subject) && !this.openPart(subject as Id)) return;
     this.patchUi({ drawing: { id }, radial: null, bubble: null });
   }
 
@@ -1544,6 +1598,7 @@ export class Workbench {
     this.patchUi({ drawing: null });
   }
 
+  /** Opens an editable copy of the demo bracket (saved to the library right away). */
   openDemo(): Promise<void> {
     return fileOps.openDemo(this);
   }

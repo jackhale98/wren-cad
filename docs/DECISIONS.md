@@ -3902,3 +3902,27 @@ Implements the owner's decisions of 2026-11-23 (`docs/m6-design.md` §9). Where 
 - **Left out until used:** mate limits (P2), `collapsed` folders (a view setting), the assembly as a
   drawing's subject (6.6), the solver's result type (6.4), the part cache record (with the cache), and the
   Phase 1 leftovers. All are additive.
+
+## ADR-109: One part is open at a time (M6 slice 6.1b, 2026-12-25, lead)
+
+A project could hold several parts, but the app only ever showed and edited the first.
+
+- **The open part** (`Workbench.part`) is the one on screen and the one edited. It is app state, not part of
+  the document: two devices, or two people, can have different parts open. A project opens on its first part.
+- **Opening another part starts from an empty view.** Selection, open tools, section, comparison and bodies
+  belong to the part that was shown. A regen result or a picked reference that arrives for a part no
+  longer open is dropped.
+- **Undo and redo open the part they change.** Otherwise a step in another part would seem to do nothing.
+- **A duplicate gets new ids for everything**, and its references are rewritten to them. The new ids sort
+  in the same order as the old ones, because names of edges and vertices list their faces in id order;
+  any other order would leave the copy's references unresolved.
+- **The engine keeps two parts besides the open one**, so going back is quick; older ones are closed to
+  free their shapes. The saved mesh cache holds the first part only, the one a project opens on (6.1c
+  replaces it with a cache per part).
+- **Generated part numbers include the part's name** when there are several parts, or every part would export
+  and be drawn under the same number. Adding a second part therefore changes the first one's generated
+  number; a number the user typed never changes.
+- **A release holds one STEP file per part.** Parts that are not open are built for it, and one that has errors or
+  needs attention stops the release, as the open part does. Parts without features are left out.
+- **The parts list edits in place:** rename and the question before a delete are in the row, not in a dialog.
+  The phone switches parts and does not edit them.

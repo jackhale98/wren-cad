@@ -26,6 +26,7 @@ import type { SketchUi, UiState } from '../app/state';
 import type { Workbench } from '../app/workbench';
 import { ORIGIN_FRAMES, type OriginPlane } from '../model/frames';
 import { measureLabel } from '../model/measure';
+import { featureNamed } from '../model/parts';
 import { describeRef, useDoc } from './Inspector';
 import { MotionReconnectChip } from './MotionReconnectChip';
 
@@ -62,7 +63,7 @@ const PLANES: { id: OriginPlane; label: string; hint: string }[] = [
 ];
 
 function PlaneChooser({ wb, doc }: { wb: Workbench; doc: WrenDoc }) {
-  const planes = doc.parts[0]?.features.filter((f) => f.type === 'plane') ?? [];
+  const planes = wb.partIn(doc)?.features.filter((f) => f.type === 'plane') ?? [];
   return (
     <fieldset
       className="w-panel pointer-events-auto m-0 mt-2 flex items-center gap-1 rounded-[14px] border-0 p-1"
@@ -159,7 +160,7 @@ function candidateFor(doc: WrenDoc, h: PickHit, i: number): PickCandidate {
         : h.kind === 'region' || h.kind === 'handle'
           ? 'face'
           : h.kind;
-  const owner = doc.parts[0]?.features.findLast((f) => h.bodyId.includes(f.id));
+  const owner = featureNamed(doc, h.bodyId);
   const noun = { face: 'Face', edge: 'Edge', vertex: 'Vertex', body: 'Body' }[kind];
   return {
     id: String(i),
@@ -290,7 +291,7 @@ function BoxBand({ box }: { box: NonNullable<UiState['box']> }) {
 export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean }) {
   const ui = useObservable(wb.ui);
   const doc = useDoc(wb);
-  const part = doc.parts[0];
+  const { part } = wb;
   const session = wb.sketch;
   // Edit-only overlays (sketch layer, toolbar, feature handles) follow the capability, so a layout
   // that cannot edit never shows them even if an edit were left open (ADR-101).

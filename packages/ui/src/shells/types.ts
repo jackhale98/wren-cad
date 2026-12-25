@@ -140,6 +140,10 @@ export interface ShellProps {
    */
   projectBar?: ReactNode;
 
+  /* ---- M6 several parts in one project ---- */
+  /** Which part is open, with the list to switch (`PartSwitcher`): the head of the feature panel. */
+  partBar?: ReactNode;
+
   /* ---- M3.7 part configurations ---- */
   /** The part's configurations for the export form (active or all, one file each). */
   exportConfigurations?: ExportConfigurations;

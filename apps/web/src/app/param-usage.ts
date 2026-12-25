@@ -49,6 +49,8 @@ export function paramUsage(doc: Pick<WrenDoc, 'params' | 'parts'>): Record<Id, P
   }
 
   for (const part of doc.parts) {
+    // Two parts can both have an "Extrude 1": with several, the entry says whose it is.
+    const of = doc.parts.length > 1 ? `${part.name}: ` : '';
     for (const f of part.features) {
       for (const field of exprFields(f)) {
         if (field.driven) continue;
@@ -59,7 +61,7 @@ export function paramUsage(doc: Pick<WrenDoc, 'params' | 'parts'>): Record<Id, P
           add(name, {
             key: `${f.id}:${field.pointer}`,
             kind: dim ? 'dimension' : 'feature',
-            label: f.name,
+            label: `${of}${f.name}`,
             detail:
               dim && f.type === 'sketch'
                 ? dimensionDetail(f, field.constraintId as Id)
@@ -106,7 +108,7 @@ export function paramUsage(doc: Pick<WrenDoc, 'params' | 'parts'>): Record<Id, P
           add(name, {
             key: `cfg:${c.id}:param:${paramId}`,
             kind: 'param',
-            label: paramName.get(paramId) ?? paramId,
+            label: `${of}${paramName.get(paramId) ?? paramId}`,
             detail: `in ${c.name}`,
             paramId,
             ...where,
@@ -135,7 +137,7 @@ export function paramUsage(doc: Pick<WrenDoc, 'params' | 'parts'>): Record<Id, P
             add(name, {
               key: `cfg:${c.id}:${featureId}:${pointer}`,
               kind: 'feature',
-              label: featureName.get(featureId) ?? featureId,
+              label: `${of}${featureName.get(featureId) ?? featureId}`,
               detail: `${fieldLabel(pointer)} in ${c.name}`,
               featureId,
               ...where,

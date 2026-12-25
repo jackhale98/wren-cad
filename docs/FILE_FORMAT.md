@@ -252,7 +252,8 @@ value). The reference implementation exposes these tables as `CONFIGURABLE_OPTIO
 `activeConfigurationId` names the configuration every regen of the live model uses (absent =
 Default); it must exist. `Part.properties` holds Default's part number and description. A
 part number resolves to the user-set one (the configuration's, else Default's), else
-`<document name>-<configuration name>`; Default with none set resolves to the document name.
+`<document name>[-<part name>][-<configuration name>]`: the part name only when the project has
+several parts, the configuration name except for Default.
 Exports are named after it; colliding names are reported, never overwritten.
 
 Writers keep the file **canonical**: an override reset to Default removes its key, and empty

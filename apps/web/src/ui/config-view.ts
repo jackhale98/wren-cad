@@ -49,7 +49,8 @@ export function useConfigurationView(wb: Workbench): ConfigurationView {
   const regen = useObservable(wb.regen);
   const statuses = useObservable(wb.treeStatuses);
   const builds = useObservable(wb.config.builds.view);
-  const part = doc.parts[0];
+  useObservable(wb.openPartId);
+  const part = wb.partIn(doc);
   const configs = part?.configurations ?? [];
   const activeId = part?.activeConfigurationId ?? null;
   const missing = isMissingActive(part);
