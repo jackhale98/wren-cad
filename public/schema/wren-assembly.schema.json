@@ -1,0 +1,2066 @@
+{
+  "$id": "https://jackhale98.github.io/wren-cad/schema/wren-assembly.schema.json",
+  "$ref": "#/definitions/Assembly",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AlignedDimension": {
+      "additionalProperties": false,
+      "description": "True (minimum) distance between two points, drawn parallel to the line joining them. refs: [a, b].",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "aligned",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "AngleDimension": {
+      "additionalProperties": false,
+      "description": "Angle dimension. refs: two edges or faces seen edge-on. A draft angle is refs [drafted face, neutral face] at ['self', 'axis']: from the neutral face's normal (M4.1).",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "angle",
+          "type": "string"
+        },
+        "measure": {
+          "enum": [
+            "between",
+            "supplement"
+          ],
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "Annotation": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/DimensionAnnotation"
+        },
+        {
+          "$ref": "#/definitions/DatumFeatureAnnotation"
+        },
+        {
+          "$ref": "#/definitions/GeometricToleranceAnnotation"
+        },
+        {
+          "$ref": "#/definitions/NoteAnnotation"
+        },
+        {
+          "$ref": "#/definitions/SurfaceFinishAnnotation"
+        },
+        {
+          "$ref": "#/definitions/HoleCalloutAnnotation"
+        }
+      ],
+      "description": "A part-level semantic annotation (replaces v3 `PmiAnnotation`)."
+    },
+    "AnnotationOrigin": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "model",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "drawingId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "drawing",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "drawingId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "import",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "file"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Where an annotation was authored. Every kind is a full part annotation; this is provenance."
+    },
+    "AnnotationSource": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "constraintId": {
+              "$ref": "#/definitions/Id"
+            },
+            "featureId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "sketchDimension",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "featureId",
+            "constraintId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "featureId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "featureField",
+              "type": "string"
+            },
+            "path": {
+              "$ref": "#/definitions/JsonPointer"
+            }
+          },
+          "required": [
+            "kind",
+            "featureId",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "featureId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "feature",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "featureId"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Binding to the model data that drives the value (owner D6, recommended: read-only in drawings). The value shown is the source's evaluated value in the view's configuration. A source that no longer exists (feature, constraint or field gone) makes the annotation needs attention; the old value is never shown."
+    },
+    "Assembly": {
+      "additionalProperties": false,
+      "properties": {
+        "activeConfigurationId": {
+          "$ref": "#/definitions/Id",
+          "description": "Absent = Default."
+        },
+        "annotations": {
+          "description": "Annotations that measure the assembly; their refs carry a `path`. A set sorted by id.",
+          "items": {
+            "$ref": "#/definitions/Annotation"
+          },
+          "type": "array"
+        },
+        "configurations": {
+          "description": "Sparse overrides over an implicit Default, as `Part.configurations` (ADR-074).",
+          "items": {
+            "$ref": "#/definitions/AssemblyConfiguration"
+          },
+          "type": "array"
+        },
+        "explodedViews": {
+          "items": {
+            "$ref": "#/definitions/ExplodedView"
+          },
+          "type": "array"
+        },
+        "folders": {
+          "description": "Tree folders of instances and of mates; a set sorted by id. Members point at their folder.",
+          "items": {
+            "$ref": "#/definitions/AssemblyFolder"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "description": "Tree order. It carries no geometric meaning.",
+          "items": {
+            "$ref": "#/definitions/Instance"
+          },
+          "type": "array"
+        },
+        "mates": {
+          "description": "A set, kept sorted by id (store, merge and loader), so concurrent adds never conflict.",
+          "items": {
+            "$ref": "#/definitions/Mate"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "properties": {
+          "$ref": "#/definitions/PartProperties"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "instances",
+        "mates"
+      ],
+      "type": "object"
+    },
+    "AssemblyConfiguration": {
+      "additionalProperties": false,
+      "description": "One configuration of an assembly: only what differs from Default is stored.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "additionalProperties": {
+            "$ref": "#/definitions/InstanceOverride"
+          },
+          "propertyNames": {
+            "description": "ULID (26-char Crockford base32)."
+          },
+          "type": "object"
+        },
+        "mates": {
+          "additionalProperties": {
+            "$ref": "#/definitions/MateOverride"
+          },
+          "propertyNames": {
+            "description": "ULID (26-char Crockford base32)."
+          },
+          "type": "object"
+        },
+        "name": {
+          "type": "string"
+        },
+        "properties": {
+          "$ref": "#/definitions/PartProperties"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AssemblyFolder": {
+      "additionalProperties": false,
+      "description": "A tree folder. Members name it (`Instance.folderId`, `Mate.folderId`), so moving one is an edit of that member alone and two people filing different things never conflict. Display only: a folder is not a sub-assembly. Members need not be next to each other.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "of": {
+          "enum": [
+            "instances",
+            "mates"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "of"
+      ],
+      "type": "object"
+    },
+    "ChamferDimension": {
+      "additionalProperties": false,
+      "description": "Chamfer callout. refs: [the chamfer face] (or [edge] on a chamfer the model doesn't own). Usually `source: { kind: 'feature' }` of a `ChamferFeature`. `form`: `2 × 45°` or `2 × 2`.",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "form": {
+          "enum": [
+            "distanceAngle",
+            "twoDistances"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "chamfer",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "form",
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "DatumCompartment": {
+      "additionalProperties": false,
+      "description": "One compartment of the datum section; several refs = a common datum (`A–B`).",
+      "properties": {
+        "datums": {
+          "items": {
+            "$ref": "#/definitions/DatumRef"
+          },
+          "type": "array"
+        },
+        "material": {
+          "$ref": "#/definitions/MaterialCondition"
+        }
+      },
+      "required": [
+        "datums"
+      ],
+      "type": "object"
+    },
+    "DatumFeatureAnnotation": {
+      "additionalProperties": false,
+      "description": "Datum feature symbol. refs: [face | edge | axis via `at: ['axis']`]. Letters unique per part (checked).",
+      "properties": {
+        "appliesTo": {
+          "$ref": "#/definitions/Id",
+          "description": "The size dimension whose feature of size this datum is (ADR-094): the median plane of a width, the axis of a diameter. Its refs are used and `refs` may be empty, as for a frame's `appliesTo`; the triangle sits in line with that dimension's line. A missing dimension id is needs attention."
+        },
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "datumFeature",
+          "type": "string"
+        },
+        "label": {
+          "description": "`A`, `B`… (ISO and ASME exclude I, O, Q; checked against the standard).",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "$ref": "#/definitions/GpsStandard"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "DatumRef": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "datum": {
+              "$ref": "#/definitions/Id"
+            }
+          },
+          "required": [
+            "datum"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "label"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "A datum in a frame: bound to a datum feature annotation by id (renaming the letter updates every frame), or an unbound letter (M5 import, or a migrated v3 frame whose letter no datum defines), which is needs attention until bound."
+    },
+    "DiameterDimension": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "diameter",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "DimensionAnnotation": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/LinearDimension"
+        },
+        {
+          "$ref": "#/definitions/AlignedDimension"
+        },
+        {
+          "$ref": "#/definitions/OrdinateDimension"
+        },
+        {
+          "$ref": "#/definitions/RadiusDimension"
+        },
+        {
+          "$ref": "#/definitions/DiameterDimension"
+        },
+        {
+          "$ref": "#/definitions/AngleDimension"
+        },
+        {
+          "$ref": "#/definitions/ChamferDimension"
+        }
+      ]
+    },
+    "DimensionText": {
+      "additionalProperties": false,
+      "description": "Text around a dimension's value. The value itself is never replaceable by text (T1).",
+      "properties": {
+        "below": {
+          "description": "Lines under the value: `TYP`, `THRU`.",
+          "type": "string"
+        },
+        "count": {
+          "description": "Prefix `N×` with the number of instances (pattern and mirror copies included) of the feature that made `refs[0]`, from `AnnotationResolution.count`; never typed by hand (M4 gate).",
+          "type": "boolean"
+        },
+        "precision": {
+          "description": "Decimals; absent = the drawing style's precision. Propagates to every placement.",
+          "type": "number"
+        },
+        "prefix": {
+          "description": "E.g. `4×`. A hole callout's count is automatic (`HoleCalloutAnnotation.show.count`).",
+          "type": "string"
+        },
+        "suffix": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "EntityKind": {
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "region",
+        "body"
+      ],
+      "type": "string"
+    },
+    "EntityRef": {
+      "additionalProperties": false,
+      "description": "Persistent reference to topology.",
+      "properties": {
+        "fingerprint": {
+          "$ref": "#/definitions/Fingerprint"
+        },
+        "kind": {
+          "$ref": "#/definitions/EntityKind"
+        },
+        "name": {
+          "description": "Persistent name, e.g. `\"F3:side(S1:e7)\"`. See `naming.ts`.",
+          "type": "string"
+        },
+        "path": {
+          "description": "M6: the instances from the owning assembly down to the part `name` belongs to, outermost first. Only on refs an assembly owns (mates, its annotations). Never empty.",
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ExplodeStep": {
+      "additionalProperties": false,
+      "properties": {
+        "direction": {
+          "$ref": "#/definitions/Vec3",
+          "description": "Unit vector in the assembly's frame."
+        },
+        "distance": {
+          "$ref": "#/definitions/Expr"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "instances": {
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "instances",
+        "direction",
+        "distance"
+      ],
+      "type": "object"
+    },
+    "ExplodedView": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "steps": {
+          "description": "Applied in order.",
+          "items": {
+            "$ref": "#/definitions/ExplodeStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "Expr": {
+      "description": "Expression with optional units, e.g. `\"width/2 + 3mm\"`, `\"25mm + 1/8in\"`, `\"30deg\"`.",
+      "type": "string"
+    },
+    "Fingerprint": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "type": "number"
+        },
+        "centroid": {
+          "$ref": "#/definitions/Vec3"
+        },
+        "length": {
+          "type": "number"
+        },
+        "normal": {
+          "$ref": "#/definitions/Vec3"
+        }
+      },
+      "required": [
+        "centroid"
+      ],
+      "type": "object"
+    },
+    "Frame": {
+      "additionalProperties": false,
+      "description": "Placement frame: origin plus Z (normal) and X directions. Right-handed; Y = Z × X. Numbers are **millimetres** — the canonical internal length unit for all stored geometry, whatever `WrenDoc.units` says (units only affect display and unit-less expression input). User-editable offsets belong in feature Exprs.",
+      "properties": {
+        "origin": {
+          "$ref": "#/definitions/Vec3"
+        },
+        "x": {
+          "$ref": "#/definitions/Vec3"
+        },
+        "z": {
+          "$ref": "#/definitions/Vec3"
+        }
+      },
+      "required": [
+        "origin",
+        "z",
+        "x"
+      ],
+      "type": "object"
+    },
+    "GeometricCharacteristic": {
+      "enum": [
+        "straightness",
+        "flatness",
+        "circularity",
+        "cylindricity",
+        "lineProfile",
+        "surfaceProfile",
+        "parallelism",
+        "perpendicularity",
+        "angularity",
+        "position",
+        "concentricity",
+        "coaxiality",
+        "symmetry",
+        "circularRunout",
+        "totalRunout"
+      ],
+      "type": "string"
+    },
+    "GeometricToleranceAnnotation": {
+      "additionalProperties": false,
+      "description": "Feature control frame (one row; composite and stacked frames: see the .md open questions).",
+      "properties": {
+        "allAround": {
+          "description": "All-around / all-over (profile).",
+          "type": "boolean"
+        },
+        "appliesTo": {
+          "$ref": "#/definitions/Id",
+          "description": "The size dimension whose feature of size this frame controls (a position frame under `Ø6`): its refs are used and `refs` may be empty. A missing dimension id is needs attention."
+        },
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "characteristic": {
+          "$ref": "#/definitions/GeometricCharacteristic"
+        },
+        "datums": {
+          "description": "Primary, secondary, tertiary. At most three.",
+          "items": {
+            "$ref": "#/definitions/DatumCompartment"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "geometricTolerance",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "$ref": "#/definitions/GpsStandard"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "additionalProperties": false,
+          "description": "Text above and below the frame (`2×`, `UNITS`).",
+          "properties": {
+            "above": {
+              "type": "string"
+            },
+            "below": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "zone": {
+          "$ref": "#/definitions/ToleranceZone"
+        }
+      },
+      "required": [
+        "characteristic",
+        "id",
+        "kind",
+        "origin",
+        "refs",
+        "zone"
+      ],
+      "type": "object"
+    },
+    "GpsStandard": {
+      "description": "Standard an annotation's GD&T semantics are validated against. Stamped by the authoring tool from the drawing (or, in M5, the project default); absent on an annotation = \"not stated\", and it is then checked against each displaying drawing's standard. Never converted silently: a symbol that is illegal under the standard is refused or flagged with an explanation (ASME Y14.5-2018 has no concentricity or symmetry).",
+      "enum": [
+        "ISO 1101:2017",
+        "ASME Y14.5-2018",
+        "ASME Y14.5-2009"
+      ],
+      "type": "string"
+    },
+    "HoleCalloutAnnotation": {
+      "additionalProperties": false,
+      "description": "Hole (or cosmetic thread) callout generated from `HoleFeature` / `ThreadFeature` data: size, fit, counterbore, countersink, depth, thread, and the instance count (pattern copies included, from the regen). One callout per feature and part (checked), placed in any number of views, so a format edit (precision, tolerance) propagates to every placement and to the hole table. refs: the hole faces the leaders may attach to (one per instance the user picked; may be empty, then a placement attaches to the first instance the regen reports).",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "holeCallout",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "show": {
+          "additionalProperties": false,
+          "description": "Which lines to show; absent = all that apply.",
+          "properties": {
+            "count": {
+              "type": "boolean"
+            },
+            "counterbore": {
+              "type": "boolean"
+            },
+            "countersink": {
+              "type": "boolean"
+            },
+            "depth": {
+              "type": "boolean"
+            },
+            "thread": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "source": {
+          "additionalProperties": false,
+          "properties": {
+            "featureId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "feature",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "featureId"
+          ],
+          "type": "object"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance",
+          "description": "Tolerance on the hole diameter (a fit here overrides the hole's own `fit` class display)."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Id": {
+      "description": "ULID (26-char Crockford base32).",
+      "type": "string"
+    },
+    "Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "description": "CSS hex; replaces the part's colour for this instance.",
+          "type": "string"
+        },
+        "configurationId": {
+          "$ref": "#/definitions/Id",
+          "description": "The configuration of the part or sub-assembly. Absent = its Default, never \"whatever is active there\": an assembly must not change because someone switched a part's view."
+        },
+        "fixed": {
+          "description": "The solver may not move it. The app fixes the first instance of an assembly.",
+          "type": "boolean"
+        },
+        "folderId": {
+          "$ref": "#/definitions/Id",
+          "description": "An `AssemblyFolder` with `of: 'instances'`."
+        },
+        "hidden": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "description": "Shown in the tree, e.g. \"Bracket 2\".",
+          "type": "string"
+        },
+        "of": {
+          "$ref": "#/definitions/InstanceSource"
+        },
+        "placement": {
+          "$ref": "#/definitions/Frame",
+          "description": "Where the instance is, in the assembly's frame (mm). With mates it is also where the solver starts, and that decides which way a linkage folds, so a solved pose is written back here when a drag or a mate edit ends. `z` and `x` are unit vectors at right angles."
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "of",
+        "placement"
+      ],
+      "type": "object"
+    },
+    "InstanceOverride": {
+      "additionalProperties": false,
+      "properties": {
+        "configurationId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`null` = the part's Default; absent = as the instance says."
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "InstanceSource": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "part",
+              "type": "string"
+            },
+            "partId": {
+              "$ref": "#/definitions/Id"
+            }
+          },
+          "required": [
+            "kind",
+            "partId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assemblyId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "assembly",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "assemblyId"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "What an instance is a copy of. Both live in the same project."
+    },
+    "JsonPointer": {
+      "type": "string"
+    },
+    "LinearDimension": {
+      "additionalProperties": false,
+      "description": "Distance between two entities projected on `direction` (unit vector, part coordinates; set by the drawing tool from the view's horizontal or vertical, by promotion from a sketch's u/v). Absent: the natural separation of parallel planes or lines (or a plane and a point); two points without a direction are an `aligned` dimension, and a linear one is flagged \"choose a direction\". refs: [a, b].",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "direction": {
+          "$ref": "#/definitions/Vec3"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "linear",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "Mate": {
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/MateConnector",
+          "description": "`a`'s frame is brought onto `b`'s, with `flip` and `offset` applied to `b`'s."
+        },
+        "b": {
+          "$ref": "#/definitions/MateConnector"
+        },
+        "flip": {
+          "description": "The z axes point against each other (two faces touching) instead of the same way.",
+          "type": "boolean"
+        },
+        "folderId": {
+          "$ref": "#/definitions/Id",
+          "description": "An `AssemblyFolder` with `of: 'mates'`."
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offset": {
+          "$ref": "#/definitions/MateOffset",
+          "description": "Along (length) and about (angle) the z axis of `b`'s frame, where the type fixes them."
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "type": {
+          "$ref": "#/definitions/MateType"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "a",
+        "b"
+      ],
+      "type": "object"
+    },
+    "MateConnector": {
+      "additionalProperties": false,
+      "description": "A frame taken from picked geometry, so it follows the part when that changes. `ref.path` names the instance; without a path the ref is the assembly's own origin (`origin:O`, `origin:XY` …). `at` picks the point on the entity; absent: a planar face's centroid, the middle of a cylinder's axis, a circular edge's centre, a straight edge's middle, the vertex.",
+      "properties": {
+        "at": {
+          "$ref": "#/definitions/RefPoint"
+        },
+        "ref": {
+          "$ref": "#/definitions/EntityRef"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "type": "object"
+    },
+    "MateOffset": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "$ref": "#/definitions/Expr"
+        },
+        "distance": {
+          "$ref": "#/definitions/Expr"
+        }
+      },
+      "type": "object"
+    },
+    "MateOverride": {
+      "additionalProperties": false,
+      "properties": {
+        "offset": {
+          "$ref": "#/definitions/MateOffset"
+        },
+        "suppressed": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MateType": {
+      "description": "What the two may still do: `fasten` nothing; `revolute` turn about z; `slider` slide along z; `cylindrical` both; `planar` slide in the plane and turn about z; `ball` turn any way.",
+      "enum": [
+        "fasten",
+        "revolute",
+        "slider",
+        "cylindrical",
+        "planar",
+        "ball"
+      ],
+      "type": "string"
+    },
+    "MaterialCondition": {
+      "enum": [
+        "mmc",
+        "lmc"
+      ],
+      "type": "string"
+    },
+    "NoteAnnotation": {
+      "additionalProperties": false,
+      "description": "A note attached to model geometry by a leader. Free sheet text is a `SheetNote` (§C). refs: ≥ 1.",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "note",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Plain text; `{slot}` tokens resolve like title-block slots (`{material}`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs",
+        "text"
+      ],
+      "type": "object"
+    },
+    "OrdinateDimension": {
+      "additionalProperties": false,
+      "description": "Ordinate: coordinate of `refs[1]` measured from the origin `refs[0]` along `direction`. Ordinates with the same origin name and direction form one group in a view (one `0` label, shared lane).",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "direction": {
+          "$ref": "#/definitions/Vec3"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "ordinate",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "direction",
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "PartProperties": {
+      "additionalProperties": false,
+      "description": "Part properties that drive exports, title blocks (M4) and the BOM (M6).",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "partNumber": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RadiusDimension": {
+      "additionalProperties": false,
+      "description": "refs: [circular edge | cylindrical, conical or spherical face]. A sphere shows SR / SØ.",
+      "properties": {
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "inspection": {
+          "description": "Inspection dimension (owner, 2026-11-23): the value, with its tolerance, is drawn in a frame with rounded ends (ISO 129-1), marking a dimension to be checked at inspection. Independent of `tolerance`, except that a `reference` dimension is not an inspection dimension (the document layer's rules report the pair). Absent = false.",
+          "type": "boolean"
+        },
+        "kind": {
+          "const": "radius",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "nominal": {
+          "$ref": "#/definitions/Expr"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/AnnotationSource"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        },
+        "text": {
+          "$ref": "#/definitions/DimensionText"
+        },
+        "tolerance": {
+          "$ref": "#/definitions/Tolerance"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "RefPoint": {
+      "description": "Which point of a referenced entity an annotation measures from (parallel to `refs`). `self`: the entity itself (a face, an edge's line). `center`: circle, arc or sphere centre. `axis`: a cylindrical or conical face's axis; on a planar face in an angle dimension, the face's normal (the pull direction a draft angle is measured from; M4.1). `start` / `end` / `mid`: of an edge. `min` / `max` (M4.1, ADR-095): the entity's extreme point along the dimension's `direction`, only for linear and ordinate dimensions that have one: a circle's, cylinder's or sphere's tangent point, a line's lower or upper end. A diameter in linear form (\"across the flats\" of a circle) is refs [c, c] at ['min', 'max'].",
+      "enum": [
+        "self",
+        "center",
+        "axis",
+        "start",
+        "end",
+        "mid",
+        "min",
+        "max"
+      ],
+      "type": "string"
+    },
+    "SurfaceFinishAnnotation": {
+      "additionalProperties": false,
+      "description": "Surface texture symbol (ISO 21920-1 by default). refs: [face].",
+      "properties": {
+        "allAround": {
+          "type": "boolean"
+        },
+        "allowance": {
+          "$ref": "#/definitions/Expr",
+          "description": "Machining allowance (length)."
+        },
+        "at": {
+          "description": "Point qualifiers parallel to `refs`; absent or shorter = `'self'` for the rest.",
+          "items": {
+            "$ref": "#/definitions/RefPoint"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "surfaceFinish",
+          "type": "string"
+        },
+        "lay": {
+          "$ref": "#/definitions/SurfaceLay"
+        },
+        "method": {
+          "description": "Manufacturing method text (`ground`).",
+          "type": "string"
+        },
+        "modelPlacement": {
+          "additionalProperties": false,
+          "description": "M5 reserve: the v3 `PmiAnnotation.placement` (3D annotation plane and text position), carried over verbatim by the migration so nothing is lost. M5 replaces it with annotation planes.",
+          "properties": {
+            "plane": {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 6,
+              "minItems": 6,
+              "type": "array"
+            },
+            "textPos": {
+              "$ref": "#/definitions/Vec3"
+            }
+          },
+          "required": [
+            "plane",
+            "textPos"
+          ],
+          "type": "object"
+        },
+        "origin": {
+          "$ref": "#/definitions/AnnotationOrigin"
+        },
+        "process": {
+          "enum": [
+            "any",
+            "removalRequired",
+            "removalProhibited"
+          ],
+          "type": "string"
+        },
+        "refs": {
+          "description": "Model geometry the annotation is attached to, by persistent name (PLAN §7.3). Arity and role per kind are in the .md table (\"refs per kind\"). Resolved against the part's final state in the view's configuration. Unresolved = needs attention: never re-attached to a guessed entity, and the old value is never displayed (trap T1). Reattach replaces the list (every kind, trap T2). May be empty only where the kind says so (a hole callout bound by `source`, a frame or a datum bound by `appliesTo`).\n\nConstruction refs (M4.1, ADR-095), drawn on a view as thin chain lines once a placement there uses them, and offered as pick targets while a picking tool is active: `origin:O`, `origin:X|Y|Z`, `S<id>:p(@origin)`, `S<id>:e(@x|@y)`, `S<id>:p(<point>)`, `F<id>:plane|axis|point`, and `F<pattern>:pitch` (the pitch circle of a circular pattern of holes: about the pattern axis, through the instances' axes; unresolved if they are not holes or not all at one radius, never guessed).",
+          "items": {
+            "$ref": "#/definitions/EntityRef"
+          },
+          "type": "array"
+        },
+        "requirements": {
+          "description": "Empty = the bare symbol.",
+          "items": {
+            "$ref": "#/definitions/SurfaceRequirement"
+          },
+          "type": "array"
+        },
+        "standard": {
+          "$ref": "#/definitions/SurfaceFinishStandard"
+        },
+        "suppressed": {
+          "description": "Suppressed annotations are not shown or exported. Per configuration via `AnnotationOverride`.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "origin",
+        "process",
+        "refs",
+        "requirements"
+      ],
+      "type": "object"
+    },
+    "SurfaceFinishStandard": {
+      "description": "Surface texture standard (default ISO 21920-1; ISO 1302 is legacy, kept for old drawings).",
+      "enum": [
+        "ISO 21920-1:2021",
+        "ISO 1302:2002",
+        "ASME Y14.36-2018"
+      ],
+      "type": "string"
+    },
+    "SurfaceLay": {
+      "enum": [
+        "parallel",
+        "perpendicular",
+        "crossed",
+        "multiDirectional",
+        "circular",
+        "radial",
+        "particulate"
+      ],
+      "type": "string"
+    },
+    "SurfaceRequirement": {
+      "additionalProperties": false,
+      "description": "One surface texture requirement, e.g. `Ra 1.6 µm` (upper limit, `max` rule under ISO 21920).",
+      "properties": {
+        "acceptance": {
+          "description": "Acceptance rule; absent = the standard's default (ISO 21920-1: max; ISO 1302: 16 %).",
+          "enum": [
+            "max",
+            "16%"
+          ],
+          "type": "string"
+        },
+        "filter": {
+          "description": "Filter / evaluation length text as written (`0.8`, `λs 2.5 µm`).",
+          "type": "string"
+        },
+        "limit": {
+          "description": "Limit type; absent = upper.",
+          "enum": [
+            "upper",
+            "lower"
+          ],
+          "type": "string"
+        },
+        "parameter": {
+          "description": "Parameter symbol as written by the standard: `Ra`, `Rz`, `Rmr(c)`, `Wt` …",
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/Expr",
+          "description": "Length expression; the inline field writes µm (`1.6 µm`)."
+        }
+      },
+      "required": [
+        "parameter",
+        "value"
+      ],
+      "type": "object"
+    },
+    "Tolerance": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "symmetric",
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bilateral",
+              "type": "string"
+            },
+            "lower": {
+              "$ref": "#/definitions/Expr"
+            },
+            "upper": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "kind",
+            "upper",
+            "lower"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "limits",
+              "type": "string"
+            },
+            "lower": {
+              "$ref": "#/definitions/Expr"
+            },
+            "upper": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "kind",
+            "upper",
+            "lower"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "basic",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "reference",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hole": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "fit",
+              "type": "string"
+            },
+            "shaft": {
+              "type": "string"
+            },
+            "show": {
+              "enum": [
+                "symbol",
+                "symbolAndDeviations",
+                "limitsAndSymbol"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "show"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "Tolerance on a dimension's value. Deviations are signed `Expr`s relative to the nominal (so they follow a configuration's nominal). `limits` stores deviations too and is displayed as the two limits. `basic` and `reference` are display forms without a tolerance."
+    },
+    "ToleranceZone": {
+      "additionalProperties": false,
+      "properties": {
+        "material": {
+          "$ref": "#/definitions/MaterialCondition"
+        },
+        "modifiers": {
+          "items": {
+            "$ref": "#/definitions/ZoneModifier"
+          },
+          "type": "array"
+        },
+        "perUnit": {
+          "additionalProperties": false,
+          "description": "Refinement per unit: `0.05 / 100` (length) or `/ 100 × 100` (area: `width` set).",
+          "properties": {
+            "length": {
+              "$ref": "#/definitions/Expr"
+            },
+            "value": {
+              "$ref": "#/definitions/Expr"
+            },
+            "width": {
+              "$ref": "#/definitions/Expr"
+            }
+          },
+          "required": [
+            "value",
+            "length"
+          ],
+          "type": "object"
+        },
+        "projected": {
+          "$ref": "#/definitions/Expr",
+          "description": "Projected tolerance zone Ⓟ with its height."
+        },
+        "shape": {
+          "description": "`diameter` = Ø zone, `sphericalDiameter` = SØ; absent = width between two planes/lines.",
+          "enum": [
+            "diameter",
+            "sphericalDiameter"
+          ],
+          "type": "string"
+        },
+        "unequal": {
+          "$ref": "#/definitions/Expr",
+          "description": "Unequally disposed (ASME Ⓤ / ISO UZ) offset."
+        },
+        "value": {
+          "$ref": "#/definitions/Expr",
+          "description": "Zone size (length)."
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "Vec3": {
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3,
+      "type": "array"
+    },
+    "ZoneModifier": {
+      "description": "Zone modifiers that take no value. Legality per standard is a validation rule, not a type.",
+      "enum": [
+        "freeState",
+        "tangentPlane",
+        "statistical",
+        "combinedZone",
+        "separateZones"
+      ],
+      "type": "string"
+    }
+  },
+  "description": "`assemblies/<slug>.assembly.json`",
+  "title": "AssemblyFile"
+}
