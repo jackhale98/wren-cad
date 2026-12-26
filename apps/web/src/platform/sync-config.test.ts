@@ -89,12 +89,14 @@ describe('availableProviders', () => {
   });
 
   it('git OAuth and WebDAV need the Worker as well as a client id', () => {
-    expect(byId({ VITE_GITHUB_CLIENT_ID: 'x' }).github.reason).toContain('sync Worker');
+    const app = { VITE_GITHUB_CLIENT_ID: 'x', VITE_GITHUB_APP_SLUG: 'wren-app' };
+    expect(byId(app).github.reason).toContain('sync Worker');
+    expect(byId({ VITE_GITHUB_CLIENT_ID: 'x' }).github.reason).toContain('VITE_GITHUB_APP_SLUG');
     expect(byId({ VITE_SYNC_WORKER_URL: 'https://w.example' }).github.reason).toContain(
       'VITE_GITHUB_CLIENT_ID',
     );
     const ready = byId({
-      VITE_GITHUB_CLIENT_ID: 'x',
+      ...app,
       VITE_GITLAB_CLIENT_ID: 'y',
       VITE_BITBUCKET_CLIENT_ID: 'z',
       VITE_SYNC_WORKER_URL: 'https://w.example',

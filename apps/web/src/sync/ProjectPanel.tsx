@@ -210,6 +210,11 @@ function Body({
           browse={browse}
           onBrowse={(path) => browse && void ctl.browse(browse.connectionId, path)}
           onPickFolder={(f) => void ctl.pickFolder(f)}
+          repositories={v.repositories}
+          onChooseRepository={(url) => void ctl.chooseRepository(url)}
+          onUseRepository={() => void ctl.takeRepository()}
+          projectName={wb.doc.meta.name}
+          onOpenRepositories={(id) => void ctl.browse(id, '')}
           onCancelAdd={() => ctl.cancelAdd()}
           onReauth={(id) => {
             const c = v.connections.find((x) => x.connection.id === id)?.connection;

@@ -111,6 +111,12 @@ export type Connection =
       /** API/git host, e.g. `github.com` or a self-hosted Forgejo host. */
       host: string;
       account?: string;
+      /**
+       * GitHub: signed in through the site's GitHub App (ADR-114). One connection per account, for
+       * every repository the user gave the app; the project's is the clone URL in
+       * `ProjectLink.path`. Absent: an access token, usually for one repository.
+       */
+      app?: boolean;
     };
 
 export type Credential =

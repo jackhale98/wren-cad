@@ -17,6 +17,7 @@ the CI build stays green without any of it.
 | Microsoft Application (client) ID                        | yes                        | repository variable `VITE_ONEDRIVE_CLIENT_ID`              |
 | Google OAuth client ID                                   | yes                        | repository variable `VITE_GDRIVE_CLIENT_ID`                |
 | GitHub / GitLab / Bitbucket client ID or key             | yes                        | repository variables `VITE_GITHUB_CLIENT_ID`, `VITE_GITLAB_CLIENT_ID`, `VITE_BITBUCKET_CLIENT_ID` |
+| Name of the GitHub App in its address (`github.com/apps/<slug>`) | yes              | repository variable `VITE_GITHUB_APP_SLUG`                 |
 | The same client ID again, for the Worker                 | no (kept with the secret)  | Worker secrets `GITHUB_CLIENT_ID`, `GITLAB_CLIENT_ID`, `BITBUCKET_CLIENT_ID` |
 | GitHub / Bitbucket (and confidential GitLab) client secret | **secret**               | Worker secrets `GITHUB_CLIENT_SECRET`, `BITBUCKET_CLIENT_SECRET`, `GITLAB_CLIENT_SECRET` |
 | Google client ID and secret (Drive token exchange)       | id: no · secret: **secret** | Worker var `GOOGLE_CLIENT_ID`, Worker secret `GOOGLE_CLIENT_SECRET` |
@@ -30,8 +31,9 @@ the Worker.
 
 ## Redirect URIs to register
 
-Every OAuth provider below needs these two redirect URIs (note the trailing slash):
+Every OAuth provider below needs these redirect URIs (note the trailing slash):
 
+- `https://wren-cad.app/`
 - `https://jackhale98.github.io/wren-cad/`
 - `http://localhost:5173/` (development; also `http://localhost:4173/` if you test the built site)
 
@@ -155,21 +157,36 @@ Settings -> Developer settings -> Fine-grained tokens: one repository, permissio
 read and write*, short expiry. They paste it into Wren's "Git host (access token)" sign-in. Git
 over HTTP still needs the CORS proxy (the Worker, or the development proxy).
 
-**Sign in with GitHub (OAuth).** Preferred: a GitHub App (per-repository install picker, tokens
-expire after 8 hours and refresh).
+**Sign in with GitHub (GitHub App, ADR-114).** The user signs in on GitHub, chooses there which
+repositories Wren may use, and picks one in Wren. There is no token to make. It needs the Worker (step 1)
+and an app you register once:
 
-1. [GitHub -> Settings -> Developer settings -> GitHub Apps -> New](https://github.com/settings/apps/new).
-2. Name `Wren`; Homepage `https://jackhale98.github.io/wren-cad/`; Callback URL
-   `https://jackhale98.github.io/wren-cad/` (add `http://localhost:5173/` as a second callback);
-   *Expire user authorization tokens* checked; *Request user authorization during installation*
-   checked; Device Flow off; Webhook inactive; permission *Contents: Read and write* (Metadata
-   read-only is automatic); installable on any account.
-3. Copy the **Client ID** (starts `Iv`) and click **Generate a new client secret**; copy it now.
-4. Client ID -> repository variable `VITE_GITHUB_CLIENT_ID` and Worker secret `GITHUB_CLIENT_ID`.
-   Client secret -> Worker secret `GITHUB_CLIENT_SECRET` only.
+1. Open this link while signed in to GitHub. It fills in the form:
+   [register the app](https://github.com/settings/apps/new?name=Wren%20CAD&description=Keep%20Wren%20CAD%20projects%20in%20your%20GitHub%20repositories&url=https://wren-cad.app/&callback_urls[]=https://wren-cad.app/&callback_urls[]=https://jackhale98.github.io/wren-cad/&callback_urls[]=http://localhost:5173/&public=true&webhook_active=false&contents=write).
+2. Check the form before **Create GitHub App**:
+   - *GitHub App name*: any free name. It is shown to users and becomes the app's address.
+   - *Callback URLs*: the three above, each with its trailing slash.
+   - *Expire user authorization tokens*: on. Wren renews them.
+   - *Request user authorization (OAuth) during installation*: **off**, and *Setup URL* empty. Otherwise
+     GitHub sends the user to a second Wren tab after choosing repositories, in place of the one that waits.
+   - *Webhook → Active*: off.
+   - *Repository permissions → Contents*: Read and write. Metadata (read-only) is added by GitHub. Nothing
+     else.
+   - *Where can this GitHub App be installed?*: Any account.
+3. On the app's page copy the **Client ID** (starts with `Iv`; not the App ID) and click **Generate a new
+   client secret**. GitHub shows the secret once.
+4. In Cloudflare, Worker `wren-sync` -> **Settings -> Variables and Secrets**, add two secrets:
+   `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. The secret goes nowhere else.
+5. In this repository, **Settings -> Secrets and variables -> Actions -> Variables**, add:
+   - `VITE_SYNC_WORKER_URL`: the Worker's URL, if it is not there yet.
+   - `VITE_GITHUB_CLIENT_ID`: the same client ID.
+   - `VITE_GITHUB_APP_SLUG`: the last part of the app's public link, `https://github.com/apps/<slug>`.
+6. Re-run the CI workflow on `main`. **Connections -> Add connection -> GitHub** then shows **Sign in to
+   GitHub**. Until all of it is there, GitHub takes an access token as before.
 
-A classic GitHub OAuth App also works with the same two secrets (scope `repo`), but it grants access
-to all the user's repositories.
+Tokens last 8 hours and are renewed with a refresh token that lasts 6 months and works once. Someone who
+does not open Wren for 6 months signs in again. A user withdraws access under GitHub -> Settings ->
+Applications.
 
 ## 6. GitLab
 

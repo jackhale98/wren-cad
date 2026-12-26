@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { refreshGitHubToken } from '../../src/auth/github';
 import { refreshGoogleToken, workerTokenExchange } from '../../src/auth/google';
 import { oauthTokenSource, type Refresher, staticToken } from '../../src/auth/tokens';
 import { MemoryCredentialVault } from '../../src/vault/vault';
@@ -108,5 +109,84 @@ describe('Worker token exchange (Google)', () => {
     expect(must(await refreshGoogleToken(exchange, 'g-r', 0)).accessToken).toBe('t2');
     const bad = await refreshGoogleToken(exchange, 'g-r', 0);
     expect(bad.ok || bad.error.code).toBe('AUTH');
+  });
+});
+
+describe('refresh tokens that work once (GitHub)', () => {
+  /** A service that hands out a new pair and refuses the old refresh token from then on. */
+  const service = () => {
+    let n = 1;
+    return vi.fn(async (_p: string, _a: string, body: Record<string, string>) => {
+      await new Promise((r) => setTimeout(r, 5));
+      if (body.refresh_token !== `r${n}`)
+        return { ok: true as const, value: { error: 'bad_refresh_token' } };
+      n++;
+      return {
+        ok: true as const,
+        value: { access_token: `a${n}`, refresh_token: `r${n}`, expires_in: 28_800 },
+      };
+    });
+  };
+  const tab = (
+    vault: MemoryCredentialVault,
+    exchange: ReturnType<typeof service>,
+    now: () => number,
+  ) =>
+    oauthTokenSource({
+      connectionId: 'c',
+      vault,
+      refresh: (rt) => refreshGitHubToken(exchange, rt, now()),
+      service: 'GitHub',
+      now,
+    });
+
+  /** `navigator.locks` as far as it is used here: one holder of a name at a time. */
+  const locks = () => {
+    const last = new Map<string, Promise<unknown>>();
+    return {
+      request: <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+        const next = (last.get(name) ?? Promise.resolve()).then(fn);
+        last.set(
+          name,
+          next.catch(() => undefined),
+        );
+        return next;
+      },
+    };
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('two tabs share one renewal, and the next one uses the new token', async () => {
+    vi.stubGlobal('navigator', { locks: locks() });
+    const vault = await setup(0);
+    const exchange = service();
+    let now = 10;
+    const one = tab(vault, exchange, () => now);
+    const two = tab(vault, exchange, () => now);
+    const [x, y] = await Promise.all([one(), two()]);
+    expect([must(x), must(y)]).toEqual(['a2', 'a2']);
+    expect(exchange).toHaveBeenCalledTimes(1);
+    now += 28_800_000;
+    expect(must(await two())).toBe('a3');
+    expect(must(await one())).toBe('a3');
+    expect(exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it('without Web Locks the tab that came second takes what the first one got', async () => {
+    vi.stubGlobal('navigator', {});
+    const vault = await setup(0);
+    const exchange = service();
+    const [x, y] = await Promise.all([
+      tab(vault, exchange, () => 10)(),
+      tab(vault, exchange, () => 10)(),
+    ]);
+    expect([must(x), must(y)]).toEqual(['a2', 'a2']);
+    expect(exchange).toHaveBeenCalledTimes(2);
+  });
+
+  it('a refused refresh token means signed out', async () => {
+    const vault = await setup(0, 'spent');
+    const r = await tab(vault, service(), () => 10)();
+    expect(r.ok || r.error.code).toBe('AUTH');
   });
 });

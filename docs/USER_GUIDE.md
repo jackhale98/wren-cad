@@ -968,6 +968,17 @@ dialog.
   back to where you were. WebDAV (Nextcloud) asks for the server, user name and an app password;
   turn on **Use relay** if the server refuses requests from Wren (CORS). Git hosts take a
   repository (`owner/name` or its address) and an access token limited to that repository.
+- **GitHub: sign in.** Where the site is set up for it, **Add connection → GitHub** offers **Sign in to
+  GitHub**. You sign in on GitHub's own page. **Choose repositories on GitHub** opens the page where you
+  decide which repositories Wren may use; come back to Wren afterwards and they are in the list. Wren can
+  read and change files in those repositories and nothing else.
+  - Choose a repository. Wren says what is in it first: a Wren project opens as a project of its own; in a
+    repository without one, **Put ‘…’ here** adds the open project as a new version. Files that are there
+    already stay as they are.
+  - **Repositories** on the connection opens the list again, for another project.
+  - You stay signed in. After six months without Wren, or when you withdraw access on GitHub, the
+    connection shows **Signed out** with **Sign in again**; your projects stay linked.
+  - **Use an access token instead** is still there.
 - Then pick a folder. **Open** on a Wren project folder copies it into your library; **Use** on
   any other folder links the open project to it and uploads it.
 - **Open a local git repo…** (Chrome or Edge on a computer): pick the repository's top folder. The

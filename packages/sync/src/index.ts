@@ -11,6 +11,7 @@
  */
 
 // Auth
+export { exchangeGitHubCode, githubAuthorizeUrl, refreshGitHubToken } from './auth/github';
 export {
   exchangeGoogleCode,
   GOOGLE_SCOPES,
@@ -224,6 +225,11 @@ export {
 } from './providers/folder';
 export { loadFolderHandle, removeFolderHandle, saveFolderHandle } from './providers/folder-handles';
 export { GDRIVE_AVAILABLE, GDRIVE_SCOPES, GoogleDriveProvider } from './providers/gdrive';
+export {
+  GitHubAccount,
+  type GitHubRepository,
+  type RepositoryContent,
+} from './providers/github';
 export { MemoryProvider, type MemoryProviderOptions } from './providers/memory';
 export {
   type DriveChoice,

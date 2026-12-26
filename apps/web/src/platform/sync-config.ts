@@ -38,6 +38,8 @@ export interface SyncConfig {
    */
   gitCorsProxyMissing: boolean;
   githubClientId?: string;
+  /** The GitHub App's name in its address: `https://github.com/apps/<slug>`. */
+  githubAppSlug?: string;
   gitlabClientId?: string;
   bitbucketClientId?: string;
 }
@@ -108,6 +110,7 @@ export function readSyncConfig(env: SyncEnv = import.meta.env): SyncConfig {
     gitCorsProxyIsPublicDefault: gitCorsProxy === DEFAULT_GIT_CORS_PROXY,
     gitCorsProxyMissing,
     githubClientId: text(env, 'VITE_GITHUB_CLIENT_ID'),
+    githubAppSlug: text(env, 'VITE_GITHUB_APP_SLUG'),
     gitlabClientId: text(env, 'VITE_GITLAB_CLIENT_ID'),
     bitbucketClientId: text(env, 'VITE_BITBUCKET_CLIENT_ID'),
   };
@@ -168,7 +171,10 @@ export function availableProviders(config: SyncConfig = readSyncConfig()): Provi
       'Google Drive',
       config.gdriveClientId ? undefined : missingKey('VITE_GDRIVE_CLIENT_ID'),
     ),
-    gitOauth('github', 'GitHub', config.githubClientId),
+    // Without the app's address there is no page to send the user to for choosing repositories.
+    config.githubClientId && !config.githubAppSlug
+      ? entry('github', 'GitHub', missingKey('VITE_GITHUB_APP_SLUG'))
+      : gitOauth('github', 'GitHub', config.githubClientId),
     gitOauth('gitlab', 'GitLab', config.gitlabClientId),
     gitOauth('bitbucket', 'Bitbucket', config.bitbucketClientId),
     // Access-token sign-in needs no client id, only a CORS proxy.

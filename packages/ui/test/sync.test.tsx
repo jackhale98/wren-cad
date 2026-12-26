@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MergeResolution } from '@wren-cad/contracts';
-import { useState } from 'react';
+import { type ComponentProps, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   branches,
@@ -289,6 +289,135 @@ describe('ConnectionsPanel', () => {
       username: '',
       repo: 'ann/bracket',
     });
+  });
+
+  it('GitHub with sign-in: signing in comes first, an access token stays the second way', async () => {
+    const onSignIn = vi.fn();
+    const withApp = providers.map((p) => (p.kind === 'github' ? { ...p, signIn: true } : p));
+    render(<ConnectionsPanel connections={[]} providers={withApp} onSignIn={onSignIn} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add connection' }));
+    await userEvent.click(screen.getByRole('button', { name: /^GitHub/ }));
+    // It says what will happen before it leaves the page.
+    expect(onSignIn).not.toHaveBeenCalled();
+    expect(screen.getByText(/choose which repositories Wren may use/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Use an access token instead' }));
+    expect(screen.getByLabelText('Fine-grained token')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in to GitHub' }));
+    expect(onSignIn).toHaveBeenCalledWith('github');
+  });
+
+  it('says why a sign-in failed when no step is open any more', () => {
+    render(
+      <ConnectionsPanel
+        connections={[]}
+        providers={providers}
+        addError="You declined on GitHub."
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('You declined on GitHub.');
+  });
+
+  describe('repositories of a signed-in GitHub account', () => {
+    const item = (name: string, isPrivate = false) => ({
+      name,
+      url: `https://github.com/${name}.git`,
+      private: isPrivate,
+    });
+    const base = {
+      connectionLabel: 'ann',
+      chosen: null,
+      accessUrl: 'https://github.com/apps/wren/installations/new',
+      createUrl: 'https://github.com/new',
+    };
+    const show = (repositories: ComponentProps<typeof ConnectionsPanel>['repositories']) => {
+      const on = { onChooseRepository: vi.fn(), onUseRepository: vi.fn(), onCancelAdd: vi.fn() };
+      const view = render(
+        <ConnectionsPanel
+          connections={[]}
+          providers={providers}
+          projectName="Bracket"
+          repositories={repositories}
+          {...on}
+        />,
+      );
+      return { ...on, ...view };
+    };
+
+    it('explains an empty list and links to GitHub in a new tab', () => {
+      show({ ...base, repositories: [] });
+      expect(screen.getByText(/can’t use any repository of ann yet/)).toBeInTheDocument();
+      const link = screen.getByRole('link', { name: 'Choose repositories on GitHub' });
+      expect(link).toHaveAttribute('href', base.accessUrl);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
+    });
+
+    it('finds a repository in a long list', async () => {
+      const many = Array.from({ length: 12 }, (_, i) => item(`ann/part-${i}`));
+      const { onChooseRepository } = show({
+        ...base,
+        repositories: [...many, item('ann/Shelf', true)],
+      });
+      await userEvent.type(screen.getByLabelText('Search'), 'shelf');
+      const rows = within(screen.getByRole('list', { name: 'Repositories' })).getAllByRole(
+        'button',
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveTextContent('Private');
+      await userEvent.click(rows[0] as HTMLElement);
+      expect(onChooseRepository).toHaveBeenCalledWith('https://github.com/ann/Shelf.git');
+      await userEvent.type(screen.getByLabelText('Search'), 'x');
+      expect(screen.getByText(/No repository has ‘shelfx’/)).toBeInTheDocument();
+    });
+
+    it.each([
+      ['project', /There is a Wren project/, 'Open project'],
+      ['nothing', /This repository is empty/, 'Put ‘Bracket’ here'],
+      ['files', /files that are there stay as they are/, 'Put ‘Bracket’ here'],
+    ] as const)(
+      'a chosen repository with %s says what will happen',
+      async (content, text, action) => {
+        const { onUseRepository, onChooseRepository } = show({
+          ...base,
+          repositories: [item('ann/a')],
+          chosen: { item: item('ann/a'), content },
+        });
+        expect(screen.getByText(text)).toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Other repository' }));
+        expect(onChooseRepository).toHaveBeenCalledWith(null);
+        await userEvent.click(screen.getByRole('button', { name: action }));
+        expect(onUseRepository).toHaveBeenCalledOnce();
+      },
+    );
+
+    it('offers nothing to do until it knows what is in the repository', () => {
+      show({
+        ...base,
+        repositories: [item('ann/a')],
+        chosen: { item: item('ann/a'), content: null },
+        error: 'GitHub is offline.',
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('GitHub is offline.');
+      expect(screen.queryByRole('button', { name: /Open project|Put/ })).toBeNull();
+    });
+  });
+
+  it('only an account signed in with the app has a list of repositories to open', async () => {
+    const onOpenRepositories = vi.fn();
+    const git = { kind: 'github' as const, label: 'GitHub', host: 'github.com', account: 'ann' };
+    render(
+      <ConnectionsPanel
+        connections={[
+          { connection: { ...git, id: 'G1', app: true }, health: 'connected' },
+          { connection: { ...git, id: 'G2', label: 'bracket' }, health: 'connected' },
+        ]}
+        providers={providers}
+        onOpenRepositories={onOpenRepositories}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^Repositories of ann/ }));
+    expect(onOpenRepositories).toHaveBeenCalledWith('G1');
   });
 
   it('cancel closes the flow and notifies the host', async () => {

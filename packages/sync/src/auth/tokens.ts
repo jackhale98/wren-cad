@@ -3,7 +3,8 @@
 /**
  * Access tokens for a connection, read from the `CredentialVault` and refreshed shortly before
  * they expire (or when a provider got a 401 and asks with `force`). Parallel requests share one
- * refresh. A refreshed sign-in goes straight back into the vault; tokens are never cached
+ * refresh, over all open tabs too: GitHub's refresh tokens work once, so a second tab renewing with
+ * the same one would be signed out. A refreshed sign-in goes straight back into the vault; tokens are never cached
  * anywhere else.
  */
 
@@ -18,6 +19,7 @@ import {
 } from '../providers/common';
 import { refreshDropboxToken } from '../providers/dropbox';
 import { refreshMicrosoftToken } from '../providers/onedrive';
+import { refreshGitHubToken } from './github';
 import { refreshGoogleToken } from './google';
 import type { OAuthConfig, OAuthCredential, OAuthService } from './types';
 
@@ -34,6 +36,12 @@ export interface TokenSourceOptions {
   marginMs?: number;
 }
 
+/** Runs `fn` while no other tab runs one with the same name (where the browser has Web Locks). */
+function alone<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  return locks ? (locks.request(name, fn) as Promise<T>) : fn();
+}
+
 /** A `TokenGetter` for providers: the vault's access token, refreshed when due. */
 export function oauthTokenSource(options: TokenSourceOptions): TokenGetter {
   const now = options.now ?? Date.now;
@@ -43,17 +51,29 @@ export function oauthTokenSource(options: TokenSourceOptions): TokenGetter {
   const signedOut = (): StorageResult<never> =>
     fail('AUTH', `${options.service} signed you out. Sign in again.`);
 
-  const refresh = (current: OAuthCredential & { refreshToken: string }) => {
-    refreshing ??= (async () => {
-      const next = await options.refresh(current.refreshToken);
-      if (!next.ok) return next;
+  /** What another tab renewed since `seen` was read, if one did. */
+  const renewedElsewhere = async (seen: OAuthCredential) => {
+    const now = await options.vault.get(options.connectionId);
+    return now?.kind === 'oauth' && now.accessToken !== seen.accessToken ? now : null;
+  };
+
+  const refresh = (seen: OAuthCredential & { refreshToken: string }) => {
+    refreshing ??= alone(`wren:sign-in:${options.connectionId}`, async () => {
+      const already = await renewedElsewhere(seen);
+      if (already) return ok(already);
+      const next = await options.refresh(seen.refreshToken);
+      if (!next.ok) {
+        // Without Web Locks another tab can still have been first.
+        const other = next.error.code === 'AUTH' ? await renewedElsewhere(seen) : null;
+        return other ? ok(other) : next;
+      }
       const saved: OAuthCredential = {
         ...next.value,
-        refreshToken: next.value.refreshToken ?? current.refreshToken,
+        refreshToken: next.value.refreshToken ?? seen.refreshToken,
       };
       await options.vault.set(options.connectionId, saved);
       return ok(saved);
-    })().finally(() => {
+    }).finally(() => {
       refreshing = null;
     });
     return refreshing;
@@ -93,6 +113,13 @@ export function refresherFor(
       exchange
         ? refreshGoogleToken(exchange, rt)
         : fail('AUTH', 'Google Drive isn’t set up for this site.');
+  }
+  if (service === 'github') {
+    const exchange = config.tokenExchange;
+    return async (rt) =>
+      exchange
+        ? refreshGitHubToken(exchange, rt)
+        : fail('REMOTE', 'GitHub sign-in isn’t set up for this site.');
   }
   return (rt) => refreshMicrosoftToken(config.onedriveClientId ?? '', rt, fetcher);
 }

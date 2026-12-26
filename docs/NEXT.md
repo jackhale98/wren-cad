@@ -1,8 +1,8 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `14d8f83` on wren-cad.app and github.io (released 2026-12-26 with the parts switcher and the
-assembly file format; both deploys succeeded and both sites answer). Work happens on a `claude/**` session
+Live: main `fedd36a` on wren-cad.app and github.io (released 2026-12-26 with assemblies behind "Preview:
+assemblies", slices 6.1c to 6.3; both deploys succeeded and both sites serve that build). Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
 
@@ -10,13 +10,16 @@ This file is the single state file: update it at every merge; a new session star
 
 - Phase 3 (assemblies) has started. On main: **6.0 and the document half of 6.1** (ADR-108): contract, schema 5
   with a migration from 4, validation, 16 commands with undo, expressions, merge, compare; and **6.1b**
-  (ADR-109): several parts in one project, in the app. On `claude/elegant-euler-9z26fk`, not on main:
+  (ADR-109): several parts in one project, in the app.
   **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need;
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
   Next: 6.4, the other mates, from the prototype in `spikes/mates/`.
-- Owner requests of 2026-12-26 (ADR-113): accepting picks by touch and "Normal to" are done on the session
-  branch. In work: signing in to GitHub with a GitHub App instead of a pasted token.
+- Owner requests of 2026-12-26, on `claude/elegant-euler-9z26fk`, not on main: accepting picks by touch and
+  "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). Sign-in stays hidden until the
+  owner has deployed the Worker `wren-sync` (not in the Cloudflare account on 2026-12-26), registered the app and
+  set the variables (docs/SYNC_SETUP.md §5). It is tested against a fake GitHub with a real git server, not yet
+  against GitHub itself.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:

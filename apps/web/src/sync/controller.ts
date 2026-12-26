@@ -16,6 +16,7 @@ import type {
   Author,
   Branch,
   Connection,
+  Credential,
   CredentialVault,
   DiffChange,
   EvalResult,
@@ -61,6 +62,7 @@ import {
   type FolderHandle,
   FolderProvider,
   type GitHost,
+  GitHubAccount,
   GraphAccount,
   gitRemoteHeads,
   type HistoryFiles,
@@ -70,6 +72,7 @@ import {
   loadFolderHandle,
   mergeNotes,
   mergeProjectFiles,
+  type OAuthService,
   oauthTokenSource,
   type ProjectMerge,
   type ProjectSyncEngine,
@@ -86,6 +89,7 @@ import type {
   FolderBrowse,
   MergeChoice,
   ProviderOption,
+  RepositoryBrowse,
   TokenForm,
   WebDavForm,
 } from '@wren-cad/ui';
@@ -229,6 +233,8 @@ export interface SyncView {
   signingIn: ProviderKind | null;
   addError: string | null;
   browse: (FolderBrowse & { connectionId: Id }) | null;
+  /** The repositories of a signed-in git account (ADR-114). */
+  repositories: (RepositoryBrowse & { connectionId: Id }) | null;
   project: {
     id: string | null;
     kind: ProjectKind;
@@ -251,7 +257,13 @@ const PRUNE_EVERY_MS = 60 * 60_000;
 const PLACE_KEY = 'whittle:oauth-place';
 const PREVIEW_SLOT: RegenSlot = 'version:merge-preview';
 
-const OAUTH_KINDS = new Set<ProviderKind>(['dropbox', 'onedrive', 'gdrive']);
+const OAUTH_NAMES: Record<OAuthService, string> = {
+  dropbox: 'Dropbox',
+  onedrive: 'OneDrive',
+  gdrive: 'Google Drive',
+  github: 'GitHub',
+};
+const isOAuthService = (k: ProviderKind): k is OAuthService => Object.hasOwn(OAUTH_NAMES, k);
 const GIT_KINDS = new Set<ProviderKind>(['github', 'gitlab', 'bitbucket', 'forgejo']);
 
 function providerOptions(): ProviderOption[] {
@@ -272,7 +284,7 @@ function providerOptions(): ProviderOption[] {
       };
   const git = (kind: ProviderKind): ProviderOption =>
     token?.available
-      ? { kind, available: true }
+      ? { kind, available: true, signIn: kind === 'github' && avail.get('github')?.available }
       : { kind, available: false, reason: token?.reason ?? 'Not available.' };
   return [
     folder,
@@ -286,6 +298,10 @@ function providerOptions(): ProviderOption[] {
     git('forgejo'),
   ];
 }
+
+/** `owner/name` of a clone URL. */
+const repositoryName = (url: string): string =>
+  new URL(url).pathname.replace(/^\/|\.git$/g, '') || url;
 
 const gitHost = (k: Connection['kind']): GitHost =>
   k === 'github' || k === 'gitlab' || k === 'bitbucket' || k === 'forgejo' ? k : 'other';
@@ -330,6 +346,7 @@ export class SyncController {
       signingIn: null,
       addError: null,
       browse: null,
+      repositories: null,
       project: {
         id: null,
         kind: 'local',
@@ -399,24 +416,27 @@ export class SyncController {
   }
 
   cancelAdd(): void {
-    this.patch({ signingIn: null, addError: null, browse: null });
+    this.patch({ signingIn: null, addError: null, browse: null, repositories: null });
   }
 
   /** OAuth: leaves for the provider (full-page redirect). */
   async signIn(kind: ProviderKind, renew?: Id): Promise<void> {
-    if (!OAUTH_KINDS.has(kind)) return;
+    if (!isOAuthService(kind)) return;
     this.patch({ signingIn: kind, addError: null });
     await this.host.flush();
+    const id = this.host.currentId();
+    // A new part nothing was done to is not in the library: there is nothing to come back to.
+    const saved = id ? await this.host.lockLibrary((lib) => lib.revision(id)) : null;
     try {
       sessionStorage.setItem(
         PLACE_KEY,
-        JSON.stringify({ doc: this.host.currentId() ?? null, tab: 'connections' }),
+        JSON.stringify({ doc: saved ? id : null, tab: 'connections' }),
       );
     } catch {
       // The place is a convenience: sign-in still works without it.
     }
     const r = await beginSignIn(
-      kind as 'dropbox' | 'onedrive' | 'gdrive',
+      kind,
       oauthConfig(),
       { returnTo: location.pathname, ...(renew ? { renew } : {}) },
       { navigate: (url) => location.assign(rewrite(url)) },
@@ -439,9 +459,9 @@ export class SyncController {
       return;
     }
     const { service, connectionId, renewed } = r.value;
+    if (service === 'github') return this.signedInToGitHub(connectionId, renewed);
     if (!renewed) {
-      const label =
-        service === 'dropbox' ? 'Dropbox' : service === 'onedrive' ? 'OneDrive' : 'Google Drive';
+      const label = OAUTH_NAMES[service];
       if (service === 'onedrive') {
         const acct = new GraphAccount(this.tokens(connectionId, 'onedrive'), syncFetch);
         const drive = await acct.myDrive();
@@ -477,13 +497,134 @@ export class SyncController {
     if (!renewed) await this.browse(connectionId, '');
   }
 
-  private tokens(connectionId: Id, service: 'dropbox' | 'onedrive' | 'gdrive') {
+  private tokens(connectionId: Id, service: OAuthService) {
     return oauthTokenSource({
       connectionId,
       vault: this.vault,
       refresh: refresherFor(service, oauthConfig(), syncFetch),
-      service,
+      service: OAUTH_NAMES[service],
     });
+  }
+
+  // ---------------------------------------------------------------- GitHub App (ADR-114)
+
+  private github(connectionId: Id): GitHubAccount {
+    return new GitHubAccount(this.tokens(connectionId, 'github'), syncFetch);
+  }
+
+  /** The tokens are in the vault under `id`: one connection per account, then its repositories. */
+  private async signedInToGitHub(id: Id, renewed: boolean): Promise<void> {
+    const login = await this.github(id).login();
+    const account = login.ok ? login.value : undefined;
+    const known =
+      this.connections.find((c) => c.id === id) ??
+      this.connections.find(
+        (c) => c.kind === 'github' && c.app && account && c.account === account,
+      );
+    const tokens = known && known.id !== id ? await this.vault.get(id) : null;
+    if (known && tokens) {
+      // Signed in again to an account that is there: its projects go on with the new tokens.
+      await this.vault.set(known.id, tokens);
+      await this.vault.remove(id);
+    }
+    const connectionId = known?.id ?? id;
+    this.addConnection({
+      id: connectionId,
+      kind: 'github',
+      label: 'GitHub',
+      host: 'github.com',
+      app: true,
+      ...(account ? { account } : {}),
+    });
+    await this.refreshConnections();
+    if (renewed) await this.openProject(this.projectId);
+    else await this.listRepositories(connectionId);
+  }
+
+  private async listRepositories(connectionId: Id): Promise<void> {
+    const c = this.connections.find((x) => x.id === connectionId);
+    if (c?.kind !== 'github') return;
+    const before = this.view.get().repositories;
+    const step = {
+      connectionId,
+      connectionLabel: c.account ?? c.label,
+      accessUrl: `https://github.com/apps/${syncConfig().githubAppSlug ?? ''}/installations/new`,
+      createUrl: `https://github.com/new?visibility=private&name=${slugify(this.host.doc().meta.name, 'project')}`,
+      chosen: null,
+    };
+    // The list stays while it is read again (back from choosing repositories on GitHub).
+    const repositories = before?.connectionId === connectionId ? before.repositories : null;
+    this.patch({ browse: null, repositories: { ...step, repositories } });
+    const r = await this.github(connectionId).repositories();
+    const now = this.view.get().repositories;
+    if (now?.connectionId !== connectionId || now.chosen) return; // cancelled, or one was chosen
+    this.patch({
+      repositories: r.ok
+        ? { ...step, repositories: r.value }
+        : { ...step, repositories, error: errText(r) },
+    });
+    if (!r.ok) await this.signedOutIf(r, connectionId);
+  }
+
+  /** Looks at what is in a repository of the list (`null`: back to the list). */
+  async chooseRepository(url: string | null): Promise<void> {
+    const at = this.view.get().repositories;
+    if (!at) return;
+    const item = url === null ? undefined : at.repositories?.find((r) => r.url === url);
+    const { error: _, ...rest } = at;
+    this.patch({
+      repositories: { ...rest, chosen: item ? { item, content: null } : null },
+    });
+    if (!item) return this.listRepositories(at.connectionId);
+    const r = await this.github(at.connectionId).content(item.name);
+    const now = this.view.get().repositories;
+    if (now?.chosen?.item !== item) return;
+    this.patch({
+      repositories: r.ok
+        ? { ...now, chosen: { item, content: r.value } }
+        : { ...now, error: errText(r) },
+    });
+    if (!r.ok) await this.signedOutIf(r, at.connectionId);
+  }
+
+  /** Opens the project in the chosen repository, or puts the open project there. */
+  async takeRepository(): Promise<void> {
+    const at = this.view.get().repositories;
+    const c = this.connections.find((x) => x.id === at?.connectionId);
+    const content = at?.chosen?.content;
+    if (!at?.chosen || !content || !c) return;
+    const path = rewrite(at.chosen.item.url);
+    this.patch({ repositories: null, addError: null });
+    await this.openOrLink(c, { connectionId: c.id, path }, content === 'project');
+  }
+
+  /** What git signs in with. A GitHub sign-in is renewed first when it is about to expire. */
+  private async gitCredential(c: Connection): Promise<Credential | null> {
+    const stored = await this.vault.get(c.id);
+    if (c.kind !== 'github' || stored?.kind !== 'oauth') return stored;
+    const t = await this.tokens(c.id, 'github')();
+    if (t.ok) return this.vault.get(c.id);
+    if (t.error.code !== 'AUTH') return stored; // offline: git says so itself
+    await this.signedOutIf(t, c.id);
+    return null;
+  }
+
+  /** GitHub ended the sign-in for good: the connection says so, with "Sign in again". */
+  private async signedOutIf(r: { error: { code: string } }, id: Id): Promise<void> {
+    if (r.error.code !== 'AUTH') return;
+    await this.vault.remove(id);
+    await this.refreshConnections();
+  }
+
+  /**
+   * git was refused. If GitHub refuses the account as well (the user withdrew Wren's access there),
+   * the connection is signed out; a token that only went stale is renewed for the next try.
+   */
+  private async checkSignIn(): Promise<void> {
+    const c = this.connections.find((x) => x.id === this.link?.connectionId);
+    if (c?.kind !== 'github' || !c.app) return;
+    const r = await this.github(c.id).login();
+    if (!r.ok) await this.signedOutIf(r, c.id);
   }
 
   async addWebDav(form: WebDavForm): Promise<void> {
@@ -616,6 +757,7 @@ export class SyncController {
   async browse(connectionId: Id, path: string): Promise<void> {
     const c = this.connections.find((x) => x.id === connectionId);
     if (!c) return;
+    if (c.kind === 'github' && c.app) return this.listRepositories(connectionId);
     if (GIT_KINDS.has(c.kind)) return; // one repository per token connection: nothing to browse
     const label = c.kind === 'folder' ? c.label : ('account' in c && c.account) || c.label;
     this.patch({ browse: { connectionId, connectionLabel: label, path, folders: null } });
@@ -680,10 +822,13 @@ export class SyncController {
     this.patch({ browse: null, addError: null });
     const path =
       c.kind === 'folder' && c.git ? (f.path === '/' ? '' : f.path.replace(/^\//, '')) : f.path;
-    const link: ProjectLink = { connectionId: c.id, path };
-    this.patchProject({ busy: f.isProject ? 'Opening the project…' : 'Linking the project…' });
+    await this.openOrLink(c, { connectionId: c.id, path }, f.isProject);
+  }
+
+  private async openOrLink(c: Connection, link: ProjectLink, isProject: boolean): Promise<void> {
+    this.patchProject({ busy: isProject ? 'Opening the project…' : 'Linking the project…' });
     try {
-      if (f.isProject) await this.openRemote(c, link);
+      if (isProject) await this.openRemote(c, link);
       else await this.linkCurrent(link);
     } finally {
       this.patchProject({ busy: null });
@@ -758,7 +903,7 @@ export class SyncController {
       dir: '/repo',
       url,
       host: gitHost(c.kind),
-      credentials: () => this.vault.get(c.id),
+      credentials: () => this.gitCredential(c),
       corsProxy: syncConfig().gitCorsProxy || null,
       author: AUTHOR,
     });
@@ -781,6 +926,7 @@ export class SyncController {
       noticeAction: conflict ? 'refresh' : null,
     });
     if (!conflict && r.error.code !== 'READ_ONLY') this.host.toast(errText(r), 'error');
+    if (r.error.code === 'AUTH') void this.checkSignIn();
   }
 
   /** "Refresh" after a `CONFLICT`: re-read the repo, bring outside edits in, re-list. */
@@ -906,7 +1052,8 @@ export class SyncController {
     if (id && this.link && c) {
       if (GIT_KINDS.has(c.kind)) {
         kind = 'git';
-        linkLabel = `${c.label} · ${c.kind === 'github' ? 'GitHub' : c.kind}`;
+        const name = 'app' in c && c.app ? repositoryName(this.link.path) : c.label;
+        linkLabel = `${name} · ${c.kind === 'github' ? 'GitHub' : c.kind}`;
         this.history = this.gitHostHistory(id, c, this.link.path);
       } else {
         kind = c.kind === 'folder' && c.git ? 'localGit' : 'file';
@@ -1002,7 +1149,7 @@ export class SyncController {
   /** A git connection signed in to `host` (a local repo's origin, ADR-029 §4). */
   private signedInTo(host: string) {
     const c = this.connections.find((x) => GIT_KINDS.has(x.kind) && 'host' in x && x.host === host);
-    return c ? { host: gitHost(c.kind), credentials: () => this.vault.get(c.id) } : null;
+    return c ? { host: gitHost(c.kind), credentials: () => this.gitCredential(c) } : null;
   }
 
   /** Autosave reached the library: queue the changed paths, maybe take an automatic snapshot. */
@@ -1046,6 +1193,9 @@ export class SyncController {
   }
 
   private async onFocus(): Promise<void> {
+    // Back from GitHub, where more repositories may have been allowed.
+    const { repositories } = this.view.get();
+    if (repositories && !repositories.chosen) void this.listRepositories(repositories.connectionId);
     const h = this.history as (HistoryStore & { refresh?: () => void }) | null;
     if (this.view.get().project.kind === 'localGit') {
       h?.refresh?.();

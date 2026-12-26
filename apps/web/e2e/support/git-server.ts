@@ -34,8 +34,11 @@ export async function startGitServer(
   files: ReadonlyMap<string, Uint8Array> | Record<string, string>,
   options: {
     branch?: string;
-    /** Require HTTP Basic auth (`user:password`), answering 401 like a private GitHub repo. */
-    auth?: string;
+    /**
+     * Require HTTP Basic auth (`user:password`, or a check of it), answering 401 like a private
+     * GitHub repo.
+     */
+    auth?: string | ((userAndPassword: string) => boolean);
   } = {},
 ): Promise<GitServer> {
   const root = fs.mkdtempSync(join(tmpdir(), 'whittle-srv-'));
@@ -62,9 +65,13 @@ export async function startGitServer(
     res.setHeader('Access-Control-Expose-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') return void res.writeHead(204).end();
     if (options.auth) {
-      const want = `Basic ${Buffer.from(options.auth).toString('base64')}`;
+      const { auth } = options;
+      const got = Buffer.from(
+        (req.headers.authorization ?? '').replace(/^Basic /, ''),
+        'base64',
+      ).toString();
       // Like GitHub behind a CORS proxy: 401, with WWW-Authenticate not exposed to the page.
-      if ((req.headers.authorization ?? '') !== want) {
+      if (typeof auth === 'string' ? got !== auth : !auth(got)) {
         return void res.writeHead(401).end('Repository not found.');
       }
     }

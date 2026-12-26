@@ -6,10 +6,10 @@ export type OAuthCredential = Extract<Credential, { kind: 'oauth' }>;
 
 /**
  * Services that sign in with OAuth 2 + PKCE through a full-page redirect. Dropbox and Microsoft
- * trade the code in the browser (no secret); Google's web clients need a secret, so Google's code
- * goes through the Worker (`TokenExchange`).
+ * trade the code in the browser (no secret); Google's web clients and GitHub need a secret, so their
+ * code goes through the Worker (`TokenExchange`).
  */
-export type OAuthService = 'dropbox' | 'onedrive' | 'gdrive';
+export type OAuthService = 'dropbox' | 'onedrive' | 'gdrive' | 'github';
 
 /** A token endpoint's JSON answer (RFC 6749 §5). */
 export interface TokenEndpointBody {
@@ -27,7 +27,7 @@ export interface TokenEndpointBody {
  * `POST <worker>/oauth/<provider>/refresh { refresh_token }`. See `workerTokenExchange`.
  */
 export type TokenExchange = (
-  provider: 'google',
+  provider: 'google' | 'github',
   action: 'token' | 'refresh',
   body: Record<string, string>,
 ) => Promise<StorageResult<TokenEndpointBody>>;
@@ -43,7 +43,9 @@ export interface OAuthConfig {
   onedriveClientId?: string | undefined;
   /** Google OAuth client ID (web application). Needs `tokenExchange` too. */
   gdriveClientId?: string | undefined;
-  /** Google's code and refresh exchange through the Worker. */
+  /** Client ID of the site's GitHub App. Needs `tokenExchange` too. */
+  githubClientId?: string | undefined;
+  /** The code and refresh exchange through the Worker (Google, GitHub). */
   tokenExchange?: TokenExchange | undefined;
   /** The callback page (apps/web `oauthRedirectUri()`). Must be registered with each provider. */
   redirectUri: string;

@@ -17,9 +17,10 @@ import {
   Server,
   Unplug,
 } from 'lucide-react';
-import { type ComponentType, type ReactNode, useId, useState } from 'react';
+import { type ComponentType, useId, useState } from 'react';
 import { Switch } from '../components/controls';
 import { Button, cn } from '../components/primitives';
+import { type RepositoryBrowse, RepositoryStep, StepFrame } from './RepositoryStep';
 import { Badge, PanelShell, plural, rowBtn, type SyncDensity, TextField } from './shared';
 
 type IconType = ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
@@ -69,6 +70,8 @@ export interface ProviderOption {
   available: boolean;
   /** "Dropbox isn't set up in this build." */
   reason?: string;
+  /** Git hosts: this build can sign in to it (ADR-114); an access token stays the second way. */
+  signIn?: boolean;
 }
 
 export interface WebDavForm {
@@ -116,6 +119,14 @@ export interface ConnectionsPanelProps {
   browse?: FolderBrowse | null;
   onBrowse?(path: string): void;
   onPickFolder?(folder: { path: string; name: string; isProject: boolean }): void;
+  /** Repository step, after signing in to a git host; set by the host like `browse`. */
+  repositories?: RepositoryBrowse | null;
+  onChooseRepository?(url: string | null): void;
+  onUseRepository?(): void;
+  /** The open project's name ("Put ‘Bracket’ here"). */
+  projectName?: string;
+  /** The repositories of a git account that is signed in (GitHub App). */
+  onOpenRepositories?(id: Id): void;
   /** Cancels the add flow in any step. */
   onCancelAdd?(): void;
   /** Re-sign in to a connection whose credential was refused. */
@@ -139,6 +150,7 @@ function accountOf(c: Connection): string {
     case 'gdrive':
       return c.account ?? 'Signed in';
     default:
+      if (c.app && c.account) return c.account;
       return [c.account, c.host].filter(Boolean).join(' @ ');
   }
 }
@@ -188,6 +200,11 @@ export function ConnectionsPanel({
   browse,
   onBrowse,
   onPickFolder,
+  repositories,
+  onChooseRepository,
+  onUseRepository,
+  projectName = 'This project',
+  onOpenRepositories,
   onCancelAdd,
   onReauth,
   onRemove,
@@ -205,7 +222,7 @@ export function ConnectionsPanel({
   const [confirmRemove, setConfirmRemove] = useState<Id | null>(null);
   const touch = density === 'touch';
 
-  const adding = step.at !== 'closed' || !!browse;
+  const adding = step.at !== 'closed' || !!browse || !!repositories;
   const cancel = () => {
     setStep({ at: 'closed' });
     onCancelAdd?.();
@@ -319,6 +336,15 @@ export function ConnectionsPanel({
                         >
                           Sign in again
                         </Button>
+                      ) : onOpenRepositories && !adding && 'app' in c && c.app ? (
+                        <Button
+                          size={touch ? 'touch' : 'md'}
+                          aria-label={`Repositories of ${accountOf(c)}`}
+                          icon={<GitBranch className="size-4" aria-hidden />}
+                          onClick={() => onOpenRepositories(c.id)}
+                        >
+                          Repositories
+                        </Button>
                       ) : null}
                       <Button
                         variant="ghost"
@@ -337,7 +363,25 @@ export function ConnectionsPanel({
           </ul>
         ) : null}
 
-        {browse ? (
+        {/* Back from a sign-in page that was declined or failed: no step is open to say so. */}
+        {addError && !repositories && !browse && step.at !== 'form' ? (
+          <p role="alert" className="text-xs text-danger-text">
+            {addError}
+          </p>
+        ) : null}
+        {repositories ? (
+          <RepositoryStep
+            browse={repositories}
+            projectName={projectName}
+            density={density}
+            onChoose={(url) => onChooseRepository?.(url)}
+            onUse={() => {
+              setStep({ at: 'closed' });
+              onUseRepository?.();
+            }}
+            onCancel={cancel}
+          />
+        ) : browse ? (
           <FolderStep
             browse={browse}
             density={density}
@@ -358,6 +402,7 @@ export function ConnectionsPanel({
         ) : step.at === 'form' ? (
           <FormStep
             kind={step.kind}
+            canSignIn={providers.find((p) => p.kind === step.kind)?.signIn === true}
             density={density}
             signingIn={signingIn === step.kind}
             error={addError ?? null}
@@ -374,34 +419,6 @@ export function ConnectionsPanel({
 }
 
 /* ------------------------------------------------------------------------- steps */
-
-function StepFrame({
-  title,
-  step,
-  children,
-}: {
-  title: string;
-  /** "Step 1 of 3". */
-  step: string;
-  children: ReactNode;
-}) {
-  const id = useId();
-  return (
-    <section
-      aria-labelledby={id}
-      data-testid="add-connection"
-      className="flex flex-col gap-3 rounded-control bg-surface p-3 shadow-card"
-    >
-      <div>
-        <p className="text-2xs font-medium text-fg-subtle">{step}</p>
-        <h3 id={id} className="text-sm font-semibold">
-          {title}
-        </h3>
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function ProviderStep({
   providers,
@@ -463,6 +480,7 @@ function ProviderStep({
 
 function FormStep({
   kind,
+  canSignIn,
   density,
   signingIn,
   error,
@@ -473,6 +491,8 @@ function FormStep({
   onCancel,
 }: {
   kind: ProviderKind;
+  /** A git host that can be signed in to as well. */
+  canSignIn: boolean;
   density: SyncDensity;
   signingIn: boolean;
   error: string | null;
@@ -482,7 +502,9 @@ function FormStep({
   onBack(): void;
   onCancel(): void;
 }) {
-  const how = providerMeta[kind].how;
+  const [byToken, setByToken] = useState(false);
+  const signIn = canSignIn && !byToken;
+  const how = signIn ? 'oauth' : providerMeta[kind].how;
   const touch = density === 'touch';
   const size = touch ? 'touch' : 'md';
   const label = providerMeta[kind].label;
@@ -510,7 +532,7 @@ function FormStep({
       : null;
 
   const back = (
-    <Button variant="ghost" size={size} onClick={onBack}>
+    <Button variant="ghost" size={size} onClick={byToken ? () => setByToken(false) : onBack}>
       Back
     </Button>
   );
@@ -526,7 +548,9 @@ function FormStep({
         <p className="text-ui text-fg-muted" aria-live="polite">
           {signingIn
             ? `Finish signing in to ${label} in the window that opened. Wren never sees your password.`
-            : `A ${label} sign-in page opens. Wren asks only for access to its own files.`}
+            : signIn
+              ? `${label} asks you to sign in and to allow Wren. Then you choose which repositories Wren may use: it can read and change files in those, and nothing else. Wren never sees your password.`
+              : `A ${label} sign-in page opens. Wren asks only for access to its own files.`}
         </p>
         {error ? (
           <p role="alert" className="text-xs text-danger-text">
@@ -554,6 +578,17 @@ function FormStep({
             </Button>
           </div>
         </div>
+        {signIn ? (
+          <button
+            type="button"
+            disabled={signingIn}
+            className={cn(rowBtn(density), 'self-start text-accent-text hover:bg-surface-2')}
+            onClick={() => setByToken(true)}
+          >
+            <KeyRound className="size-4 shrink-0" aria-hidden />
+            Use an access token instead
+          </button>
+        ) : null}
       </StepFrame>
     );
   }

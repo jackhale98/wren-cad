@@ -4049,3 +4049,26 @@ to look straight at a face.
   edges only.
 - **`idle()` of the test hook waits for the search for a stored shape.** A phone boots the kernel only when there is
   none, so for a moment nothing was running and nothing was shown, and a test could go on without a model.
+
+## ADR-114: Signing in to GitHub with a GitHub App (owner request, 2026-12-26, lead)
+
+Connecting a repository took a fine-grained token made by hand: six steps on GitHub, on a phone too.
+
+- **A GitHub App, not an OAuth App.** The user chooses the repositories on GitHub, the app can read and write their
+  contents and nothing else, and tokens end after 8 hours. An OAuth App would ask for `repo`: every private repository.
+- **One connection per account.** `Connection.app` marks it, `ProjectLink.path` is the clone URL. A token connection
+  stays one per repository. Signing in again to the same account keeps the connection's id, and with it the links of its
+  projects.
+- **The Worker trades the code**, as for Google, because GitHub wants the client secret. The site never has it. Sign-in
+  is offered only when client ID, app address and Worker are all configured; the access token stays the second way.
+- **Refresh tokens work once.** Two tabs that renew together would sign each other out, so a renewal holds a Web Lock
+  and looks first whether another tab has already done it. Without Web Locks, a refused renewal reads the vault again
+  before it means "signed out".
+- **GitHub refusing the account removes the stored tokens**, so that the connection says "Signed out" and offers to sign
+  in again. Being offline does not.
+- **Wren looks into a repository before it does anything**, and says which of two things will happen: open the project
+  in it, or add the open one. A repository with other files is allowed: a version keeps files Wren does not own.
+- **"Request user authorization during installation" is off.** Choosing repositories happens in a second tab; the first
+  one reads the list again when it gets the focus. With the option on, GitHub would open a second Wren there.
+- **A sign-in that was declined is said in the panel.** The page has been reloaded by then, so no step is open that
+  could show it; before, nothing appeared, for Dropbox and OneDrive too.

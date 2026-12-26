@@ -542,6 +542,7 @@ export {
   MergePanel,
   type MergePanelProps,
 } from './sync/MergePanel';
+export type { RepositoryBrowse, RepositoryItem } from './sync/RepositoryStep';
 export {
   describeSyncStatus,
   type SyncAction,

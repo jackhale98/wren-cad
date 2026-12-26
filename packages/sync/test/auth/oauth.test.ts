@@ -31,7 +31,7 @@ const config: OAuthConfig = {
 
 /** Starts a sign-in and returns the provider URL it navigated to, plus the storage. */
 async function begin(
-  service: 'dropbox' | 'onedrive' | 'gdrive',
+  service: 'dropbox' | 'onedrive' | 'gdrive' | 'github',
   cfg: OAuthConfig = config,
   options: { renew?: string; sharepoint?: boolean } = {},
 ) {
@@ -226,5 +226,77 @@ describe('OAuth redirect sign-in', () => {
     });
     expect(r.ok).toBe(false);
     expect(cleared).not.toHaveBeenCalled();
+  });
+});
+
+describe('GitHub App sign-in', () => {
+  const cfgWith = (exchange: TokenExchange): OAuthConfig => ({
+    ...config,
+    githubClientId: 'Iv23.app',
+    tokenExchange: exchange,
+  });
+
+  it('is offered with a client ID and a Worker, and sends PKCE but no scope', async () => {
+    const exchange = vi.fn<TokenExchange>();
+    expect(availableServices(cfgWith(exchange))).toContain('github');
+    expect(availableServices({ ...config, githubClientId: 'x' })).not.toContain('github');
+    const { url, storage } = await begin('github', cfgWith(exchange));
+    expect(url.origin + url.pathname).toBe('https://github.com/login/oauth/authorize');
+    const { verifier } = JSON.parse([...storage.map.values()][0] as string) as {
+      verifier: string;
+    };
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: 'Iv23.app',
+      redirect_uri: config.redirectUri,
+      state: url.searchParams.get('state'),
+      code_challenge: await challengeFor(verifier),
+      code_challenge_method: 'S256',
+    });
+  });
+
+  it('trades the code through the Worker and keeps both tokens in the vault', async () => {
+    const exchange = vi.fn<TokenExchange>(async () => ({
+      ok: true,
+      value: { access_token: 'ghu_1', refresh_token: 'ghr_1', expires_in: 28_800 },
+    }));
+    const { storage, state } = await begin('github', cfgWith(exchange));
+    const vault = new MemoryCredentialVault();
+    const r = must(
+      await completeSignIn(new URLSearchParams({ code: 'c1', state }), cfgWith(exchange), {
+        vault,
+        storage,
+        now: () => 2000,
+        newId: () => 'gh',
+        clearCallback: () => undefined,
+      }),
+    );
+    expect(r).toMatchObject({ service: 'github', connectionId: 'gh', renewed: false });
+    expect(exchange).toHaveBeenCalledWith(
+      'github',
+      'token',
+      expect.objectContaining({ code: 'c1', redirect_uri: config.redirectUri }),
+    );
+    expect(exchange.mock.calls[0]?.[2].code_verifier).toBeTruthy();
+    expect(await vault.get('gh')).toEqual({
+      kind: 'oauth',
+      accessToken: 'ghu_1',
+      refreshToken: 'ghr_1',
+      expiresAt: 2000 + 28_800_000,
+    });
+  });
+
+  it('says what GitHub said when the code is refused', async () => {
+    const exchange: TokenExchange = async () => ({
+      ok: true,
+      value: { error: 'bad_verification_code', error_description: 'The code has expired.' },
+    });
+    const { storage, state } = await begin('github', cfgWith(exchange));
+    const vault = new MemoryCredentialVault();
+    const r = await completeSignIn(new URLSearchParams({ code: 'c', state }), cfgWith(exchange), {
+      vault,
+      storage,
+      now: () => 2000,
+    });
+    expect(r.ok || r.error).toEqual({ code: 'AUTH', message: 'GitHub: The code has expired.' });
   });
 });

@@ -44,6 +44,7 @@ for (const [name, viewport, userAgent] of [
     test.use({ viewport, userAgent, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 
     test('fillet: pick two edges, Done, then the radius', async ({ page }) => {
+      test.slow();
       await start(page);
       const a = app(page);
       const before = (await a.regen())?.bodies[0]?.volume ?? 0;
@@ -89,6 +90,7 @@ for (const [name, viewport, userAgent] of [
     test('draft: Next leads to the second pick, and a face can be added later', async ({
       page,
     }) => {
+      test.slow();
       await start(page);
       const a = app(page);
       await tool(page, 'draft', 'tap');

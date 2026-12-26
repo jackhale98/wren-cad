@@ -9,7 +9,7 @@
  * in this page can set it, and such script could read the vault anyway, so it widens nothing.
  */
 
-import type { OAuthConfig } from '@wren-cad/sync';
+import { type OAuthConfig, workerTokenExchange } from '@wren-cad/sync';
 import {
   availableProviders,
   type ProviderAvailability,
@@ -67,6 +67,8 @@ export function oauthConfig(): OAuthConfig {
     dropboxAppKey: c.dropboxAppKey,
     onedriveClientId: c.onedriveClientId,
     gdriveClientId: c.gdriveClientId,
+    githubClientId: c.githubClientId,
+    ...(c.syncWorkerUrl ? { tokenExchange: workerTokenExchange(c.syncWorkerUrl, syncFetch) } : {}),
     redirectUri: redirectUri(),
   };
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported from Mycelium src/lib/auth/oauth.ts (cloud sign-in: Dropbox and Microsoft).
 /**
- * Sign in to Dropbox, OneDrive/SharePoint or Google Drive with OAuth 2 authorization code + PKCE, using
+ * Sign in to Dropbox, OneDrive/SharePoint, Google Drive or GitHub with OAuth 2 authorization code + PKCE, using
  * full-page **redirects, not popups**: Wren is cross-origin isolated (COOP `same-origin`,
  * ADR-010), which severs `window.opener`, so a popup could never report back.
  *
@@ -9,7 +9,7 @@
  *    verifier is useless without the one-time code) and leaves for the provider.
  * 2. The provider returns to the callback page, which calls `completeSignIn`: it checks the
  *    state, trades the code for tokens (directly with Dropbox and Microsoft, with no secret;
- *    through the Worker for Google) and stores them **only in the `CredentialVault`**
+ *    through the Worker for Google and GitHub) and stores them **only in the `CredentialVault`**
  *    (encrypted). Only after that succeeds is the callback query (`code`, `state`) stripped
  *    from the address bar. Nothing secret is left in `sessionStorage`; the app picks up a
  *    non-secret result with `takeSignInResult`.
@@ -25,6 +25,7 @@ import {
   ONEDRIVE_SCOPES,
   SHAREPOINT_SCOPES,
 } from '../providers/onedrive';
+import { exchangeGitHubCode, githubAuthorizeUrl } from './github';
 import { exchangeGoogleCode, googleAuthorizeUrl } from './google';
 import { challengeFor, randomString } from './pkce';
 import type { OAuthConfig, OAuthCredential, OAuthService } from './types';
@@ -90,6 +91,7 @@ export function availableServices(config: OAuthConfig): OAuthService[] {
   if (config.dropboxAppKey) out.push('dropbox');
   if (config.onedriveClientId) out.push('onedrive');
   if (config.gdriveClientId && config.tokenExchange) out.push('gdrive');
+  if (config.githubClientId && config.tokenExchange) out.push('github');
   return out;
 }
 
@@ -119,6 +121,11 @@ export async function beginSignIn(
       return fail('REMOTE', 'Google Drive isn’t set up for this site.');
     }
     url = googleAuthorizeUrl(config.gdriveClientId, config.redirectUri, pending.state, challenge);
+  } else if (service === 'github') {
+    if (!config.githubClientId || !config.tokenExchange) {
+      return fail('REMOTE', 'GitHub sign-in isn’t set up for this site.');
+    }
+    url = githubAuthorizeUrl(config.githubClientId, config.redirectUri, pending.state, challenge);
   } else {
     if (!config.onedriveClientId) return fail('REMOTE', 'OneDrive isn’t set up for this site.');
     pending.scopes = options.sharepoint ? SHAREPOINT_SCOPES : ONEDRIVE_SCOPES;
@@ -156,7 +163,16 @@ export interface CompleteSignInDeps extends SignInEnv {
   clearCallback?: () => void;
 }
 
-const CALLBACK_PARAMS = ['code', 'state', 'scope', 'error', 'error_description', 'session_state'];
+const CALLBACK_PARAMS = [
+  'code',
+  'state',
+  'scope',
+  'error',
+  'error_description',
+  'error_uri',
+  'session_state',
+  'iss',
+];
 
 /** `history.replaceState` to the same URL without the OAuth callback parameters. */
 export function stripCallbackQuery(): void {
@@ -218,6 +234,13 @@ export async function completeSignIn(
   } else if (pending.service === 'gdrive') {
     if (!config.tokenExchange) return fail('REMOTE', 'Google Drive isn’t set up for this site.');
     tokens = await exchangeGoogleCode(
+      config.tokenExchange,
+      { code, verifier: pending.verifier, redirectUri: pending.redirectUri },
+      now,
+    );
+  } else if (pending.service === 'github') {
+    if (!config.tokenExchange) return fail('REMOTE', 'GitHub sign-in isn’t set up for this site.');
+    tokens = await exchangeGitHubCode(
       config.tokenExchange,
       { code, verifier: pending.verifier, redirectUri: pending.redirectUri },
       now,
