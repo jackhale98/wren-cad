@@ -912,7 +912,8 @@ the same bytes every time, so a commit shows only what you changed.
 ### `.wrencad` files
 
 - **Save as .wrencad file** (⌘S, or Ctrl+S on Windows and Linux) saves the project as a file. It
-  contains the document, the imported files, and the mesh cache.
+  contains the document, the imported files, and the finished shapes of its parts, so it opens at once
+  on another device.
 - Open a `.wrencad` file with ⌘O, or drag it onto the viewport.
 - If the file is the same project as one in your library, Wren reuses that entry. If it has the
   same ID but different content, Wren opens it as a new library entry, named "Name (copy)" when

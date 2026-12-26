@@ -255,12 +255,18 @@ export function testHooks(wb: Workbench) {
       wb.base = { revision: undefined, doc, extra: new Map() }; // a fixture replaces any entry
       wb.autosaver.schedule(doc);
     },
-    projectFiles: () => ({
-      extra: [...wb.extra.keys()].sort(),
-      cache: [...wb.cache.keys()].sort(),
-      cacheKey: wb.cacheKey,
-      savedCacheKey: wb.savedCacheKey,
-    }),
+    projectFiles: () => ({ extra: [...wb.extra.keys()].sort() }),
+    /** What is known of a part's shape as the document has it now (memory or storage). */
+    partRecord: async (partId?: Id) => {
+      const r = await wb.records.read(wb.doc, partId ?? wb.part?.id ?? '');
+      return (
+        r && {
+          key: r.key,
+          bodies: r.bodies.map((b) => ({ id: b.id, volume: b.massProperties?.volume ?? null })),
+          connectors: r.connectors?.map((c) => c.bodyId) ?? null,
+        }
+      );
+    },
     sentAttachments: () => [...(wb.loop?.sentAttachments ?? [])],
     /** Ghost markers at the old location of unresolved references. */
     attentionMarkers: () => [...wb.markers],
@@ -350,12 +356,13 @@ export function testHooks(wb: Workbench) {
     holdExport: (on: boolean) => wb.config.setExportingAll(on),
     /** Number of `regenerate` calls the loop made (the background builds are not counted). */
     regenCalls: () => wb.loop?.calls ?? 0,
-    /** Waits until the mesh cache of the current document has reached the library. */
+    /** Waits until the document is saved and the shape of the open part is stored beside it. */
     cacheSaved: async () => {
       for (let i = 0; i < 200; i++) {
         await wb.loop?.whenIdle();
         await wb.autosaver.flush();
-        if (wb.cacheKey && wb.cacheKey === wb.savedCacheKey) return true;
+        await wb.records.flush();
+        if (wb.records.isStored(wb.doc, wb.part?.id ?? '')) return true;
         await new Promise((r) => setTimeout(r, 50));
       }
       return false;

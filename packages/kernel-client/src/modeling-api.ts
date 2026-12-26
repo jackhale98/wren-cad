@@ -29,6 +29,7 @@ import {
 } from './kernel-api';
 import { meshListTransferables, regenTransferables } from './regen/buffers';
 import type { CompareOutput } from './regen/compare';
+import { connectorTransferables } from './regen/connectors';
 import {
   RegenEngine,
   type RegenEngineOptions,
@@ -223,6 +224,10 @@ export function createModelingApi(deps: ModelingApiDeps): ModelingApiImpl {
     async shapeForDrawing(partId, slot) {
       const r = await engine.shapeForDrawing(partId, slot);
       return r.ok ? transfer(r, [r.value.brep.buffer as ArrayBuffer]) : r;
+    },
+    async connectors(partId, slot) {
+      const r = await engine.connectors(partId, slot);
+      return r.ok ? transfer(r, connectorTransferables(r.value)) : r;
     },
   };
 }

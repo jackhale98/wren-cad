@@ -5,6 +5,7 @@
  */
 
 import type { EntityRef, ShapeFingerprints, Vec3 } from '@wren-cad/contracts';
+import { frameAlong } from '@wren-cad/document';
 import { describe, expect, it } from 'vitest';
 import { planeFrame } from '../../src/regen/geometry';
 import { hashKey, stableStringify } from '../../src/regen/hash';
@@ -266,6 +267,23 @@ describe('resolveRef', () => {
 });
 
 describe('planeFrame', () => {
+  it('has the x axis a mate on the face gets (document frameAlong)', () => {
+    for (const n of [
+      [0, 0, 1],
+      [0, 0, -1],
+      [0, 1, 0],
+      [-1, 0, 0],
+      [0.6, 0, 0.8],
+      [0.001, 0, 1],
+      [0.3, -0.5, -0.2],
+    ] as Vec3[]) {
+      const x = frameAlong([1, 2, 3], n)?.x ?? [];
+      planeFrame([1, 2, 3], n).x.forEach((v, i) => {
+        expect(v).toBeCloseTo(x[i] as number, 12);
+      });
+    }
+  });
+
   it('is deterministic: world origin projected, X from the normal', () => {
     expect(planeFrame([37, 12, 8], [0, 0, 1])).toEqual({
       origin: [0, 0, 8],

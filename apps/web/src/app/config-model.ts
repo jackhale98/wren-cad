@@ -34,7 +34,7 @@ import {
   type ConfigTableRow,
   configTargetKey,
 } from '@wren-cad/ui';
-import { docKey } from '../doc/mesh-cache';
+import { docKey } from '../doc/content-key';
 
 /** Key of Default in maps of builds; every other configuration is keyed by its id. */
 export const DEFAULT_KEY = 'default';

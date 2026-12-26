@@ -32,8 +32,6 @@ export const STALE = 'stale';
 /** Files of a document that was replaced on screen while a save of it may still be pending. */
 export interface RetiredProject {
   extra: ProjectFiles;
-  cache: ProjectFiles;
-  key: string | null;
   base: SavedBase | null;
   /** Its save failed: kept in memory and retried. */
   unsaved?: WrenDoc;
@@ -61,7 +59,14 @@ export async function saveToLibrary(wb: Workbench, doc: WrenDoc): Promise<void> 
   try {
     const lib = await wb.library();
     if (!lib) throw new Error(NO_STORAGE);
-    await saveNow(wb, lib, doc);
+    try {
+      await saveNow(wb, lib, doc);
+    } catch (e) {
+      // The device is full: the shapes of parts can be made again, the user's edits can not.
+      if ((e as { code?: unknown } | null)?.code !== 'quota' || !(await wb.records.makeRoom()))
+        throw e;
+      await saveNow(wb, lib, doc);
+    }
   } catch (e) {
     const old = doc.meta.id !== wb.doc.meta.id ? wb.retired.get(doc.meta.id ?? '') : undefined;
     if (old) old.unsaved = doc;
@@ -89,7 +94,7 @@ async function saveNow(wb: Workbench, lib: DocLibrary, doc: WrenDoc): Promise<vo
   // Orphaned import attachments are never written; in memory they live on while the history
   // could bring their feature back (model/attachments.ts, ADR-016).
   if (live()) wb.pruneAttachments();
-  const files = rec ?? { extra: wb.extra, cache: wb.cache, key: wb.cacheKey };
+  const files = rec ?? { extra: wb.extra };
   let extra: ProjectFiles = new Map(savedExtra(files.extra, doc));
   let out: Outcome;
   try {
@@ -99,7 +104,7 @@ async function saveNow(wb: Workbench, lib: DocLibrary, doc: WrenDoc): Promise<vo
         extra = new Map(savedExtra(files.extra, doc));
         wb.extraDirty = false;
       }
-      return write(wb, lib, doc, extra, files.cache, rec, live);
+      return write(wb, lib, doc, extra, rec, live);
     });
   } catch (e) {
     if (live()) wb.extraDirty = true;
@@ -111,12 +116,11 @@ async function saveNow(wb: Workbench, lib: DocLibrary, doc: WrenDoc): Promise<vo
   if (live() && out.shown) {
     const first = !wb.inLibrary;
     wb.inLibrary = true;
-    if (first) void wb.syncCtl?.openProject(id);
-    wb.savedCacheKey = files.key;
+    if (first) {
+      void wb.syncCtl?.openProject(id);
+      wb.records.schedule(); // shapes are stored for projects the library has
+    }
     writeLastDoc(id);
-    // Finer meshes that arrived while this save ran (e.g. the first save of a new document,
-    // when updateMeshCache could not schedule one yet) still need to reach the library.
-    if (wb.cacheKey !== files.key && !wb.autosaver.pending) wb.scheduleCacheSave();
     takeThumbnail(wb, lib);
   }
   if (wb.ui.get().library) void wb.refreshLibrary();
@@ -128,7 +132,6 @@ async function write(
   lib: DocLibrary,
   doc: WrenDoc,
   extra: ProjectFiles,
-  cache: ProjectFiles,
   rec: RetiredProject | null,
   live: () => boolean,
 ): Promise<Outcome> {
@@ -141,7 +144,7 @@ async function write(
   const id = doc.meta.id;
   if (!id) {
     // No id of its own: the library matches it by name, as it always has.
-    await lib.save(doc, { extra, cache });
+    await lib.save(doc, { extra });
     if (live()) wb.persistedDoc = doc;
     return { stored: ours, shown: true };
   }
@@ -157,7 +160,6 @@ async function write(
       const expected = base ? base.revision : null;
       const e = await lib.save(doc, {
         extra,
-        cache,
         ...(expected !== undefined ? { expected } : {}),
       });
       return saved(e.revision);
@@ -170,7 +172,7 @@ async function write(
       const theirs = await lib.find(id);
       if (!theirs) {
         if (!unsaved) return { stored: null, shown: false };
-        const e = await lib.save(doc, { extra, cache, expected: null });
+        const e = await lib.save(doc, { extra, expected: null });
         return {
           ...saved(e.revision),
           note: `“${doc.meta.name}” was deleted in another tab. Your edits here were not saved yet, so it is back in the library.`,
@@ -178,8 +180,8 @@ async function write(
       }
       const { sameProject } = await import('../doc/library');
       if (sameProject(theirs, ours) || (base && sameProject(theirs, base))) {
-        // Same content (only meshes or a thumbnail differ): ours goes on top of it.
-        const e = await lib.save(doc, { extra, cache, expected: theirs.revision });
+        // Same content (only its thumbnail or an older cache differ): ours goes on top of it.
+        const e = await lib.save(doc, { extra, expected: theirs.revision });
         return saved(e.revision);
       }
       if (!unsaved) return take(wb, theirs, theirs.revision, ours, rec, live, setBase);
@@ -187,7 +189,6 @@ async function write(
       if (merged) {
         const e = await lib.save(merged.doc, {
           extra: merged.extra,
-          cache,
           expected: theirs.revision,
         });
         const out = take(wb, merged, e.revision, ours, rec, live, setBase);
@@ -196,7 +197,7 @@ async function write(
           note: `“${doc.meta.name}” was also edited in another tab. Both tabs’ changes are kept.`,
         };
       }
-      return await keepAsCopy(wb, lib, ours, cache, rec, live);
+      return await keepAsCopy(wb, lib, ours, rec, live);
     } catch (e) {
       // Yet another save got in between (only possible without the cross-tab lock): start over.
       if (!isConflict(e) || attempt >= 4) throw e;
@@ -297,7 +298,6 @@ async function keepAsCopy(
   wb: Workbench,
   lib: DocLibrary,
   ours: TabVersion,
-  cache: ProjectFiles,
   rec: RetiredProject | null,
   live: () => boolean,
 ): Promise<Outcome> {
@@ -312,7 +312,7 @@ async function keepAsCopy(
   const asCopy = (d: WrenDoc): WrenDoc => ({ ...d, meta: { ...d.meta, id, name } });
   const doc = asCopy(ours.doc);
   const e = await lib
-    .save(doc, { extra: ours.extra, cache, expected: known?.revision ?? null })
+    .save(doc, { extra: ours.extra, expected: known?.revision ?? null })
     .catch((err: unknown) => {
       if (base) delete base.copy; // that copy was edited elsewhere: the next attempt makes another
       throw err;
@@ -332,7 +332,7 @@ async function keepAsCopy(
     return { stored: null, shown: false, ...(known ? {} : { note }) };
   }
   const newer = wb.doc !== ours.doc || wb.extraDirty;
-  const screen = { doc: asCopy(wb.doc), extra: new Map(wb.extra), cache: wb.cache };
+  const screen = { doc: asCopy(wb.doc), extra: new Map(wb.extra) };
   wb.autosaver.cancel(); // the pending edit goes to the copy, below
   wb.loadDocument({ ...screen, revision: e.revision }, true);
   if (newer) {

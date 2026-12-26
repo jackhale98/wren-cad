@@ -119,9 +119,7 @@ test('each part is edited alone, and undo opens the part it changes', async ({ p
   expect(await volume(page)).toBeCloseTo(box, 6);
 });
 
-test('a reload opens the first part from its cached meshes; both parts are saved', async ({
-  page,
-}) => {
+test('a reload shows each part from its stored shape; both parts are saved', async ({ page }) => {
   await boot(page);
   const a = app(page);
   await a.load(configPartDoc(false));
@@ -135,8 +133,10 @@ test('a reload opens the first part from its cached meshes; both parts are saved
   await a.idle();
   await a.flushSave();
   await expect.poll(() => a.cacheSaved()).toBe(true);
-  const key = (await a.projectFiles()).cacheKey;
-  expect(key).not.toBeNull();
+  const [first, second] = await parts(page);
+  const known = [await a.partRecord(first?.id), await a.partRecord(second?.id)];
+  expect(known.map((r) => r?.bodies.length)).toEqual([1, 1]);
+  expect(known[0]?.bodies[0]?.volume).toBeCloseTo(plate, 6);
 
   await page.reload();
   await page.waitForFunction(() => '__wren' in window);
@@ -144,8 +144,10 @@ test('a reload opens the first part from its cached meshes; both parts are saved
   expect((await parts(page)).map((p) => p.features.length)).toEqual([3, 1]);
   await expect(switcher(page)).toContainText('2 parts');
   await expect.poll(() => volume(page)).toBeCloseTo(plate, 6);
-  // The cache of the first part was still valid after the second part was edited.
+  // The shape of the first part was still valid after the second part was edited.
   expect((await a.marks()).cachedBodyMs).toBeGreaterThan(0);
+  // The second one is there too, though the engine has not built it since the reload.
+  expect(await a.partRecord(second?.id)).toEqual(known[1]);
 });
 
 test('a drawing opens the part it shows, and keeps that part from being deleted', async ({

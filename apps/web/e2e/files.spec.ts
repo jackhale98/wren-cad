@@ -223,11 +223,14 @@ test('a cached document renders before the kernel is ready (≤ 500 ms), then go
   await page.getByTestId('open-demo').click();
   await a.idle();
   expect(await a.cacheSaved()).toBe(true);
-  const files = await a.projectFiles();
-  expect(files.cache).toContain('meshes/index.json');
   const live = await a.regen();
+  // Everything an assembly needs of the part: its meshes, mass and mate geometry.
+  const stored = await a.partRecord();
+  expect(stored?.bodies.map((b) => b.id)).toEqual(live?.bodies.map((b) => b.id));
+  expect(stored?.bodies[0]?.volume).toBeGreaterThan(0);
+  expect(stored?.connectors).toEqual(live?.bodies.map((b) => b.id));
 
-  // Warm reload: the library's mesh cache is drawn first, the regen replaces it.
+  // Warm reload: the stored shape is drawn first, the regen replaces it.
   await page.reload();
 
   await page.evaluate(() =>

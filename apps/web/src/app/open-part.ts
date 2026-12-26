@@ -79,9 +79,8 @@ function show(wb: Workbench, part: Part): void {
   wb.fitPending = true;
   wb.fitOnFirstGeometry = true;
   wb.refreshSketchVisibility();
-  wb.showCached(wb.doc); // the first part's meshes are in the project's cache
+  void wb.showCached();
   wb.loop?.request();
-  wb.kernelIfNothingCached();
 }
 
 /**

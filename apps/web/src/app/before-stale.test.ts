@@ -54,7 +54,7 @@ function setup() {
     sketch: null,
     firstRendered: true,
     policy: { meshQuality: 'coarse' },
-    updateMeshCache: () => {},
+    records: { keep: () => {} },
     pushPull: { onRegen: () => {} },
     measure: { onRegen: () => {} },
     syncSection: () => {},

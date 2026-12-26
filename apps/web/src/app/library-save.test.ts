@@ -17,7 +17,6 @@ afterEach(async () => {
   for (const t of tabs.splice(0)) {
     clearTimeout(t.retryTimer);
     clearTimeout(t.adoptTimer);
-    clearTimeout(t.cacheTimer);
     t.autosaver.cancel();
     t.dispose();
   }
@@ -169,7 +168,7 @@ describe('two tabs: special cases', () => {
     const a = await tab(id);
     const b = await tab(id);
     await a.deleteFromLibrary(id);
-    await b.saveToLibrary(b.doc); // a mesh-cache save, no edits
+    await b.saveToLibrary(b.doc); // a save without edits
     expect(await lib.find(id)).toBeNull();
     edit(b, 'width', '45 mm');
     await b.flushSave();

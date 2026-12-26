@@ -7,6 +7,7 @@
  */
 
 import type { Annotation, RefPoint } from './annotation';
+import type { PartConnectors } from './connectors';
 import type { EntityRef, Fingerprint, Id, Vec3, WrenDoc } from './document';
 import type {
   KernelApi,
@@ -484,6 +485,11 @@ export interface ModelingApi extends KernelApi {
   ): Promise<Result<GeometricDiff>>;
   /** M4: the final shape of the latest regen of a part in a slot, for the drawing worker. */
   shapeForDrawing(partId: Id, slot?: RegenSlot): Promise<Result<ShapeForDrawing>>;
+  /**
+   * M6 (ADR-110): the exact geometry of every face, edge and vertex of the latest regen that a mate
+   * can use, for the part cache. Read-only. `INVALID_INPUT` when the slot has not been regenerated.
+   */
+  connectors(partId: Id, slot?: RegenSlot): Promise<Result<PartConnectors>>;
   /**
    * M4: anchors of arbitrary refs in the latest regen of a part in `slot` (default `'main'`),
    * resolved with the annotation rules; one answer per query, in order (ADR-092 proposal 2). The

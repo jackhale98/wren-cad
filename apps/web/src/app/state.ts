@@ -328,7 +328,7 @@ export interface RegenView {
   result: RegenResult;
   quality: MeshQuality;
   doc: WrenDoc;
-  /** `cache`: meshes from the document's `.wren/` cache, shown before the kernel is ready. */
+  /** `cache`: the part's stored shape (part-records.ts), shown before the kernel is ready. */
   source: 'live' | 'cache';
 }
 

@@ -18,6 +18,8 @@ export interface TierPolicy {
   regenMaxSpareResults: number | undefined;
   /** Mesh quality the document settles at. Phones stay coarse (viewer-first, memory). */
   meshQuality: MeshQuality;
+  /** What the stored shapes of parts may take on this device (ADR-110), over all projects. */
+  partStoreBytes: number;
   /**
    * `eager`: boot the kernel while the shell paints. `onEdit`: phones are viewer-first; the
    * cached meshes render without a kernel and the Wasm (several MB) loads when an edit starts.
@@ -31,11 +33,14 @@ export interface TierPolicy {
   exportTimeoutMs: number;
 }
 
+const MB = 1024 * 1024;
+
 const POLICIES: Record<DeviceTier, TierPolicy> = {
   desktop: {
     tier: 'desktop',
     regenMaxSpareResults: undefined,
     meshQuality: 'fine',
+    partStoreBytes: 512 * MB,
     kernelBoot: 'eager',
     fullEditorOptional: false,
     penDraws: false,
@@ -45,6 +50,7 @@ const POLICIES: Record<DeviceTier, TierPolicy> = {
     tier: 'tablet',
     regenMaxSpareResults: 4,
     meshQuality: 'fine',
+    partStoreBytes: 256 * MB,
     kernelBoot: 'eager',
     fullEditorOptional: false,
     penDraws: true,
@@ -54,6 +60,7 @@ const POLICIES: Record<DeviceTier, TierPolicy> = {
     tier: 'phone',
     regenMaxSpareResults: 2,
     meshQuality: 'coarse',
+    partStoreBytes: 128 * MB,
     kernelBoot: 'onEdit',
     fullEditorOptional: true,
     penDraws: true,

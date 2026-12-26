@@ -1,17 +1,18 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `aaf9ada` on wren-cad.app and github.io (released 2026-12-25 with the audit round; both
-deploys succeeded and both sites answer). Work happens on a `claude/**` session
+Live: main `14d8f83` on wren-cad.app and github.io (released 2026-12-26 with the parts switcher and the
+assembly file format; both deploys succeeded and both sites answer). Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
 
 ## 0. Status
 
-- Phase 3 (assemblies) has started, on `claude/elegant-euler-9z26fk`, not on main. **6.0 and the document half
-  of 6.1 are done** (ADR-108): contract, schema 5 with a migration from 4, validation, 16 commands with
-  undo, expressions, merge, compare. **6.1b is done** (ADR-109): several parts in one project, in the app.
-  Nothing in the app shows an assembly yet. Next: 6.1c.
+- Phase 3 (assemblies) has started. On main: **6.0 and the document half of 6.1** (ADR-108): contract, schema 5
+  with a migration from 4, validation, 16 commands with undo, expressions, merge, compare; and **6.1b**
+  (ADR-109): several parts in one project, in the app. On `claude/elegant-euler-9z26fk`, not on main:
+  **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need.
+  Nothing in the app shows an assembly yet. Next: 6.2.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:
@@ -291,12 +292,13 @@ Playwright and the real-kernel regen tests all run here. CI cancels the other E2
 first failure (`fail-fast: true`), so a local run is the quickest way to see every failure.
 
 **Phase 3 — assemblies (M6), each slice released behind the preview setting.**
-- 6.0 Contracts. **Done** (ADR-108), without the part cache record, which lands with 6.1c, and without the
+- 6.0 Contracts. **Done** (ADR-108), without the part cache record, which landed with 6.1c, and without the
   Phase 1 leftovers (§0), which land with what uses them (datum targets: Phase 4).
 - 6.1a Document model, file format, merge and compare. **Done.**
 - 6.1b Several parts in one project. **Done** (ADR-109): the open part, and add, rename, duplicate, remove
   and switch in the tree's header, the palette and (switch only) the phone's Parts tab.
-- 6.1c Per-part-version cache with the frames mates need (measure the size on the NIST models first).
+- 6.1c Per-part-version cache with the geometry mates need. **Done** (ADR-110). Building the parts that have no
+  current record is part of 6.3.
 - 6.2 Viewport: instanced drawing, picking that returns the instance path.
 - 6.3 Insert, move, fasten; assembly tree. First usable slice.
 - 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF.

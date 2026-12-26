@@ -14,4 +14,5 @@ export {
   openLibrary,
   type RevisionedEntry,
 } from './library';
+export { RecordCache, type RecordCacheOptions, type RecordId } from './record-cache';
 export { canvasToThumbnail, type ThumbnailOptions, type ThumbnailSource } from './thumbnail';

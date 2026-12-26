@@ -88,6 +88,7 @@ import { MeasureTool } from './measure-tool';
 import type { MotionPrefs } from './motion';
 import { type Observable, observable } from './observable';
 import * as parts from './open-part';
+import { PartRecords } from './part-records';
 import * as pointer from './pointer';
 import { PointerDowns } from './pointers';
 import * as sync from './project-sync';
@@ -167,12 +168,8 @@ export class Workbench {
   faceCache = new WeakMap<MeshBuffers, Map<number, FaceInfo | null>>();
   /** Project files outside the document model (attachments, previews/, releases/). */
   extra: ProjectFiles = new Map();
-  /** `.wren/` cache of the open project (mesh cache, other regenerable files). */
-  cache: ProjectFiles = new Map();
-  /** Document key of the meshes in `cache` and of the last cache that reached the library. */
-  cacheKey: string | null = null;
-  savedCacheKey: string | null = null;
-  cacheTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The cached shapes of the parts, kept beside the library (ADR-110). */
+  readonly records: PartRecords = new PartRecords(this);
   /** The open document has a library entry (saved or opened from it). */
   inLibrary = false;
   /** Rebound reference names waiting to be folded into the next user edit (ADR-008). */
@@ -292,17 +289,21 @@ export class Workbench {
   }
 
   /**
-   * Starts reading the last document (and its mesh cache) from the library before React renders,
+   * Starts reading the last document (and the shape of its first part) from the library before React renders,
    * so a cached document is on screen before the kernel is ready (PLAN §10: ≤ 500 ms).
    */
   prefetchInitialDocument(): void {
     if (this.initialBundle) return;
     const lastId = readLastDoc();
+    if (lastId) void this.records.open();
     this.initialBundle = lastId
       ? this.library().then(async (lib) => {
           if (!lib) return null;
           try {
             const bundle = await lib.open(lastId);
+            // The shape of the part it opens with, so that the first frame can show it.
+            const first = bundle.doc.parts[0];
+            if (first) await this.records.read(bundle.doc, first.id);
             markOnce('libraryOpenMs');
             return bundle;
           } catch (e) {
@@ -359,6 +360,7 @@ export class Workbench {
     this.boot?.dispose();
     this.boot = null;
     this.sketch?.dispose();
+    this.records.dispose();
   }
 
   listen(target: EventTarget, type: string, fn: (e: Event) => void, capture = false) {
@@ -417,7 +419,7 @@ export class Workbench {
     if (bundle && !this.ui.get().ready) {
       if (this.store.load(bundle.doc).ok) {
         this.setProjectFiles(bundle, true);
-        this.showCached(bundle.doc);
+        void this.showCached();
       }
     }
     this.ui.set((u) => ({ ...u, ready: true }));
@@ -788,23 +790,13 @@ export class Workbench {
   /** Set by document loads (the first geometry always fits); a fresh empty document fits only if needed. */
   fitOnFirstGeometry = false;
 
-  /** Shows the document's cached meshes until the live regen replaces them (PLAN §4). */
-  showCached(doc: WrenDoc): void {
-    regenView.showCached(this, doc);
+  /** Shows the open part's cached shape until the live regen replaces it, else boots the kernel. */
+  showCached(): Promise<void> {
+    return regenView.showCached(this);
   }
 
   markCachedFrame(): void {
     regenView.markCachedFrame(this);
-  }
-
-  /** Keeps the latest fine meshes in the project's `.wren/` cache (saved with the document). */
-  updateMeshCache(view: RegenView): void {
-    regenView.updateMeshCache(this, view);
-  }
-
-  /** Saves the document again shortly so a mesh cache newer than the stored one reaches it. */
-  scheduleCacheSave(): void {
-    regenView.scheduleCacheSave(this);
   }
 
   /** Body pick indices change between regens: re-find selected faces/edges by name. */
@@ -1512,11 +1504,8 @@ export class Workbench {
 
   // ------------------------------------------------------------------ library & files
 
-  /** The open project's extra files and cache (open/new/import replace them). */
-  setProjectFiles(
-    bundle: { extra?: ProjectFiles; cache?: ProjectFiles },
-    inLibrary: boolean,
-  ): void {
+  /** The open project's extra files (open/new/import replace them). */
+  setProjectFiles(bundle: { extra?: ProjectFiles }, inLibrary: boolean): void {
     fileOps.setProjectFiles(this, bundle, inLibrary);
   }
 

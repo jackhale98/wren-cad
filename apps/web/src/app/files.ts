@@ -19,13 +19,10 @@ import { fileBase, freshDocument, THUMB_EVERY_MS, writeLastDoc } from './workben
 
 export function setProjectFiles(
   wb: Workbench,
-  bundle: { extra?: ProjectFiles; cache?: ProjectFiles },
+  bundle: { extra?: ProjectFiles },
   inLibrary: boolean,
 ): void {
   wb.extra = new Map(bundle.extra ?? []);
-  wb.cache = new Map(bundle.cache ?? []);
-  wb.cacheKey = null;
-  wb.savedCacheKey = null;
   wb.inLibrary = inLibrary;
   wb.heals = new Map();
   wb.fitPending = true;
@@ -46,6 +43,7 @@ export function attachmentsFor(wb: Workbench, doc: WrenDoc, partId?: Id): Attach
 
 export function flushSave(wb: Workbench): Promise<void> {
   wb.thumbWanted = true;
+  void wb.records.flush(); // on its own: nothing waits for a shape to be stored
   return wb.autosaver
     .flush()
     .then(async () => {
@@ -138,12 +136,7 @@ export function loadDocument(
   // them with that document's own files (snapshotted here), then let the new one load.
   const outgoing = wb.doc.meta.id;
   if (outgoing && wb.autosaver.pending) {
-    wb.retired.set(outgoing, {
-      extra: wb.extra,
-      cache: wb.cache,
-      key: wb.cacheKey,
-      base: wb.base,
-    });
+    wb.retired.set(outgoing, { extra: wb.extra, base: wb.base });
     const flushed = wb.autosaver.flush();
     void flushed.finally(() => {
       // Not saved (storage failed): stays in memory and is retried (library-save.ts).
@@ -160,11 +153,10 @@ export function loadDocument(
     wb.toast(r.error, 'error');
     return false;
   }
-  clearTimeout(wb.cacheTimer);
   wb.setProjectFiles(bundle, inLibrary);
   writeLastDoc(bundle.doc.meta.id);
-  wb.showCached(wb.doc);
-  wb.kernelIfNothingCached();
+  if (bundle.cache) wb.records.adopt(wb.doc, bundle.cache);
+  void wb.showCached();
   wb.pushPull.cancel();
   wb.measure.stop();
   wb.setSection(initialSection);
@@ -256,6 +248,7 @@ export async function deleteFromLibrary(wb: Workbench, id: string): Promise<void
   const remove = async () => {
     await wb.libLocked(() => lib.remove(id));
     setLink(id, null);
+    await wb.records.forget(id);
   };
   if (id === wb.doc.meta.id) {
     wb.autosaver.cancel();
@@ -379,9 +372,10 @@ export function pruneAttachments(wb: Workbench): void {
 export async function exportWren(wb: Workbench): Promise<void> {
   const { toWrenBytes, saveFile, MIME } = await import('../doc/library');
   wb.pruneAttachments();
+  const { doc } = wb;
   await saveFile(
-    toWrenBytes(wb.doc, savedExtra(wb.extra, wb.doc), wb.cache),
-    `${fileBase(wb.doc.meta.name)}.wrencad`,
+    toWrenBytes(doc, savedExtra(wb.extra, doc), await wb.records.files(doc)),
+    `${fileBase(doc.meta.name)}.wrencad`,
     MIME.wrencad,
   );
 }

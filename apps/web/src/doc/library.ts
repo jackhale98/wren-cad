@@ -4,7 +4,9 @@
  *
  * A project travels as three parts (contracts io.ts): the document, its `extra` project files
  * (attachments such as `imports/<featureId>.step`, `previews/`, `releases/`) and the regenerable
- * `.wren/` cache (meshes for instant open). Opening and re-saving never drops any of them.
+ * `.wren/` cache (the parts' shapes, for instant open). Opening and re-saving never drops the first
+ * two. The cache travels in `.wrencad` files only: the library keeps it apart (`openPartStore`,
+ * ADR-110), so that a save does not write every mesh again.
  */
 
 import type { LibraryEntry, ProjectFiles, WrenDoc } from '@wren-cad/contracts';
@@ -15,6 +17,7 @@ import {
   onLaunchFiles,
   openFile,
   openLibrary,
+  RecordCache,
   type RevisionedEntry,
   saveFile,
 } from '@wren-cad/io/browser';
@@ -22,7 +25,7 @@ import { ensureDrawingSupport } from './drawing-support';
 
 export interface ProjectBundle {
   doc: WrenDoc;
-  /** `.wren/` cache files (paths relative to `.wren/`, e.g. `meshes/index.json`). */
+  /** `.wren/` cache files (paths relative to `.wren/`, e.g. `parts/<partId>.bin`). */
   cache: ProjectFiles;
   /** Project files outside the document model (attachments, previews/, releases/). */
   extra: ProjectFiles;
@@ -37,7 +40,6 @@ export interface SaveOptions {
   /** Save only while the entry still has this revision (null: only when there is none). */
   expected?: string | null;
   thumbnail?: Uint8Array;
-  cache?: ProjectFiles;
   extra?: ProjectFiles;
 }
 
@@ -83,18 +85,18 @@ export async function createDocLibrary(): Promise<DocLibrary> {
     revision: (id) => lib.revision(id),
     setThumbnail: (id, revision, png) => lib.setThumbnail(id, revision, png),
     save: (doc, o = {}) =>
-      lib.save(doc, o.cache, o.thumbnail, {
+      lib.save(doc, undefined, o.thumbnail, {
         ...(doc.meta.id ? { id: doc.meta.id } : {}),
         ...(o.extra ? { extra: o.extra } : {}),
         ...(o.expected !== undefined ? { expected: o.expected } : {}),
       }),
     remove: (id) => lib.remove(id),
     async rename(id, name) {
-      // Keep the cache and the extra files: a rename must not drop attachments.
+      // Keep the extra files: a rename must not drop attachments.
       for (let attempt = 0; ; attempt++) {
         const r = await open(id);
         try {
-          await lib.save({ ...r.doc, meta: { ...r.doc.meta, id, name } }, r.cache, undefined, {
+          await lib.save({ ...r.doc, meta: { ...r.doc.meta, id, name } }, undefined, undefined, {
             id,
             extra: r.extra,
             expected: r.revision,
@@ -108,6 +110,10 @@ export async function createDocLibrary(): Promise<DocLibrary> {
     },
   };
 }
+
+/** Where the shapes of the library's parts are kept (app/part-records.ts). */
+export const openPartStore = (maxBytes: number): Promise<RecordCache> =>
+  RecordCache.open({ dbName: 'wren-parts', maxBytes });
 
 /** `.wrencad` bytes for a project (document + extra files + cache). */
 export const toWrenBytes = (doc: WrenDoc, extra?: ProjectFiles, cache?: ProjectFiles): Uint8Array =>

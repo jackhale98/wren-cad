@@ -147,12 +147,13 @@ export interface AppHooks {
   /** Applies a command as one undo step (not through the UI path). */
   apply(command: unknown, label?: string): boolean;
   load(doc: WrenDoc): void;
-  projectFiles(): {
-    extra: string[];
-    cache: string[];
-    cacheKey: string | null;
-    savedCacheKey: string | null;
-  };
+  projectFiles(): { extra: string[] };
+  /** The known shape of a part (the open one) as the document has it now, or null. */
+  partRecord(partId?: string): Promise<{
+    key: string;
+    bodies: { id: string; volume: number | null }[];
+    connectors: string[] | null;
+  } | null>;
   sentAttachments(): string[];
   attentionMarkers(): string[];
   pendingHeals(): Record<string, { path: string; name: string }[]>;
@@ -313,6 +314,8 @@ export const app = (page: Page) => ({
     ),
   load: (doc: WrenDoc) => page.evaluate((d) => (window as unknown as W).__wrenApp.load(d), doc),
   projectFiles: () => page.evaluate(() => (window as unknown as W).__wrenApp.projectFiles()),
+  partRecord: (partId?: string) =>
+    page.evaluate((id) => (window as unknown as W).__wrenApp.partRecord(id), partId),
   sentAttachments: () => page.evaluate(() => (window as unknown as W).__wrenApp.sentAttachments()),
   attentionMarkers: () =>
     page.evaluate(() => (window as unknown as W).__wrenApp.attentionMarkers()),

@@ -3926,3 +3926,40 @@ A project could hold several parts, but the app only ever showed and edited the 
   needs attention stops the release, as the open part does. Parts without features are left out.
 - **The parts list edits in place:** rename and the question before a delete are in the row, not in a dialog.
   The phone switches parts and does not edit them.
+
+## ADR-110: The shape of every part is cached beside the library (M6 slice 6.1c, 2026-12-26, lead)
+
+An assembly opens with its parts not built: it needs each part's meshes, names, mass and the geometry mates
+attach to. The mesh cache held the first part only, and lived inside the project, so every autosave wrote all
+of the meshes again.
+
+- **One record per part and configuration** (`apps/web/src/doc/part-record.ts`): meshes with their names, mass
+  properties, sketch curves, reference geometry and `BodyConnectors`. `PartRecords` keeps the last few in
+  memory and the rest in IndexedDB (`wren-parts`, `RecordCache` in `packages/io`), as typed arrays.
+- **The key is what the part is made from** (`partInputs`): its features, rollback position, density, units and
+  only the parameters it reads, directly or through others. Editing another part, a name, a colour or an
+  unrelated parameter leaves it valid. A record whose key differs is never shown. There is no kernel version
+  in the key: `VERSION` in `part-record.ts` must be raised when the engine gives another result for the same
+  inputs, or old shapes stay until their part is opened.
+- **Not in the project.** A part modelled in Wren with 40 fine bodies: a save went from about 1450 to 900 ms and
+  a cached open from about 560 to 420 ms. A project that is mostly an imported STEP file did not change: the
+  file itself is still written. Entries saved before this keep their old meshes until the next save; the first
+  open after the update has no instant frame.
+- **Never at the user's cost.** The store has a limit per device (512, 256, 128 MB) and drops what was used longest
+  ago. When a project cannot be saved for lack of space, all of it is given up and the save is tried again.
+- **It goes with the project.** Shapes are stored only for projects the library has, and deleted with them; once
+  per session, those of projects deleted elsewhere are removed.
+- **A live result replaces a record once per session**, even with an equal key. A shape that came with a file, or
+  that was made while a feature failed, is therefore not kept for good.
+- **A `.wrencad` file carries the known shapes** of all parts, so it opens at once on another device.
+- **Mate geometry of every entity is stored**, not only of those a mate uses, which was open in `m6-design.md` §4.
+  Four NIST parts (439 to 560 faces and edges): 14 to 65 ms and 4 to 8 kB compressed, beside 188 to 615 kB of
+  meshes. It is stored as geometry (plane, axis, circle, line, sphere, vertex) and not as frames, because
+  a connector may name the start, middle or end of the same edge or axis; `connectorFrame` makes the frame.
+  Free-form faces and edges have none.
+- **Reading it is interruptible.** It costs about 0.1 ms per face or edge, so more than a second for a very large
+  part. The engine reads 30 ms at a time, lets an edit go first, and refuses to answer for a part
+  that changed meanwhile.
+- **x follows from z alone** (`frameAlong`), by the rule sketches on faces use. Neither a resized face nor
+  another parametrisation of it turns a fastened part.
+- **Left for 6.3:** building the parts that have no current record when an assembly opens.

@@ -1,5 +1,5 @@
 /**
- * Regeneration to viewport: applying a regen result, the cached first frame, mesh cache, selection remapping, viewport attach and highlights.
+ * Regeneration to viewport: applying a regen result, the cached first frame, selection remapping, viewport attach and highlights.
  */
 
 import type {
@@ -7,21 +7,15 @@ import type {
   EntityRef,
   Feature,
   HighlightItem,
+  Id,
   MeshBuffers,
   RegenResult,
   TouchViewport,
   Vec3,
-  WrenDoc,
 } from '@wren-cad/contracts';
 import { entityRefs } from '@wren-cad/document';
 import { REFERENCE_ENTITY } from '@wren-cad/viewport/ids';
-import {
-  type CachedGeometry,
-  decodeCache,
-  docKey,
-  encodeCache,
-  withoutMeshes,
-} from '../doc/mesh-cache';
+import type { PartRecord } from '../doc/part-record';
 import { attentionItems, attentionMarkers, partDiagonal } from '../model/attention';
 import { explainStatus, followBlockedCauses } from '../model/explain';
 import { type FaceInfo, faceInfo } from '../model/faces';
@@ -67,8 +61,12 @@ export function onRegen(wb: Workbench, raw: RegenView): void {
     void wb.viewport.nextFrame().then(() => mark('firstBodyMs'));
   }
   // The cache holds the tier's settled quality (phones: coarse; the fine pass never runs there).
-  if (current && (outcome.quality === 'fine' || outcome.quality === wb.policy.meshQuality))
-    wb.updateMeshCache(outcome);
+  if (
+    current &&
+    outcome.source === 'live' &&
+    (outcome.quality === 'fine' || outcome.quality === wb.policy.meshQuality)
+  )
+    wb.records.keep(outcome);
   wb.pushPull.onRegen();
   wb.measure.onRegen();
   wb.syncSection();
@@ -116,30 +114,41 @@ export function keepInView(wb: Workbench, view: RegenView): void {
   if (wb.fitOnFirstGeometry || outside) v.fitAll(false);
 }
 
-/** What the cached meshes were made from: an edit of another part leaves them valid. */
-const cacheKeyOf = (doc: WrenDoc): string => docKey({ ...doc, parts: doc.parts.slice(0, 1) });
+/**
+ * Shows the open part from its cached shape until the live regen replaces it (PLAN §4), at once
+ * when the shape is in memory. A part with nothing cached needs the kernel, which phones have not
+ * started yet.
+ */
+export async function showCached(wb: Workbench): Promise<void> {
+  const doc = wb.doc;
+  const part = wb.part;
+  if (part) {
+    let record = wb.records.recall(doc, part.id);
+    if (!record) {
+      record = await wb.records.read(doc, part.id);
+      if (wb.part?.id !== part.id) return; // another part was opened, which looks after itself
+      // Edited meanwhile: what was read is not what the part is now.
+      if (record && wb.doc !== doc && wb.records.recall(wb.doc, part.id) !== record) record = null;
+    }
+    if (record) drawCached(wb, part.id, record);
+  }
+  wb.kernelIfNothingCached();
+}
 
-export function showCached(wb: Workbench, doc: WrenDoc): void {
-  // The cache holds the first part, the one a project opens with (6.1c: every part).
-  const part = wb.partIn(doc);
-  if (part !== doc.parts[0]) return;
-  const geometry = decodeCache(wb.cache, cacheKeyOf(doc));
-  if (!geometry) return;
-  // Just read from storage; coming back to this part later, the cache may be newer than that.
-  if (wb.cacheKey === null) wb.cacheKey = wb.savedCacheKey = geometry.key;
+function drawCached(wb: Workbench, partId: Id, record: PartRecord): void {
   const current = wb.regen.get();
   // Never replace live geometry of this very part (only a previous document's, or nothing).
-  if (!part || (current?.source === 'live' && current.result.partId === part.id)) return;
+  if (current?.source === 'live' && current.result.partId === partId) return;
   const view: RegenView = {
     source: 'cache',
     quality: 'fine',
-    doc,
+    doc: wb.doc,
     result: {
-      partId: part.id,
+      partId,
       revision: -1,
       features: [],
-      bodies: geometry.bodies.map((b) => ({ id: b.id, shape: 0, mesh: b.mesh })),
-      sketches: geometry.sketches,
+      bodies: record.bodies.map((b) => ({ ...b, shape: 0 })),
+      sketches: record.sketches,
       totalMs: 0,
       cache: { hits: 0, misses: 0 },
     },
@@ -156,35 +165,6 @@ export function markCachedFrame(wb: Workbench): void {
   void v.nextFrame().then(() => {
     if (wb.regen.get()?.source === 'cache') markOnce('cachedBodyMs');
   });
-}
-
-export function updateMeshCache(wb: Workbench, view: RegenView): void {
-  // Keyed by the stored document (what a reload reads), not the resolved one (M3.7); only the
-  // current document is ever cached, so the stored one is the view's own.
-  if (view.result.partId !== wb.doc.parts[0]?.id) return;
-  const key = cacheKeyOf(wb.doc);
-  if (key === wb.cacheKey) return;
-  const geometry: CachedGeometry = {
-    key,
-    bodies: view.result.bodies.map((b) => ({ id: b.id, mesh: b.mesh })),
-    sketches: view.result.sketches,
-  };
-  wb.cache = new Map([...withoutMeshes(wb.cache), ...encodeCache(geometry)]);
-  wb.cacheKey = key;
-  // A save already queued for this document picks the cache up; otherwise save it shortly.
-  if (!wb.inLibrary || wb.autosaver.pending) return;
-  wb.scheduleCacheSave();
-}
-
-export function scheduleCacheSave(wb: Workbench): void {
-  clearTimeout(wb.cacheTimer);
-  wb.cacheTimer = setTimeout(() => {
-    if (wb.cacheKey !== wb.savedCacheKey && cacheKeyOf(wb.doc) === wb.cacheKey)
-      void wb.autosaver
-        .flush()
-        .then(() => wb.saveToLibrary(wb.doc))
-        .catch(() => undefined); // shown as "not being saved"
-  }, 600);
 }
 
 export function remapSelection(wb: Workbench, result: RegenResult): void {

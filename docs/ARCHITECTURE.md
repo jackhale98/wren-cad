@@ -175,7 +175,7 @@ relaxed on CI).
 
 ## 7. Storage
 
-- **Library.** Metadata is in IndexedDB (`idb`). Blobs (thumbnails, extra files, mesh caches) are in
+- **Library.** Metadata is in IndexedDB (`idb`). Blobs (thumbnails, extra files) are in
   OPFS when it is usable, with an IndexedDB blob fallback (`packages/io/src/library.ts`).
 - **Autosave.** The open document is saved 500 ms after edits settle, and again when the page is
   hidden (`apps/web/src/doc/autosave.ts`, ADR-007 §5). The last document reopens on launch.
@@ -184,9 +184,10 @@ relaxed on CI).
   deterministic ZIP (`fflate`). The format is specified in [`FILE_FORMAT.md`](FILE_FORMAT.md).
 - **Imports.** The bytes of an imported file are stored as an attachment at
   `imports/<featureId>.<ext>` and identified by SHA-256 (ADR-008 §3).
-- **Mesh cache.** Fine meshes are written to `.wren/meshes/`, keyed by a hash of the document.
-  A stale cache is ignored. On launch the cached meshes render before the kernel is ready (ADR-008
-  §4).
+- **Shapes of parts.** The meshes, mass and mate geometry of each part are kept in IndexedDB beside the
+  library (`apps/web/src/app/part-records.ts`, ADR-110), keyed by a hash of what the part is made from. A
+  stale one is ignored. On launch and on opening a part it renders before the kernel is ready. A project in
+  the library does not contain them; a `.wrencad` file does.
 - **Kernel binaries.** The `.wasm` and glue are cached by the service worker in
   `whittle-kernel-v1` on first use (ADR-005 §2).
 - **Export.** Where the browser supports it, saves use the File System Access API. Otherwise they

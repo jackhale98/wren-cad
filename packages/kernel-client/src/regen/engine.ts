@@ -49,6 +49,7 @@ import type {
   MeasureTarget,
   MeshBuffers,
   MeshQuality,
+  PartConnectors,
   PmiImportResult,
   RegenRequest,
   RegenSlot,
@@ -65,6 +66,7 @@ import { queryAnchors, resolveAnnotations } from './annotations';
 import { attachCauses, fieldLabel, walkDelta, walkEntry } from './attribution';
 import { newWalk, pushWalk, type WalkEntry } from './cause';
 import { type CompareOutput, type DiffSide, geometricDiff } from './compare';
+import { ConnectorReader, Unreadable } from './connectors';
 import { EngineCore } from './core';
 import { planCopy } from './exec-copies';
 import { planAxis, planPlane, planPoint } from './exec-datums';
@@ -577,6 +579,60 @@ export class RegenEngine {
         },
       };
     });
+  }
+
+  /**
+   * M6 (ADR-110): what a mate can use of every body of the latest regen (connectors.ts). Reads the
+   * slot, never changes it. Mesh-only reference bodies have no exact geometry and are left out.
+   * Long reads are done in slices with other calls in between; a regen that comes in between makes
+   * the answer worthless, and the call says so.
+   */
+  async connectors(partId: Id, slot: RegenSlot = 'main'): Promise<Result<PartConnectors>> {
+    const key = () => this.contentOf(partId, slot);
+    const invalid = (message: string, hint: string) => ({
+      ok: false as const,
+      error: kerr('INVALID_INPUT', message, { hint }),
+    });
+    let reader: ConnectorReader | null = null;
+    let revision = 0;
+    for (;;) {
+      const r = await this.guarded(
+        'Reading the mate geometry',
+        key,
+        async (): Promise<Result<boolean>> => {
+          const pc = isSlot(slot) ? this.cache.slotCache(partId, slot) : null;
+          if (!pc?.latest) {
+            return invalid(
+              'This part has not been regenerated yet',
+              'Regenerate the part before reading its mate geometry.',
+            );
+          }
+          if (reader && pc.revision !== revision) {
+            return invalid('The part changed while its mate geometry was read', 'Read it again.');
+          }
+          revision = pc.revision;
+          reader ??= new ConnectorReader(
+            this.core,
+            pc.latest.bodies.filter((b) => !b.meshOnly),
+          );
+          try {
+            return { ok: true, value: await reader.slice() };
+          } catch (e) {
+            if (!(e instanceof Unreadable)) throw e;
+            return {
+              ok: false,
+              error: kerr('OPERATION_FAILED', 'The mate geometry of the part could not be read', {
+                entityRefs: [e.bodyId],
+              }),
+            };
+          }
+        },
+      );
+      if (!r.ok) return r;
+      // `reader` is only assigned in the callback, which control flow analysis does not see.
+      const bodies = (reader as ConnectorReader | null)?.out ?? [];
+      if (r.value) return { ok: true, value: { revision, bodies } };
+    }
   }
 
   /**

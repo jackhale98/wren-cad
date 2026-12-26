@@ -40,6 +40,7 @@ export type ModelingPort = Pick<
       | 'massProperties'
       | 'shapeForDrawing'
       | 'annotationAnchors'
+      | 'connectors'
     >
   > & {
     /**

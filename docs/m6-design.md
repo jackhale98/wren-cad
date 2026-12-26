@@ -131,31 +131,18 @@ What the spike adds to this draft:
 
 ## 4. The per-part-version cache record (rule 5)
 
-Keyed by `partId`, the resolved configuration and a hash of the part's inputs (features, the
-parameters it reads, schema and kernel versions). Stored in `.wren/` and IndexedDB, never synced,
-safe to delete.
+**Built in 6.1c (ADR-110).** One record per part and configuration, keyed by what the part is made from
+(`partInputs`): `PartRecord` in `apps/web/src/doc/part-record.ts`, kept by `PartRecords` in memory and in
+IndexedDB beside the library. It is never in a stored project and never synced; a `.wrencad` file carries it.
 
-```ts
-export interface PartCacheRecord {
-  key: string;
-  /** Display mesh and edges per body (the existing mesh cache payload). */
-  mesh: MeshPayloadRef;
-  /** Face, edge and vertex names by mesh range, for picking with no kernel. */
-  names: NameTableRef;
-  mass?: { volume: number; area: number; centroid: Vec3; inertia: [Vec3, Vec3, Vec3] };
-  bounds: { min: Vec3; max: Vec3 };
-  /**
-   * The frame of every entity a mate connector can use (planar faces, cylinders, cones, circular
-   * and straight edges, vertices), by persistent name. This is what lets mates solve and DOF be
-   * shown with no B-rep loaded.
-   */
-  frames: Record<string, { kind: EntityKind; frame: Frame; radius?: number }>;
-}
-```
+- `bodies`: display mesh and edges with their face and edge names, and the mass properties.
+- `connectors`: the geometry of every entity a mate can use (`BodyConnectors` in the contract), by name.
+  `connectorFrame(geometry, at)` turns one into the frame the solver takes, so mates solve with no B-rep.
+- `sketches`, `references`: what the part shows besides its bodies.
 
-**Open:** frames for every candidate entity can be large on a 5,000-face import. Options: all of
-them (simple, measured in 6.1), or only planar, cylindrical and circular entities plus any entity
-a mate already uses. Decide from a measurement on the NIST models in 6.1.
+The open question here (all entities, or only those in use) was settled by measuring: all of them, 4 to
+8 kB per NIST model. A part without a current record has to be built once; 6.3 does that when an
+assembly opens.
 
 ## 5. Solving (`modeling.ts`, worker API)
 

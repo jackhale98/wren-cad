@@ -839,7 +839,7 @@ export class SyncController {
         if (!next) return false;
         const { doc, extra } = splitProject(next, id);
         try {
-          const { revision } = await lib.save(doc, { extra, cache: b.cache, expected: b.revision });
+          const { revision } = await lib.save(doc, { extra, expected: b.revision });
           this.lastFiles.set(id, next);
           if (current) this.host.adoptRemote({ doc, extra, revision }, since);
         } catch (e) {

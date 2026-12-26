@@ -54,13 +54,16 @@ project. Everything else is ignored (and preserved by tools that copy folders). 
 geometry is used as it is in the file. The bytes are a project file, never inline JSON. Wren keeps every non-model file
 (`imports/`, `previews/`, `releases/`, …) when it opens and saves a project.
 
-**Mesh cache.** Wren writes the latest fine meshes to `.wren/meshes/` so a project renders
-before the kernel has loaded: `index.json` (`{ version: 1, key, bodies: [{ id, file }], sketches }`)
-and one `<bodyId>.bin` per body — `"WMB1"`, a little-endian `u32` header length, a JSON header
-(`faceNames`, `edgeNames`, `bbox`, `arrays: [{ key, type: "f32" | "u32", length }]`) padded to 4
-bytes, then the arrays. `key` is a hash of the canonical `schemaVersion`, `units`, `params` and
-`parts`: a cache whose key does not match the document is stale and ignored. Readers may ignore
-the cache entirely.
+**Shape cache.** A `.wrencad` file carries the shapes Wren knows of its parts, so that it opens before the
+kernel has loaded: `.wren/parts/<partId>.bin`, or `<partId>.<configurationId>.bin` for a part with an active
+configuration (characters other than letters, digits, `-` and `_` become `_`). A file is `"WPR1"`, a
+little-endian `u32` header length, a JSON header padded with spaces so that the data starts at a multiple of 8,
+then the arrays, each padded to 8 bytes. The header is `{ arrays: [[type, length]], record }` with `type`
+`f32`, `f64`, `u32` or `u8`; in `record`, `{ "$": n }` stands for the n-th array. `record.key` is a hash of what
+the part is made from (`schemaVersion`, `units`, the parameters it reads, its features, rollback position
+and material): a shape whose key does not match is stale and ignored. The layout can change with any
+version, and readers may ignore the cache entirely. Files written before 2026-12-26 have `.wren/meshes/`
+instead, which is no longer read.
 
 ### Slugs
 
