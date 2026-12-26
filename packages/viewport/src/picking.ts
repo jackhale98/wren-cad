@@ -21,7 +21,6 @@ import {
   encodeId,
   faceIdPerVertex,
   idAtPixel,
-  MAX_ID,
   NO_FACE,
   triangleToFace,
 } from './ids';
@@ -36,14 +35,28 @@ import { disposeOverlay } from './overlays';
 import {
   bestCandidate,
   closestOnPolyline,
+  type PolylineHit,
   type ProjectFn,
   raycastTriangles,
   sortByDistance,
 } from './pick';
+import {
+  boundsNearRect,
+  emptyPickData,
+  hitOn,
+  type PickShape,
+  type Placed,
+  rayHitsBounds,
+  transformDirection,
+  transformPoint,
+} from './placed';
 import { depthFromEye, eyeFor, screenRay, syncProjection } from './projection';
 import { requestRender, scheduleRestWork } from './renderLoop';
 import { isClipped, keptRayRange } from './section';
 import type { ViewportImpl } from './viewport';
+
+/** Slack when an instance is skipped because its box is not near the pointer: a line's width. */
+const INSTANCE_CULL_PX = 4;
 
 export function pick(vp: ViewportImpl, x: number, y: number, options: PickOptions = {}): PickHit[] {
   if (vp.disposed) return [];
@@ -123,40 +136,30 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
 
   // Body vertices and edges (screen-space distance, occlusion-tested).
   const thin: PickHit[] = [];
-  for (const [id, e] of vp.bodies) {
-    if (!e.display.visible) continue;
+  const at = { x0: x, y0: y, x1: x, y1: y };
+  const addThin = (p: Placed, kind: 'vertex' | 'edge', index: number, h: PolylineHit | null) => {
+    if (!h || h.distancePx > tol) return;
+    const hit = hitOn(p, kind, index, h.point, h.distancePx);
+    if (!isClipped(sectionEq, hit.point, 1e-6)) thin.push(hit);
+  };
+  const wantThin = want('vertex') || want('edge');
+  for (const p of wantThin ? placedIn(vp) : []) {
+    if (p.toWorld && !boundsNearRect(project, p.bounds, at, tol + INSTANCE_CULL_PX)) continue;
+    const local = p.toWorld ? projector(vp, p.toWorld) : project;
     if (want('vertex')) {
-      const v = vertexPositions(vp, e);
+      const v = vertexPositions(p.shape);
       for (let i = 0; i < v.length / 3; i++) {
-        const h = closestOnPolyline(v, i, 1, project, x, y);
-        if (h && h.distancePx <= tol && !isClipped(sectionEq, h.point, 1e-6)) {
-          thin.push({
-            bodyId: id,
-            kind: 'vertex',
-            index: i,
-            point: h.point,
-            distancePx: h.distancePx,
-          });
-        }
+        addThin(p, 'vertex', i, closestOnPolyline(v, i, 1, local, x, y));
       }
     }
     if (want('edge')) {
-      const { edgePositions, edgeRanges, edgeNames } = e.buffers;
+      const { edgePositions, edgeRanges, edgeNames } = p.shape.buffers;
       const pointCount = edgePositions.length / 3;
       for (let i = 0; i < edgeRanges.length / 2; i++) {
         if (isSeamEdge(edgeNames[i])) continue;
         const first = edgeRanges[2 * i] as number;
         const count = Math.min(edgeRanges[2 * i + 1] as number, pointCount - first);
-        const h = closestOnPolyline(edgePositions, first, count, project, x, y);
-        if (h && h.distancePx <= tol && !isClipped(sectionEq, h.point, 1e-6)) {
-          thin.push({
-            bodyId: id,
-            kind: 'edge',
-            index: i,
-            point: h.point,
-            distancePx: h.distancePx,
-          });
-        }
+        addThin(p, 'edge', i, closestOnPolyline(edgePositions, first, count, local, x, y));
       }
     }
   }
@@ -195,9 +198,7 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
     // An axis is hidden by a body in front of it, but never at the price of building a BVH for a
     // large body on the pick path (the same guard the orbit start uses).
     const canOcclude = () =>
-      [...vp.bodies.values()].every(
-        (e) => !e.display.visible || e.bvh !== null || e.triangles <= NAV_SYNC_BVH_TRIANGLES,
-      );
+      [...shapesIn(vp)].every((s) => s.bvh !== null || s.triangles <= NAV_SYNC_BVH_TRIANGLES);
     for (const r of vp.references.pick(
       ray,
       project,
@@ -251,18 +252,48 @@ export function syncCameraMatrices(vp: ViewportImpl): void {
   vp.camera.matrixWorldInverse.copy(vp.camera.matrixWorld).invert();
 }
 
+/** The ID image to pick from: null while it is out of date, or when not every face fitted in it. */
+export function idImage(vp: ViewportImpl): ViewportImpl['idImage'] {
+  return idFresh(vp) && vp.idComplete ? vp.idImage : null;
+}
+
+/** Everything visible that can be picked: bodies, then the bodies of instances. */
+export function* placedIn(vp: ViewportImpl): Generator<Placed> {
+  for (const [id, e] of vp.bodies) if (e.display.visible) yield placedBody(id, e);
+  yield* vp.instances.placed();
+}
+
+export const placedBody = (bodyId: string, e: BodyEntry): Placed => ({
+  bodyId,
+  path: null,
+  shape: e,
+  bounds: e.bounds,
+  toWorld: null,
+  toLocal: null,
+});
+
+/** The distinct shapes among them: a part placed many times counts once. */
+export function shapesIn(vp: ViewportImpl): Set<PickShape> {
+  return new Set(Array.from(placedIn(vp), (p) => p.shape));
+}
+
 export function rayAt(vp: ViewportImpl, x: number, y: number): { origin: Vec3; dir: Vec3 } {
   syncCameraMatrices(vp);
   return screenRay(vp, x, y);
 }
 
-/** World -> CSS px projector for the current camera (allocation-free per call). */
-export function projector(vp: ViewportImpl): ProjectFn {
+/**
+ * World -> CSS px projector for the current camera (allocation-free per call). With `toWorld`, for
+ * points in the coordinates it places.
+ */
+export function projector(vp: ViewportImpl, toWorld?: Matrix4): ProjectFn {
   syncCameraMatrices(vp);
-  const m = new Matrix4().multiplyMatrices(
+  const viewProjection = new Matrix4().multiplyMatrices(
     vp.camera.projectionMatrix,
     vp.camera.matrixWorldInverse,
-  ).elements;
+  );
+  if (toWorld) viewProjection.multiply(toWorld);
+  const m = viewProjection.elements;
   const w = vp.canvas.clientWidth || 1;
   const h = vp.canvas.clientHeight || 1;
   const m0 = m[0] as number;
@@ -289,10 +320,7 @@ export function projector(vp: ViewportImpl): ProjectFn {
 }
 
 export function invalidatePickData(vp: ViewportImpl, e: BodyEntry): void {
-  e.bvh = null;
-  e.triFace = null;
-  e.vertices = null;
-  e.faceLayout = null;
+  Object.assign(e, emptyPickData());
   e.idBuiltBase = -1;
   if (e.idMesh) {
     vp.idRoot.remove(e.idMesh);
@@ -301,12 +329,12 @@ export function invalidatePickData(vp: ViewportImpl, e: BodyEntry): void {
   }
 }
 
-export function vertexPositions(_vp: ViewportImpl, e: BodyEntry): Float32Array {
+export function vertexPositions(e: PickShape): Float32Array {
   e.vertices ??= deriveVertices(e.buffers.edgePositions, e.buffers.edgeRanges, e.buffers.bbox);
   return e.vertices;
 }
 
-export function bvhFor(vp: ViewportImpl, e: BodyEntry): MeshBVH {
+export function bvhFor(vp: ViewportImpl, e: PickShape): MeshBVH {
   if (!e.bvh) {
     const t0 = performance.now();
     // `indirect` keeps the kernel's index buffer untouched (it is shared with the GPU geometry).
@@ -316,9 +344,41 @@ export function bvhFor(vp: ViewportImpl, e: BodyEntry): MeshBVH {
   return e.bvh;
 }
 
-export function triFaceFor(_vp: ViewportImpl, e: BodyEntry): Uint32Array {
+export function triFaceFor(e: PickShape): Uint32Array {
   e.triFace ??= triangleToFace(e.buffers.faceRanges, e.triangles);
   return e.triFace;
+}
+
+interface SurfaceHit {
+  /** From the ray's origin; placements keep lengths, so it is the same in both coordinates. */
+  distance: number;
+  triangle: number;
+  /** In the shape's coordinates. */
+  point: Vec3;
+  normal: Vec3;
+}
+
+/** The nearest front-facing triangle the scene ray meets between `near` and `far`. */
+export function castOn(
+  vp: ViewportImpl,
+  p: Placed,
+  ray: { origin: Vec3; dir: Vec3 },
+  near = 0,
+  far = Number.POSITIVE_INFINITY,
+): SurfaceHit | null {
+  // An instance the ray passes by costs no BVH: its shape may not have one yet.
+  if (p.toLocal && !rayHitsBounds(ray.origin, ray.dir, p.bounds, near, far)) return null;
+  const r = new Ray(new Vector3(...ray.origin), new Vector3(...ray.dir));
+  if (p.toLocal) r.applyMatrix4(p.toLocal);
+  const hit = bvhFor(vp, p.shape).raycastFirst(r, FrontSide, near, far);
+  if (hit?.faceIndex == null) return null;
+  const n = hit.face?.normal;
+  return {
+    distance: hit.distance,
+    triangle: hit.faceIndex,
+    point: [hit.point.x, hit.point.y, hit.point.z],
+    normal: [n?.x ?? 0, n?.y ?? 0, n?.z ?? 0],
+  };
 }
 
 /** True when no visible body lies between the camera and `point`. */
@@ -332,18 +392,10 @@ export function isVisiblePoint(vp: ViewportImpl, _origin: Vec3, point: Vec3): bo
   if (dist < 1e-9) return true;
   const eps = dist * 3e-3 + vp.sceneRadius * 2e-3;
   const dir: Vec3 = [dx / dist, dy / dist, dz / dist];
-  const ray = new Ray(
-    new Vector3(origin[0], origin[1], origin[2]),
-    new Vector3(dir[0], dir[1], dir[2]),
-  );
   // Geometry removed by the section cannot occlude.
   const range = keptRayRange(vp.section?.eq ?? null, origin, dir, Math.max(dist - eps, 0));
   if (!range) return true;
-  for (const e of vp.bodies.values()) {
-    if (!e.display.visible) continue;
-    const hit = bvhFor(vp, e).raycastFirst(ray, FrontSide, range[0], range[1]);
-    if (hit) return false;
-  }
+  for (const p of placedIn(vp)) if (castOn(vp, p, { origin, dir }, ...range)) return false;
   return true;
 }
 
@@ -354,8 +406,8 @@ export function pickFace(
   ray: { origin: Vec3; dir: Vec3 },
 ): PickHit | null {
   // 1. ID buffer, when current.
-  if (idFresh(vp) && vp.idImage) {
-    const img = vp.idImage;
+  const img = idImage(vp);
+  if (img) {
     const id = idAtPixel(
       img.data,
       img.w,
@@ -368,81 +420,42 @@ export function pickFace(
       vp.pickStats.idBufferPicks++;
       return null;
     }
-    const slot = vp.idLayout.find((l) => id - 1 >= l.base && id - 1 < l.base + l.faces);
+    const slot = vp.idLayout.find((l) => id - 1 >= l.base && id - 1 < l.base + l.faces * l.count);
     if (slot) {
       vp.pickStats.idBufferPicks++;
-      const face = id - 1 - slot.base;
-      const hit = faceHit(vp, slot.id, slot.entry, face, ray);
+      const face = (id - 1 - slot.base) % slot.faces;
+      const hit = faceHit(slot.at(Math.floor((id - 1 - slot.base) / slot.faces)), face, ray);
       if (hit && !isClipped(vp.section?.eq ?? null, hit.point, 1e-6)) return hit;
       // The pixel's face was missed by the exact ray (silhouette rounding): use the BVH.
     }
   }
   // 2. CPU fallback: nearest front-facing triangle over all visible bodies.
   vp.pickStats.fallbackPicks++;
-  let best: {
-    id: string;
-    e: BodyEntry;
-    dist: number;
-    tri: number;
-    nx: number;
-    ny: number;
-    nz: number;
-    px: number;
-    py: number;
-    pz: number;
-  } | null = null;
-  const r = new Ray(
-    new Vector3(ray.origin[0], ray.origin[1], ray.origin[2]),
-    new Vector3(ray.dir[0], ray.dir[1], ray.dir[2]),
-  );
   const range = keptRayRange(vp.section?.eq ?? null, ray.origin, ray.dir);
   if (!range) return null;
-  for (const [id, e] of vp.bodies) {
-    if (!e.display.visible) continue;
-    const hit = bvhFor(vp, e).raycastFirst(r, FrontSide, range[0], range[1]);
-    if (hit && hit.faceIndex != null && (!best || hit.distance < best.dist)) {
-      best = {
-        id,
-        e,
-        dist: hit.distance,
-        tri: hit.faceIndex,
-        nx: hit.face?.normal.x ?? 0,
-        ny: hit.face?.normal.y ?? 0,
-        nz: hit.face?.normal.z ?? 0,
-        px: hit.point.x,
-        py: hit.point.y,
-        pz: hit.point.z,
-      };
-    }
+  let best: { p: Placed; hit: SurfaceHit } | null = null;
+  for (const p of placedIn(vp)) {
+    const hit = castOn(vp, p, ray, ...range);
+    if (hit && (!best || hit.distance < best.hit.distance)) best = { p, hit };
   }
   if (!best) return null;
-  const face = triFaceFor(vp, best.e)[best.tri];
+  const { p, hit } = best;
+  const face = triFaceFor(p.shape)[hit.triangle];
   if (face === undefined || face === NO_FACE) return null;
-  return {
-    bodyId: best.id,
-    kind: 'face',
-    index: face,
-    point: [best.px, best.py, best.pz],
-    normal: [best.nx, best.ny, best.nz],
-    distancePx: 0,
-  };
+  return hitOn(p, 'face', face, hit.point, 0, hit.normal);
 }
 
 /** Exact hit point and smooth normal of the ray on one face (brute force over its triangles). */
-export function faceHit(
-  _vp: ViewportImpl,
-  bodyId: string,
-  e: BodyEntry,
-  face: number,
-  ray: { origin: Vec3; dir: Vec3 },
-): PickHit | null {
-  const { faceRanges, indices, positions, normals } = e.buffers;
+export function faceHit(p: Placed, face: number, ray: { origin: Vec3; dir: Vec3 }): PickHit | null {
+  const { faceRanges, indices, positions, normals } = p.shape.buffers;
   if (2 * face + 1 >= faceRanges.length) return null;
   const first = faceRanges[2 * face] as number;
   const count = faceRanges[2 * face + 1] as number;
   // Huge faces (dense imports) are cheaper through the BVH than brute force.
   if (count > LARGE_FACE_TRIANGLES) return null;
-  const hit = raycastTriangles(ray.origin, ray.dir, positions, indices, first, count, true);
+  const origin = transformPoint(p.toLocal, ray.origin);
+  const dir = transformDirection(p.toLocal, ray.dir);
+  const hit = raycastTriangles(origin, dir, positions, indices, first, count, true);
   if (!hit) return null;
   const ia = indices[3 * hit.tri] as number;
   const ib = indices[3 * hit.tri + 1] as number;
@@ -456,18 +469,12 @@ export function faceHit(
       hit.v * (normals[3 * ic + k] as number);
   }
   const len = Math.hypot(n[0], n[1], n[2]) || 1;
-  return {
-    bodyId,
-    kind: 'face',
-    index: face,
-    point: [
-      ray.origin[0] + ray.dir[0] * hit.t,
-      ray.origin[1] + ray.dir[1] * hit.t,
-      ray.origin[2] + ray.dir[2] * hit.t,
-    ],
-    normal: [n[0] / len, n[1] / len, n[2] / len],
-    distancePx: 0,
-  };
+  const at: Vec3 = [
+    origin[0] + dir[0] * hit.t,
+    origin[1] + dir[1] * hit.t,
+    origin[2] + dir[2] * hit.t,
+  ];
+  return hitOn(p, 'face', face, at, 0, [n[0] / len, n[1] / len, n[2] / len]);
 }
 
 /**
@@ -498,19 +505,23 @@ export function kickIdRefresh(vp: ViewportImpl): void {
 
   // Lay out ids and (re)build id geometry for bodies that need it.
   vp.idLayout = [];
+  vp.idComplete = true;
   let base = 0;
   for (const [id, e] of vp.bodies) {
     const faces = e.buffers.faceRanges.length / 2;
-    if (!e.display.visible || faces === 0 || base + faces > MAX_ID - 1) {
+    if (!e.display.visible || faces === 0 || base + faces > vp.maxFaceIds) {
       if (e.idMesh) e.idMesh.visible = false;
+      if (e.display.visible) vp.idComplete &&= faces === 0;
       continue;
     }
     e.idBase = base;
     ensureIdMesh(vp, e);
     if (e.idMesh) e.idMesh.visible = true;
-    vp.idLayout.push({ id, entry: e, base, faces });
+    vp.idLayout.push({ base, faces, count: 1, at: () => placedBody(id, e) });
     base += faces;
   }
+  if (vp.instances.layOutIds(base, vp.maxFaceIds, vp.idLayout) > vp.maxFaceIds)
+    vp.idComplete = false;
 
   const r = vp.renderer;
   const prevTarget = r.getRenderTarget();
@@ -545,17 +556,12 @@ export function kickIdRefresh(vp: ViewportImpl): void {
     });
 }
 
-export function hasBody(vp: ViewportImpl, e: BodyEntry): boolean {
-  for (const b of vp.bodies.values()) if (b === e) return true;
-  return false;
-}
-
-/** Build missing BVHs one body per idle slot so the first edge/occlusion pick does not stall. */
+/** Build missing BVHs one shape per idle slot so the first edge/occlusion pick does not stall. */
 export function prebuildBvh(vp: ViewportImpl): void {
-  const next = [...vp.bodies.values()].find((b) => b.display.visible && !b.bvh);
+  const next = [...shapesIn(vp)].find((s) => !s.bvh);
   if (!next) return;
   const run = () => {
-    if (vp.disposed || next.bvh || !hasBody(vp, next)) return;
+    if (vp.disposed || next.bvh || !shapesIn(vp).has(next)) return;
     // A build is one uninterruptible task (hundreds of ms at 1M triangles): never start one
     // while the camera moves or the wheel has just turned; try again after a quiet spell.
     const need =
@@ -574,20 +580,45 @@ export function prebuildBvh(vp: ViewportImpl): void {
   setTimeout(wait, 50);
 }
 
+/** What the ID pass draws a shape with: every vertex belongs to one face. */
+export function idAttributes(shape: PickShape): {
+  position: BufferAttribute;
+  index: BufferAttribute;
+  faceOfVertex: Uint32Array;
+} {
+  const { positions, indices, faceRanges } = shape.buffers;
+  shape.faceLayout ??= faceIdPerVertex(positions.length / 3, indices, faceRanges);
+  const { appended, faceOfVertex, indices: drawn } = shape.faceLayout;
+  if (appended.length === 0) {
+    return {
+      position: shape.geometry.getAttribute('position') as BufferAttribute,
+      index: shape.geometry.index as BufferAttribute,
+      faceOfVertex,
+    };
+  }
+  const n = positions.length / 3;
+  const pos = new Float32Array(faceOfVertex.length * 3);
+  pos.set(positions);
+  for (let i = 0; i < appended.length; i++) {
+    const s = (appended[i] as number) * 3;
+    pos[3 * (n + i)] = positions[s] as number;
+    pos[3 * (n + i) + 1] = positions[s + 1] as number;
+    pos[3 * (n + i) + 2] = positions[s + 2] as number;
+  }
+  return {
+    position: new BufferAttribute(pos, 3),
+    index: new BufferAttribute(drawn, 1),
+    faceOfVertex,
+  };
+}
+
 export function ensureIdMesh(vp: ViewportImpl, e: BodyEntry): void {
   if (e.idMesh && e.idBuiltBase === e.idBase) return;
-  if (!e.faceLayout) {
-    e.faceLayout = faceIdPerVertex(
-      e.buffers.positions.length / 3,
-      e.buffers.indices,
-      e.buffers.faceRanges,
-    );
-  }
-  const layout = e.faceLayout;
-  const nVerts = layout.faceOfVertex.length;
+  const { position, index, faceOfVertex } = idAttributes(e);
+  const nVerts = faceOfVertex.length;
   const colors = new Uint8Array(nVerts * 3);
   for (let v = 0; v < nVerts; v++) {
-    const f = layout.faceOfVertex[v] as number;
+    const f = faceOfVertex[v] as number;
     if (f === NO_FACE) continue;
     const [r, g, b] = encodeId(e.idBase + f + 1);
     colors[3 * v] = r;
@@ -603,23 +634,8 @@ export function ensureIdMesh(vp: ViewportImpl, e: BodyEntry): void {
     return;
   }
   const geometry = new BufferGeometry();
-  if (layout.appended.length === 0) {
-    geometry.setAttribute('position', e.geometry.getAttribute('position'));
-    geometry.setIndex(e.geometry.index);
-  } else {
-    const src = e.buffers.positions;
-    const n = src.length / 3;
-    const pos = new Float32Array(nVerts * 3);
-    pos.set(src);
-    for (let i = 0; i < layout.appended.length; i++) {
-      const s = (layout.appended[i] as number) * 3;
-      pos[3 * (n + i)] = src[s] as number;
-      pos[3 * (n + i) + 1] = src[s + 1] as number;
-      pos[3 * (n + i) + 2] = src[s + 2] as number;
-    }
-    geometry.setAttribute('position', new BufferAttribute(pos, 3));
-    geometry.setIndex(new BufferAttribute(layout.indices, 1));
-  }
+  geometry.setAttribute('position', position);
+  geometry.setIndex(index);
   geometry.setAttribute('color', new BufferAttribute(colors, 3, true));
   const material = new MeshBasicNodeMaterial({ vertexColors: true, side: FrontSide });
   const mesh = new Mesh(geometry, material);

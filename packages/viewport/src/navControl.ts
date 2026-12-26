@@ -21,7 +21,7 @@ import {
   resolvePivot,
 } from './navigation';
 import { type Dot, disposeOverlay, makeDot } from './overlays';
-import { enablePicking, idFresh, pickFace, rayAt, syncCameraMatrices } from './picking';
+import { enablePicking, idFresh, pickFace, rayAt, shapesIn, syncCameraMatrices } from './picking';
 import { cameraWorldPerPixel, inFrontOfEye, setProjection } from './projection';
 import { requestRender } from './renderLoop';
 import type { NavigationState } from './types';
@@ -123,10 +123,9 @@ export function navSurfaceHit(
 ): PickHit | null {
   let tris = 0;
   let unbuilt = false;
-  for (const e of vp.bodies.values()) {
-    if (!e.display.visible) continue;
-    tris += e.triangles;
-    if (!e.bvh) unbuilt = true;
+  for (const s of shapesIn(vp)) {
+    tris += s.triangles;
+    if (!s.bvh) unbuilt = true;
   }
   if (tris === 0) return null;
   enablePicking(vp);

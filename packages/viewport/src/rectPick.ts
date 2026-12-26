@@ -1,5 +1,4 @@
 import type { PickHit, PickKind, RectPickOptions, ScreenRect, Vec3 } from '@wren-cad/contracts';
-import { FrontSide, Ray, Vector3 } from 'three/webgpu';
 import { isSeamEdge } from './geometry';
 import { idAtPixel } from './ids';
 import { EDGE_SAMPLE_FRACTIONS, sub3 } from './internal';
@@ -13,16 +12,19 @@ import {
 } from './navigation';
 import { KIND_PRIORITY, type ProjectFn } from './pick';
 import {
+  castOn,
   enablePicking,
   faceHit,
-  idFresh,
+  idImage,
   isVisiblePoint,
   pickFace,
+  placedIn,
   projector,
   rayAt,
   syncCameraMatrices,
   vertexPositions,
 } from './picking';
+import { boundsNearRect, hitOn, pathKey, transformPoint } from './placed';
 import { depthFromEye } from './projection';
 import { isClipped } from './section';
 import type { ViewportImpl } from './viewport';
@@ -58,7 +60,7 @@ export function pickRect(
   const found: PickHit[] = [];
   const seen = new Set<string>();
   const add = (h: PickHit) => {
-    const key = `${h.kind}|${h.bodyId}|${h.index}|${h.entity ?? ''}`;
+    const key = `${h.kind}|${pathKey(h.path)}|${h.bodyId}|${h.index}|${h.entity ?? ''}`;
     if (seen.has(key)) return;
     seen.add(key);
     found.push(h);
@@ -66,11 +68,16 @@ export function pickRect(
   const tmp = { x: 0, y: 0 };
   const scratch: number[] = [];
   /** Project a polyline into `scratch` (NaN = behind the camera). */
-  const projectPoints = (src: ArrayLike<number>, first: number, count: number): void => {
+  const projectPoints = (
+    src: ArrayLike<number>,
+    first: number,
+    count: number,
+    by: ProjectFn = project,
+  ): void => {
     scratch.length = 0;
     for (let i = 0; i < count; i++) {
       const j = 3 * (first + i);
-      if (project(src[j] as number, src[j + 1] as number, src[j + 2] as number, tmp)) {
+      if (by(src[j] as number, src[j + 1] as number, src[j + 2] as number, tmp)) {
         scratch.push(tmp.x, tmp.y);
       } else {
         scratch.push(Number.NaN, Number.NaN);
@@ -162,7 +169,7 @@ export function pickRect(
   }
 
   // ---- occlusion of a world point by the visible bodies
-  const img = idFresh(vp) ? vp.idImage : null;
+  const img = idImage(vp);
   const flip = vp.backend === 'webgl2';
   const pointVisible = (p: Vec3): boolean => {
     if (isClipped(sectionEq, p, 1e-6)) return false;
@@ -186,32 +193,29 @@ export function pickRect(
   };
 
   // ---- body vertices and edges
-  for (const [id, e] of vp.bodies) {
-    if (!e.display.visible) continue;
+  for (const placed of want('vertex') || want('edge') ? placedIn(vp) : []) {
+    const { shape, toWorld } = placed;
+    if (toWorld && !boundsNearRect(project, placed.bounds, rect, 1)) continue;
+    const local = toWorld ? projector(vp, toWorld) : project;
     if (want('vertex')) {
-      const v = vertexPositions(vp, e);
+      const v = vertexPositions(shape);
       for (let i = 0; i < v.length / 3; i++) {
         const p: Vec3 = [v[3 * i] as number, v[3 * i + 1] as number, v[3 * i + 2] as number];
-        if (!project(p[0], p[1], p[2], tmp) || !pointInRect(tmp.x, tmp.y, rect)) continue;
-        if (!pointVisible(p)) continue;
-        add({
-          bodyId: id,
-          kind: 'vertex',
-          index: i,
-          point: p,
-          distancePx: Math.hypot(tmp.x - cx, tmp.y - cy),
-        });
+        if (!local(p[0], p[1], p[2], tmp) || !pointInRect(tmp.x, tmp.y, rect)) continue;
+        const distancePx = Math.hypot(tmp.x - cx, tmp.y - cy);
+        const hit = hitOn(placed, 'vertex', i, p, distancePx);
+        if (pointVisible(hit.point)) add(hit);
       }
     }
     if (want('edge')) {
-      const { edgePositions, edgeRanges, edgeNames } = e.buffers;
+      const { edgePositions, edgeRanges, edgeNames } = shape.buffers;
       const pointCount = edgePositions.length / 3;
       for (let i = 0; i < edgeRanges.length / 2; i++) {
         if (isSeamEdge(edgeNames[i])) continue;
         const first = edgeRanges[2 * i] as number;
         const count = Math.min(edgeRanges[2 * i + 1] as number, pointCount - first);
         if (count < 1) continue;
-        projectPoints(edgePositions, first, count);
+        projectPoints(edgePositions, first, count, local);
         const r = polylineVsRect(scratch, count, rect);
         if (!(windowMode ? r.inside : r.touches)) continue;
         // Visible when any of a few points along the edge (never just its endpoints: a hidden
@@ -237,8 +241,7 @@ export function pickRect(
             if (want <= len || k === count - 1) {
               const t = len > 0 ? Math.min(1, want / len) : 0;
               const q: Vec3 = [a0[0] + seg[0] * t, a0[1] + seg[1] * t, a0[2] + seg[2] * t];
-              if (project(q[0], q[1], q[2], tmp) && pointInRect(tmp.x, tmp.y, rect))
-                samples.push(q);
+              if (local(q[0], q[1], q[2], tmp) && pointInRect(tmp.x, tmp.y, rect)) samples.push(q);
               break;
             }
             want -= len;
@@ -247,13 +250,13 @@ export function pickRect(
         if (samples.length === 0) samples.push(at(near));
         let visible = false;
         for (const q of samples) {
-          if (pointVisible(q)) {
+          if (pointVisible(transformPoint(toWorld, q))) {
             visible = true;
             break;
           }
         }
         if (!visible) continue;
-        add({ bodyId: id, kind: 'edge', index: i, point: at(near), distancePx: dist2c(near) });
+        add(hitOn(placed, 'edge', i, at(near), dist2c(near)));
       }
     }
   }
@@ -295,7 +298,7 @@ export function rectFacesFromIds(
 ): void {
   const last = vp.idLayout[vp.idLayout.length - 1];
   if (!last) return;
-  const faceTotal = last.base + last.faces;
+  const faceTotal = last.base + last.faces * last.count;
   const sx = img.w / (vp.canvas.clientWidth || 1);
   const sy = img.h / (vp.canvas.clientHeight || 1);
   // A pixel belongs to the rectangle when its centre does.
@@ -312,52 +315,36 @@ export function rectFacesFromIds(
   const cx = (rect.x0 + rect.x1) / 2;
   const cy = (rect.y0 + rect.y1) / 2;
   for (const slot of vp.idLayout) {
-    for (let f = 0; f < slot.faces; f++) {
-      const id = slot.base + f + 1;
+    for (let k = 0; k < slot.faces * slot.count; k++) {
+      const id = slot.base + k + 1;
       const n = inside[id] as number;
       if (n === 0) continue;
       if (totals && n !== (totals[id] as number)) continue;
       const px = ((firstX[id] as number) + 0.5) / sx;
       const py = ((firstY[id] as number) + 0.5) / sy;
       const ray = rayAt(vp, px, py);
-      let hit = faceHit(vp, slot.id, slot.entry, f, ray);
-      if (!hit && slot.entry.bvh) {
-        const r = new Ray(
-          new Vector3(ray.origin[0], ray.origin[1], ray.origin[2]),
-          new Vector3(ray.dir[0], ray.dir[1], ray.dir[2]),
-        );
-        const bh = slot.entry.bvh.raycastFirst(r, FrontSide);
-        if (bh) {
-          hit = {
-            bodyId: slot.id,
-            kind: 'face',
-            index: f,
-            point: [bh.point.x, bh.point.y, bh.point.z],
-            normal: [bh.face?.normal.x ?? 0, bh.face?.normal.y ?? 0, bh.face?.normal.z ?? 0],
-            distancePx: 0,
-          };
-        }
+      const f = k % slot.faces;
+      const placed = slot.at(Math.floor(k / slot.faces));
+      let hit = faceHit(placed, f, ray);
+      if (!hit && placed.shape.bvh) {
+        const surface = castOn(vp, placed, ray);
+        if (surface) hit = hitOn(placed, 'face', f, surface.point, 0, surface.normal);
       }
       if (!hit) {
         // A huge face without a BVH: approximate with the body's centre depth on the pixel ray.
-        const c = boundsCenter(slot.entry.bounds);
+        const c = boundsCenter(placed.bounds);
         const t = Math.max(
           0,
           (c[0] - ray.origin[0]) * ray.dir[0] +
             (c[1] - ray.origin[1]) * ray.dir[1] +
             (c[2] - ray.origin[2]) * ray.dir[2],
         );
-        hit = {
-          bodyId: slot.id,
-          kind: 'face',
-          index: f,
-          point: [
-            ray.origin[0] + ray.dir[0] * t,
-            ray.origin[1] + ray.dir[1] * t,
-            ray.origin[2] + ray.dir[2] * t,
-          ],
-          distancePx: 0,
-        };
+        const point: Vec3 = [
+          ray.origin[0] + ray.dir[0] * t,
+          ray.origin[1] + ray.dir[1] * t,
+          ray.origin[2] + ray.dir[2] * t,
+        ];
+        hit = { ...hitOn(placed, 'face', f, [0, 0, 0], 0), point };
       }
       add({ ...hit, distancePx: Math.hypot(px - cx, py - cy) });
     }
@@ -391,18 +378,20 @@ export function rectFacesGeometric(
         const x = gx0 + ((gx1 - gx0) * i) / n;
         const y = gy0 + ((gy1 - gy0) * j) / n;
         const f = pickFace(vp, x, y, rayAt(vp, x, y));
-        if (f) sampled.add(`${f.bodyId}|${f.index}`);
+        if (f) sampled.add(`${pathKey(f.path)}|${f.bodyId}|${f.index}`);
       }
     }
   }
   const tmp = { x: 0, y: 0 };
-  for (const [id, e] of vp.bodies) {
-    if (!e.display.visible) continue;
-    const { positions, indices, faceRanges } = e.buffers;
+  for (const placed of placedIn(vp)) {
+    const { shape, toWorld } = placed;
+    if (toWorld && !boundsNearRect(project, placed.bounds, rect, 1)) continue;
+    const local = toWorld ? projector(vp, toWorld) : project;
+    const { positions, indices, faceRanges } = shape.buffers;
     const nv = positions.length / 3;
     const sp = new Float32Array(nv * 2);
     for (let i = 0; i < nv; i++) {
-      const ok = project(
+      const ok = local(
         positions[3 * i] as number,
         positions[3 * i + 1] as number,
         positions[3 * i + 2] as number,
@@ -413,7 +402,7 @@ export function rectFacesGeometric(
     }
     const faces = faceRanges.length / 2;
     for (let f = 0; f < faces; f++) {
-      if (sampled && !sampled.has(`${id}|${f}`)) continue;
+      if (sampled && !sampled.has(`${pathKey(placed.path)}|${placed.bodyId}|${f}`)) continue;
       const first = faceRanges[2 * f] as number;
       const count = faceRanges[2 * f + 1] as number;
       let all = count > 0;
@@ -447,13 +436,12 @@ export function rectFacesGeometric(
       }
       if (!(windowMode ? all : any)) continue;
       const a = (indices[3 * (rep >= 0 ? rep : first)] as number) * 3;
-      add({
-        bodyId: id,
-        kind: 'face',
-        index: f,
-        point: [positions[a] as number, positions[a + 1] as number, positions[a + 2] as number],
-        distancePx: 0,
-      });
+      const at: Vec3 = [
+        positions[a] as number,
+        positions[a + 1] as number,
+        positions[a + 2] as number,
+      ];
+      add(hitOn(placed, 'face', f, at, 0));
     }
   }
 }

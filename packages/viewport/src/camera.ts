@@ -1,7 +1,7 @@
 import type { CameraChange, StandardView, Vec2, Vec3 } from '@wren-cad/contracts';
 import CameraControls from 'camera-controls';
 import { Vector3 } from 'three/webgpu';
-import { bodyBoundsList } from './bodies';
+import { bodyBoundsList, sceneIsEmpty } from './bodies';
 import { compareBounds } from './compare';
 import { rayAt, syncCameraMatrices } from './picking';
 import { lookAtPlanePose, type PlaneFrame, rayToPlane } from './plane';
@@ -258,7 +258,7 @@ export function fitTo(
  */
 export function keepInView(vp: ViewportImpl, prev: FrameInsets, next: FrameInsets): void {
   const h = vp.canvas.clientHeight;
-  if (vp.bodies.size === 0 || h <= 0 || vp.canvas.clientWidth <= 0) return;
+  if (sceneIsEmpty(vp) || h <= 0 || vp.canvas.clientWidth <= 0) return;
   if (
     prev.top === next.top &&
     prev.right === next.right &&

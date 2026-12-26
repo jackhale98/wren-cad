@@ -73,6 +73,14 @@ export interface HarnessApi {
   clearCompare(): void;
   /** Number of distinct shared overlay materials (re-setting must not grow it). */
   sharedMaterialCount(): number;
+  /** M6: a shape with one box body `B1` (corner at the part's origin); `null` drops it. */
+  shapeBox(id: string, size: [number, number, number] | null, color?: string): void;
+  /**
+   * M6 perf fixture: `count` instances of `kinds` spheres with `triangles` in all, in a grid.
+   * Returns their paths.
+   */
+  loadInstances(count: number, kinds: number, triangles: number): string[][];
+  removeBodies(): void;
   /** Last hover pick result (what the harness is highlighting). */
   lastHover: PickHit[];
 }
@@ -103,6 +111,7 @@ document.documentElement.style.background = theme === 'dark' ? '#14171c' : '#ece
 
 const toItem = (h: PickHit): HighlightItem => ({
   bodyId: h.bodyId,
+  ...(h.path ? { path: h.path } : {}),
   kind: h.kind,
   index: h.index,
   ...(h.entity ? { entity: h.entity } : {}),
@@ -219,6 +228,41 @@ async function main() {
     },
     clearCompare() {
       viewport.setCompare(null);
+    },
+    shapeBox(id, size, color) {
+      viewport.setShape(
+        id,
+        size && {
+          bodies: [
+            { bodyId: 'B1', mesh: boxMesh(...size), ...(color === undefined ? {} : { color }) },
+          ],
+        },
+      );
+    },
+    loadInstances(count, kinds, triangles) {
+      api.removeBodies();
+      for (let k = 0; k < kinds; k++) {
+        const mesh = denseMesh(Math.round(triangles / count), 5 + k / kinds);
+        viewport.setShape(`S${k}`, { bodies: [{ bodyId: 'B1', mesh }] });
+      }
+      const side = Math.ceil(Math.sqrt(count));
+      const paths = Array.from({ length: count }, (_, i) => [`I${i}`]);
+      viewport.setInstances(
+        paths.map((path, i) => ({
+          path,
+          shape: `S${i % kinds}`,
+          placement: {
+            origin: [(i % side) * 14, Math.floor(i / side) * 14, 0],
+            z: [0, 0, 1],
+            x: [1, 0, 0],
+          },
+        })),
+      );
+      viewport.fitAll(false);
+      return paths;
+    },
+    removeBodies() {
+      for (const id of ['box', 'dense', 'hole']) viewport.removeBody(id);
     },
     sharedMaterialCount: sharedOverlayMaterialCount,
     lastHover: [],

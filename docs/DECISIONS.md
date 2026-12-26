@@ -3963,3 +3963,36 @@ of the meshes again.
 - **x follows from z alone** (`frameAlong`), by the rule sketches on faces use. Neither a resized face nor
   another parametrisation of it turns a fastened part.
 - **Left for 6.3:** building the parts that have no current record when an assembly opens.
+
+## ADR-111: Parts of an assembly are drawn together and picked one by one (M6 slice 6.2, 2026-12-26, lead)
+
+An assembly draws the same part many times. One scene object per instance, as bodies have, took 1001 draw calls
+and 6 to 8 ms of main-thread time per frame for 500 instances of 25 parts; drawing the copies of a part in one
+call took 27 calls and 0.7 ms (software WebGL, same scene).
+
+- **Shapes and instances** (`AssemblyViewport` in the contract). `setShape` gives the bodies of a part in its own
+  coordinates; `setInstances` says what is where and replaces the whole set, so the app never works out
+  differences; `placeInstances` moves some of them, for a drag. An instance whose shape is not known yet is not
+  drawn. A sub-assembly is given as the parts inside it.
+- **A pick says which instance**: `PickHit.path`, the same path an `EntityRef` stores (ADR-108), beside the body and
+  face of the part. `HighlightItem.path` takes it back. Whole instances and sub-assemblies are highlighted by path.
+- **One batch per body, colour and opacity** (`instances.ts`): an `InstancedMesh`, and all of its edges as
+  one line object. A batch has its own material, so dimming, compare and the colour of section caps work as they
+  do for a body. A batch is built again only when its members change, never by a move.
+- **Edges are moved on the CPU** into one buffer per batch and drawn by the bodies' line material. A shader that
+  places them would save memory (24 bytes per segment and instance now) but needs a second line material that must look
+  the same, clip the same and be compiled on its own. Moving all 500 instances takes about 3 ms.
+- **Picking works on `Placed` geometry** (`placed.ts`), which is a body or a body of an instance. Rays go into the
+  part's coordinates, so one BVH serves every copy. What the ray or the pointer passes by is skipped by its
+  box, and then needs no BVH at all.
+- **ID image**: an instance adds its own offset to the face number in the vertex shader. Ids are 24 bits. When there
+  are more visible faces than that, picking uses the BVHs alone, which is slower and still right; before, what did not
+  fit could not be picked at all.
+- **One section cap per batch.** The stencil counts all members at once, which is right because the count at a point
+  of the plane is the number of solids around it.
+- **During a drag the floor stays** at its height and only the shadow follows; the next `setInstances` puts the grid
+  back under the assembly.
+- Measured with 500 instances and 1M triangles (software WebGL): 54 draw calls, 19 ms to build, 4.5 ms per
+  orbit frame, about 1 ms per pick. The probe is in `instances.spec.ts` and runs with the other viewport budgets.
+- **Not done:** coarser meshes for small and distant parts (6.8, with the 500-instance test), and sorting translucent
+  instances among themselves. The tests run on WebGL2; there is no WebGPU adapter here or in CI.

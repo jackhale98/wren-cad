@@ -169,6 +169,8 @@ relaxed on CI).
   when it matches the current camera. When it is stale, the viewport falls back to a
   `three-mesh-bvh` raycast. Edges and vertices are picked by screen-space distance
   (`src/pick.ts`).
+- **Assemblies.** Every copy of a part is drawn from one set of buffers, in one call for faces and one for
+  edges (`setShape`, `setInstances`); a pick returns the instance's path (ADR-111).
 - **Overlays.** Sketch geometry is coloured by DOF state. Ghosts and "needs attention" markers are
   drawn as translucent proxies (`setGhost`). A view cube in the top-right corner sets the standard
   views. It is on by default (`viewCube`).

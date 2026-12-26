@@ -1,5 +1,5 @@
 import type { CompareOverlay } from '@wren-cad/contracts';
-import { applyDisplay, bodyEdgeColor } from './bodies';
+import { applyDisplay, bodyEdgeColor, drawnIn } from './bodies';
 import {
   buildCompareGroup,
   COMPARE_COLORS,
@@ -59,7 +59,7 @@ export function disposeCompareObjects(vp: ViewportImpl, objects: CompareObjects)
 
 /** Apply (or restore) the ghost opacity on the live bodies. */
 export function refreshBodiesForCompare(vp: ViewportImpl): void {
-  for (const e of vp.bodies.values()) applyDisplay(vp, e);
+  for (const e of drawnIn(vp)) applyDisplay(vp, e);
   vp.edgeMaterial.color.set(bodyEdgeColor(vp));
   vp.viewVersion++;
 }

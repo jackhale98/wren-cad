@@ -23,12 +23,14 @@ import {
   type BodyEntry,
   DEFAULT_BODY_COLOR_KEY,
   DEFAULT_DISPLAY,
+  type Drawn,
   type GhostEntry,
   stripUndefined,
 } from './internal';
 import { buildPivotMarker } from './navControl';
 import { applyDepthBias, disposeOverlay } from './overlays';
-import { invalidatePickData } from './picking';
+import { invalidatePickData, placedIn } from './picking';
+import { emptyPickData } from './placed';
 import { requestRender } from './renderLoop';
 import { applyCapState, disposeCap, ensureCap, placeCaps } from './sectionView';
 import { anySketchActive } from './sketchOverlays';
@@ -53,7 +55,7 @@ export function setBody(
   if (vp.disposed) return;
   // The first body has priority over the environment; build it right after that frame.
   queueMicrotask(() => scheduleEnvironment(vp));
-  const wasEmpty = vp.bodies.size === 0;
+  const wasEmpty = sceneIsEmpty(vp);
   const previous = vp.bodies.get(id);
   const merged: Required<BodyDisplay> = {
     ...DEFAULT_DISPLAY,
@@ -90,10 +92,7 @@ export function setBody(
       triangles: mesh.indices.length / 3,
       bounds,
       display: merged,
-      bvh: null,
-      triFace: null,
-      vertices: null,
-      faceLayout: null,
+      ...emptyPickData(),
       idMesh: null,
       idBuiltBase: -1,
       idBase: 0,
@@ -139,7 +138,7 @@ export function setTheme(vp: ViewportImpl, theme: 'light' | 'dark'): void {
   vp.palette = PALETTES[theme];
   vp.ui = OVERLAY_COLORS[theme];
   applyPalette(vp);
-  for (const e of vp.bodies.values()) applyDisplay(vp, e);
+  for (const e of drawnIn(vp)) applyDisplay(vp, e);
   vp.cube?.setColors(vp.ui);
   vp.references.rebuild();
   rebuildHighlights(vp);
@@ -201,7 +200,7 @@ export function setGhost(vp: ViewportImpl, bodyId: string, mesh: MeshBuffers | n
 }
 
 export function applyDimming(vp: ViewportImpl): void {
-  for (const e of vp.bodies.values()) applyDisplay(vp, e);
+  for (const e of drawnIn(vp)) applyDisplay(vp, e);
   vp.edgeMaterial.color.set(bodyEdgeColor(vp));
 }
 
@@ -315,24 +314,55 @@ export function scheduleEnvironment(vp: ViewportImpl): void {
   });
 }
 
-export function updateSceneBounds(vp: ViewportImpl): void {
-  const visible = bodyBoundsList(vp);
-  vp.sceneBounds = unionBounds(visible) ?? EMPTY_BOUNDS;
-  vp.sceneRadius = boundsRadius(vp.sceneBounds);
+/** Nothing has been put in the scene yet (hidden bodies count as something). */
+export function sceneIsEmpty(vp: ViewportImpl): boolean {
+  return vp.bodies.size === 0 && vp.instances.isEmpty;
+}
+
+/** Everything drawn in a body colour: bodies and batches of instances. */
+export function* drawnIn(vp: ViewportImpl): Generator<Drawn> {
+  yield* vp.bodies.values();
+  yield* vp.instances.drawn();
+}
+
+/** The soft shadow under everything visible, at height `z`. */
+function placeShadow(vp: ViewportImpl, z: number): void {
   const [cx, cy] = boundsCenter(vp.sceneBounds);
   const { min, max } = vp.sceneBounds;
+  vp.shadow.place(cx, cy, z, Math.max(max[0] - min[0], 1), Math.max(max[1] - min[1], 1));
+}
+
+/** For a drag: the extent changes every frame, but the floor must not rise and sink with it. */
+export function sceneMoved(vp: ViewportImpl): void {
+  measureScene(vp);
+  placeShadow(vp, vp.shadow.mesh.position.z);
+}
+
+/** The scene's extent, which clip planes and pivots need. Returns whether anything is visible. */
+function measureScene(vp: ViewportImpl): boolean {
+  const visible = unionBounds(bodyBoundsList(vp));
+  vp.sceneBounds = visible ?? EMPTY_BOUNDS;
+  vp.sceneRadius = boundsRadius(vp.sceneBounds);
+  placeCaps(vp);
+  return visible !== null;
+}
+
+/** `measureScene`, and what stands around the model: grid, shadow, light, zoom limits. */
+export function updateSceneBounds(vp: ViewportImpl): void {
+  const anyVisible = measureScene(vp);
+  const [cx, cy] = boundsCenter(vp.sceneBounds);
+  const { min } = vp.sceneBounds;
   const eps = Math.max(vp.sceneRadius * 0.0004, 1e-4);
 
   vp.grid.place(cx, cy, min[2] - eps * 2, vp.sceneRadius * 9, gridCellSize(vp.sceneRadius));
-  vp.shadow.place(cx, cy, min[2] - eps, Math.max(max[0] - min[0], 1), Math.max(max[1] - min[1], 1));
-  vp.shadow.mesh.visible = visible.length > 0;
+  placeShadow(vp, min[2] - eps);
+  vp.shadow.mesh.visible = anyVisible;
   vp.controls.minDistance = vp.sceneRadius * 0.05;
   vp.controls.maxDistance = vp.sceneRadius * 40;
   vp.keyLight.position
     .set(-0.4, -0.6, 0.9)
     .multiplyScalar(vp.sceneRadius * 6)
     .add(new Vector3(cx, cy, 0));
-  placeCaps(vp);
   vp.references.sceneChanged();
 }
 
@@ -359,7 +389,7 @@ export function createBodyMaterial(_vp: ViewportImpl, color: string): MeshStanda
 }
 
 /** Body colour as drawn: dimmed toward the background while a sketch is being edited. */
-export function effectiveBodyColor(vp: ViewportImpl, e: BodyEntry): string {
+export function effectiveBodyColor(vp: ViewportImpl, e: Drawn): string {
   const base = resolveBodyColor(vp, e.display.color);
   return anySketchActive(vp) ? mixHex(base, vp.palette.background, 0.6) : base;
 }
@@ -369,15 +399,15 @@ export function resolveBodyColor(vp: ViewportImpl, color: string): string {
 }
 
 /** Opacity as drawn: the body's own, or the compare ghost opacity while an overlay is set. */
-export function drawnOpacity(vp: ViewportImpl, e: BodyEntry): number {
+export function drawnOpacity(vp: ViewportImpl, e: Drawn): number {
   return effectiveOpacity(e.display.opacity, vp.compare ? vp.compare.ghost : null);
 }
 
 export function bodyBoundsList(vp: ViewportImpl): Bounds[] {
-  return [...vp.bodies.values()].filter((b) => b.display.visible).map((b) => b.bounds);
+  return Array.from(placedIn(vp), (p) => p.bounds);
 }
 
-export function applyDisplay(vp: ViewportImpl, e: BodyEntry): void {
+export function applyDisplay(vp: ViewportImpl, e: Drawn): void {
   e.group.visible = e.display.visible;
   // While a sketch is being edited the rest of the model recedes toward the background.
   e.material.color.set(effectiveBodyColor(vp, e));

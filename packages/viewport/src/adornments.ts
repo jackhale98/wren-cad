@@ -5,6 +5,7 @@ import { addTintObjects } from './featureTint';
 import { meshBuffersToGeometry } from './geometry';
 import { ArrowHandle } from './handles';
 import { faceDrawRange, REFERENCE_ENTITY } from './ids';
+import { addFollowing } from './instances';
 import { type PreviewEntry, sameFaces } from './internal';
 import {
   type Dot,
@@ -15,7 +16,8 @@ import {
   polylineSegments,
 } from './overlays';
 import { distPointSegment2D } from './pick';
-import { projector, syncCameraMatrices, vertexPositions } from './picking';
+import { placedBody, projector, syncCameraMatrices, vertexPositions } from './picking';
+import type { Placed } from './placed';
 import { MeshPreview, PrismPreview } from './preview';
 import { buildPrism } from './prism';
 import { cameraWorldPerPixel } from './projection';
@@ -60,8 +62,17 @@ export function rebuildHighlights(vp: ViewportImpl): void {
     for (const item of items) addHighlight(vp, item, style, order);
   };
   // Preselection first so selection draws over it where they overlap.
+  vp.instances.addHighlights('preselected', 0.12, pre.edge, 19);
+  vp.instances.addHighlights('selected', 0.24, sel.edge, 20);
   apply(vp.highlights.preselected, pre, 21);
   apply(vp.highlights.selected, sel, 22);
+}
+
+/** What a face, edge or vertex highlight is on; null when it is gone or hidden with its instance. */
+function placedFor(vp: ViewportImpl, item: HighlightItem): Placed | null {
+  if (item.path) return vp.instances.find(item.path, item.bodyId);
+  const e = vp.bodies.get(item.bodyId);
+  return e ? placedBody(item.bodyId, e) : null;
 }
 
 export function addHighlight(
@@ -78,25 +89,28 @@ export function addHighlight(
   }
   const onTopSketch = vp.sketches.get(item.bodyId)?.overlay.active === true;
   if (item.kind === 'face') {
-    const e = vp.bodies.get(item.bodyId);
-    if (!e) return;
+    const p = placedFor(vp, item);
+    if (!p) return;
+    const e = p.shape;
     const range = faceDrawRange(e.buffers.faceRanges, item.index, e.triangles);
     if (!range) return;
     const g = new BufferGeometry();
     g.setAttribute('position', e.geometry.getAttribute('position'));
     g.setIndex(e.geometry.index);
     g.setDrawRange(range.start, range.count);
-    vp.highlightGroup.add(makeFill(g, ui.accent, style.fill, false, order));
+    addFollowing(vp, p, makeFill(g, ui.accent, style.fill, false, order));
   } else if (item.kind === 'edge') {
-    const e = vp.bodies.get(item.bodyId);
-    if (!e) return;
-    const { edgeRanges, edgePositions } = e.buffers;
+    const p = placedFor(vp, item);
+    if (!p) return;
+    const { edgeRanges, edgePositions } = p.shape.buffers;
     if (2 * item.index + 1 >= edgeRanges.length) return;
     const first = edgeRanges[2 * item.index] as number;
     const count = edgeRanges[2 * item.index + 1] as number;
     const segs = polylineSegments(edgePositions, first, count);
     if (segs.length === 0) return;
-    vp.highlightGroup.add(
+    addFollowing(
+      vp,
+      p,
       makeLines(segs, {
         color: style.edge,
         width: style.width,
@@ -105,15 +119,16 @@ export function addHighlight(
       }),
     );
   } else if (item.kind === 'vertex') {
-    const e = vp.bodies.get(item.bodyId);
-    const v = e ? vertexPositions(vp, e) : null;
-    if (!v || 3 * item.index + 2 >= v.length) return;
+    const p = placedFor(vp, item);
+    const v = p ? vertexPositions(p.shape) : null;
+    if (!p || !v || 3 * item.index + 2 >= v.length) return;
     const dot = makeDot(style.dot, style.edge, ui.surface, order + 5, [
       v[3 * item.index] as number,
       v[3 * item.index + 1] as number,
       v[3 * item.index + 2] as number,
     ]);
-    vp.highlightGroup.add(dot.sprite);
+    // In a group: the sprite's own position and size stay its own when the instance moves.
+    addFollowing(vp, p, new Group().add(dot.sprite));
     vp.highlightDots.push(dot);
   } else {
     const s = vp.sketches.get(item.bodyId);

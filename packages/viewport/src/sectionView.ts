@@ -6,6 +6,7 @@ import {
   DoubleSide,
   FrontSide,
   IncrementWrapStencilOp,
+  InstancedMesh,
   Mesh,
   MeshBasicNodeMaterial,
   NotEqualStencilFunc,
@@ -15,8 +16,8 @@ import {
   type StencilOp,
   Vector3,
 } from 'three/webgpu';
-import { drawnOpacity, effectiveBodyColor } from './bodies';
-import type { BodyEntry } from './internal';
+import { drawnIn, drawnOpacity, effectiveBodyColor } from './bodies';
+import type { Drawn } from './internal';
 import { requestRender } from './renderLoop';
 import { sectionEq, threePlane } from './section';
 import { mixHex } from './sketchStyle';
@@ -30,7 +31,7 @@ export function setSection(vp: ViewportImpl, section: SectionPlane | null): void
     vp.section = null;
     vp.bodyRoot.enabled = false;
     vp.idRoot.enabled = false;
-    for (const e of vp.bodies.values()) applyCapState(vp, e);
+    for (const e of drawnIn(vp)) applyCapState(vp, e);
   } else {
     const tp = threePlane(eq);
     vp.sectionPlane.normal.set(tp.normal[0], tp.normal[1], tp.normal[2]);
@@ -38,7 +39,7 @@ export function setSection(vp: ViewportImpl, section: SectionPlane | null): void
     vp.section = { eq, caps: section.caps !== false };
     vp.bodyRoot.enabled = true;
     vp.idRoot.enabled = true;
-    for (const e of vp.bodies.values()) {
+    for (const e of drawnIn(vp)) {
       if (vp.section.caps) ensureCap(vp, e);
       applyCapState(vp, e);
     }
@@ -49,7 +50,18 @@ export function setSection(vp: ViewportImpl, section: SectionPlane | null): void
   requestRender(vp);
 }
 
-export function ensureCap(vp: ViewportImpl, e: BodyEntry): void {
+/**
+ * The solid(s) of `object` with another material. All instances of a batch are counted together:
+ * they do not overlap, so the count is still 1 inside a solid and 0 outside.
+ */
+function sameSolid(object: Mesh, material: MeshBasicNodeMaterial): Mesh {
+  if (!(object instanceof InstancedMesh)) return new Mesh(object.geometry, material);
+  const mesh = new InstancedMesh(object.geometry, material, object.count);
+  mesh.instanceMatrix = object.instanceMatrix;
+  return mesh;
+}
+
+export function ensureCap(vp: ViewportImpl, e: Drawn): void {
   if (e.cap) return;
   const stencil = (m: MeshBasicNodeMaterial, op: StencilOp) => {
     m.colorWrite = false;
@@ -75,8 +87,8 @@ export function ensureCap(vp: ViewportImpl, e: BodyEntry): void {
   quadMat.stencilZFail = ReplaceStencilOp;
   quadMat.stencilZPass = ReplaceStencilOp;
   const base = 1000 + 3 * vp.capCounter++;
-  const back = new Mesh(e.geometry, backMat);
-  const front = new Mesh(e.geometry, frontMat);
+  const back = sameSolid(e.object, backMat);
+  const front = sameSolid(e.object, frontMat);
   const quad = new Mesh(new PlaneGeometry(1, 1), quadMat);
   for (const [m, order] of [
     [back, base],
@@ -91,7 +103,7 @@ export function ensureCap(vp: ViewportImpl, e: BodyEntry): void {
   e.cap = { back, front, quad, backMat, frontMat, quadMat };
 }
 
-export function applyCapState(vp: ViewportImpl, e: BodyEntry): void {
+export function applyCapState(vp: ViewportImpl, e: Drawn): void {
   const cap = e.cap;
   if (!cap) return;
   const on = vp.section?.caps === true && e.display.visible && drawnOpacity(vp, e) >= 1;
@@ -112,7 +124,7 @@ export function placeCaps(vp: ViewportImpl): void {
     new Vector3(n[0], n[1], n[2]),
   );
   const size = Math.max(vp.sceneRadius * 2.6, 1);
-  for (const e of vp.bodies.values()) {
+  for (const e of drawnIn(vp)) {
     if (!e.cap) continue;
     e.cap.quad.position.set(c[0] - n[0] * d, c[1] - n[1] * d, c[2] - n[2] * d);
     e.cap.quad.quaternion.copy(q);
@@ -120,7 +132,7 @@ export function placeCaps(vp: ViewportImpl): void {
   }
 }
 
-export function disposeCap(vp: ViewportImpl, e: BodyEntry): void {
+export function disposeCap(vp: ViewportImpl, e: Drawn): void {
   const cap = e.cap;
   if (!cap) return;
   e.group.remove(cap.back, cap.front);

@@ -12,6 +12,7 @@ import type {
   HandleSpec,
   HighlightItem,
   InputPolicy,
+  InstanceShape,
   Marker,
   MeshBuffers,
   MotionSample,
@@ -28,6 +29,7 @@ import type {
   Vec2,
   Vec3,
   ViewportGesture,
+  ViewportInstance,
   ViewportStats,
 } from '@wren-cad/contracts';
 import { DEFAULT_NAVIGATION } from '@wren-cad/contracts';
@@ -109,11 +111,14 @@ import {
 import { GestureRecognizer } from './gestures';
 import { ContactShadow, Grid } from './ground';
 import type { ArrowHandle } from './handles';
+import { MAX_ID } from './ids';
 import { attachInput, onCamera, onGesture, setInputPolicy } from './input';
+import { InstanceLayer } from './instances';
 import {
   type BodyEntry,
   FOV_DEG,
   type GhostEntry,
+  type IdSlot,
   type MarkerEntry,
   type PreviewEntry,
   type SketchEntry,
@@ -154,6 +159,7 @@ import type {
   ChangePreviewStats,
   CompareStats,
   FitOptions,
+  InstanceStats,
   NavigationState,
   PickStats,
   ReferenceStats,
@@ -183,6 +189,7 @@ export type {
   ChangePreviewStats,
   CompareStats,
   FitOptions,
+  InstanceStats,
   NavigationState,
   PickStats,
   ReferenceFrame,
@@ -221,6 +228,8 @@ export class ViewportImpl implements ViewportEngine {
   readonly shadow = new ContactShadow();
   /** ADR-093: reference planes, axes and points. */
   readonly references = new ReferenceLayer(this);
+  /** M6, ADR-111: the parts of an assembly. */
+  readonly instances = new InstanceLayer(this);
   readonly keyLight = new DirectionalLight(0xffffff, 1);
   /** Built after the first body frame (see scheduleEnvironment); null until then. */
   envTarget: { dispose(): void; texture: Scene['environment'] } | null = null;
@@ -262,7 +271,11 @@ export class ViewportImpl implements ViewportEngine {
   readonly idScene = new Scene();
   idTarget: RenderTarget | null = null;
   idImage: { data: Uint8Array; w: number; h: number; version: number } | null = null;
-  idLayout: Array<{ id: string; entry: BodyEntry; base: number; faces: number }> = [];
+  idLayout: IdSlot[] = [];
+  /** False when there are more visible faces than ids: picking then uses the BVHs alone. */
+  idComplete = true;
+  /** How many visible faces the ID image can tell apart (0 is background). Lowered by tests only. */
+  maxFaceIds = MAX_ID - 1;
   idBusy = false;
   pickWaiters: Array<() => void> = [];
   readonly pickStats: PickStats = {
@@ -559,6 +572,7 @@ export class ViewportImpl implements ViewportEngine {
     this.cube = null;
     for (const e of this.bodies.values()) disposeBody(this, e);
     this.bodies.clear();
+    this.instances.dispose();
     clearHighlightObjects(this);
     for (const id of [...this.sketches.keys()]) this.setSketch(id, null);
     for (const id of [...this.ghosts.keys()]) this.setGhost(id, null);
@@ -651,6 +665,26 @@ export class ViewportImpl implements ViewportEngine {
 
   getReferenceStats(): ReferenceStats {
     return this.references.stats();
+  }
+
+  setShape(id: string, shape: InstanceShape | null): void {
+    this.instances.setShape(id, shape);
+  }
+
+  setInstances(instances: readonly ViewportInstance[]): void {
+    this.instances.set(instances);
+  }
+
+  placeInstances(moved: ReadonlyArray<Pick<ViewportInstance, 'path' | 'placement'>>): void {
+    this.instances.place(moved);
+  }
+
+  setInstanceHighlights(highlights: Parameters<InstanceLayer['setHighlights']>[0]): void {
+    this.instances.setHighlights(highlights);
+  }
+
+  getInstanceStats(): InstanceStats {
+    return this.instances.stats();
   }
 
   getCompareStats(): CompareStats {

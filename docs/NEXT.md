@@ -11,8 +11,9 @@ This file is the single state file: update it at every merge; a new session star
 - Phase 3 (assemblies) has started. On main: **6.0 and the document half of 6.1** (ADR-108): contract, schema 5
   with a migration from 4, validation, 16 commands with undo, expressions, merge, compare; and **6.1b**
   (ADR-109): several parts in one project, in the app. On `claude/elegant-euler-9z26fk`, not on main:
-  **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need.
-  Nothing in the app shows an assembly yet. Next: 6.2.
+  **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need; and
+  **6.2** (ADR-111): the viewport draws instances together and picks them one by one.
+  Nothing in the app shows an assembly yet. Next: 6.3.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:
@@ -299,7 +300,8 @@ first failure (`fail-fast: true`), so a local run is the quickest way to see eve
   and switch in the tree's header, the palette and (switch only) the phone's Parts tab.
 - 6.1c Per-part-version cache with the geometry mates need. **Done** (ADR-110). Building the parts that have no
   current record is part of 6.3.
-- 6.2 Viewport: instanced drawing, picking that returns the instance path.
+- 6.2 Viewport: instanced drawing, picking that returns the instance path. **Done** (ADR-111). Coarser meshes
+  for small and distant parts are left for 6.8.
 - 6.3 Insert, move, fasten; assembly tree. First usable slice.
 - 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF.
 - 6.5 Mass and centre of mass, BOM, exploded views.

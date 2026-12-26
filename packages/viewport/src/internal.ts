@@ -8,16 +8,14 @@ import type {
 } from '@wren-cad/contracts';
 import type { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import type {
-  BufferGeometry,
   Group,
   Line2NodeMaterial,
   Mesh,
   MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
 } from 'three/webgpu';
-import type { MeshBVH } from 'three-mesh-bvh';
-import type { FaceIdLayout } from './ids';
 import type { Dot } from './overlays';
+import type { PickShape, Placed } from './placed';
 import type { MeshPreview, PrismPreview } from './preview';
 import type { Bounds } from './views';
 import type { WheelAnchor, ZoomFrame } from './zoom';
@@ -57,27 +55,37 @@ export interface WheelState {
   settled: boolean;
 }
 
-export interface BodyEntry {
+/** Picking data (`PickShape`) is built when first needed. */
+export interface BodyEntry extends PickShape {
   group: Group;
   object: Mesh;
   lines: LineSegments2 | null;
   material: MeshStandardNodeMaterial;
-  geometry: BufferGeometry;
-  buffers: MeshBuffers;
-  triangles: number;
   bounds: Bounds;
   display: Required<BodyDisplay>;
-  // lazily built picking data
-  bvh: MeshBVH | null;
-  triFace: Uint32Array | null;
-  vertices: Float32Array | null;
-  faceLayout: FaceIdLayout | null;
   idMesh: Mesh | null;
   /** Global id base the id colours were built with (-1 = not built). */
   idBuiltBase: number;
   idBase: number;
   /** Stencil section cap passes; built lazily when a section with caps is active. */
   cap: CapSet | null;
+}
+
+/** What colours, dimming and section caps need of a body or a batch of instances. */
+export interface Drawn {
+  group: Group;
+  object: Mesh;
+  material: MeshStandardNodeMaterial;
+  display: Required<BodyDisplay>;
+  cap: CapSet | null;
+}
+
+/** Consecutive ids in the ID image: `faces` ids for each of `count` copies of a shape. */
+export interface IdSlot {
+  base: number;
+  faces: number;
+  count: number;
+  at(copy: number): Placed;
 }
 
 export interface CapSet {

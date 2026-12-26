@@ -1,11 +1,12 @@
 import type { ViewportStats } from '@wren-cad/contracts';
 import { Vector3 } from 'three/webgpu';
+import { drawnIn } from './bodies';
 import { compareBounds } from './compare';
 import type { BodyMaterialState, CameraState, CompareStats, PickStats, TouchStats } from './types';
 import type { ViewportImpl } from './viewport';
 
 export function stats(vp: ViewportImpl): ViewportStats {
-  let triangles = 0;
+  let triangles = vp.instances.stats().triangles;
   for (const e of vp.bodies.values()) if (e.display.visible) triangles += e.triangles;
   const n = vp.frameTimes.length;
   const frameMs = n === 0 ? 0 : vp.frameTimes.reduce((a, b) => a + b, 0) / n;
@@ -68,7 +69,7 @@ export function getBodyMaterialState(vp: ViewportImpl, id: string): BodyMaterial
 export function getTouchStats(vp: ViewportImpl): TouchStats {
   let capsDrawn = 0;
   let capColor: string | null = null;
-  for (const e of vp.bodies.values()) {
+  for (const e of drawnIn(vp)) {
     if (!e.cap?.quad.visible) continue;
     capsDrawn++;
     capColor ??= `#${e.cap.quadMat.color.getHexString()}`;

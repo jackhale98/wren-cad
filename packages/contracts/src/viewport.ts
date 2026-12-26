@@ -5,7 +5,7 @@
  * renders chrome around it. Meshes arrive as `MeshBuffers` transferred from the kernel worker.
  */
 
-import type { Vec2, Vec3 } from './document';
+import type { Frame, Id, Vec2, Vec3 } from './document';
 import type { MeshBuffers } from './kernel';
 import type { SketchResult } from './modeling';
 import type { DofState } from './sketch';
@@ -59,6 +59,11 @@ export type PickKind =
 /** What is under a screen point. `index` is the ordinal in the body's MeshBuffers face/edge ranges. */
 export interface PickHit {
   bodyId: string;
+  /**
+   * M6: the instance hit, as in `EntityRef.path`: outermost first, down to the part `bodyId` and
+   * `index` belong to. Absent for geometry that is not an instance's.
+   */
+  path?: Id[];
   kind: PickKind;
   /** Face/edge ordinal (MeshBuffers), vertex ordinal, or region ordinal for sketches. */
   index: number;
@@ -83,6 +88,8 @@ export interface PickOptions {
 
 export interface HighlightItem {
   bodyId: string;
+  /** M6: the instance whose body this is (`PickHit.path`). */
+  path?: readonly Id[];
   kind: PickKind;
   index: number;
   entity?: string;
@@ -505,4 +512,46 @@ export interface CompareOverlay {
 export interface CompareViewport extends TouchViewport {
   /** `null` removes the overlay and restores the bodies. Mesh buffers are transferred in. */
   setCompare(overlay: CompareOverlay | null): void;
+}
+
+// ---- M6: assemblies (ADR-111) ---------------------------------------------------------------
+
+/** What every instance of one part draws: the part's bodies, in the part's own coordinates. */
+export interface InstanceShape {
+  bodies: ReadonlyArray<{ bodyId: string; mesh: MeshBuffers; color?: string }>;
+}
+
+/** One part placed in the assembly on screen. A sub-assembly is given as the parts inside it. */
+export interface ViewportInstance {
+  /** From the assembly on screen down to this part, outermost first (`EntityRef.path`). Unique. */
+  path: readonly Id[];
+  /** The id given to `setShape`. Nothing is drawn while that shape is unknown. */
+  shape: string;
+  /** Where the part's coordinates are, in the assembly on screen. */
+  placement: Frame;
+  /** Replaces the colour of every body of the part. */
+  color?: string;
+  visible?: boolean;
+  opacity?: number;
+}
+
+/**
+ * M6 surface. Instances of the same shape share one set of buffers and are drawn together. They are
+ * picked like bodies (`PickHit.path` says which one), and may be shown beside bodies.
+ */
+export interface AssemblyViewport extends CompareViewport {
+  /** Adds or replaces what a shape id draws; `null` drops it. Mesh buffers are kept, not copied. */
+  setShape(id: string, shape: InstanceShape | null): void;
+  /** Everything the assembly shows, replacing the previous set. Unchanged instances cost nothing. */
+  setInstances(instances: readonly ViewportInstance[]): void;
+  /**
+   * Moves instances already shown, for a drag: every frame, with no rebuild. The floor grid stays
+   * where it is until the next `setInstances`. Unknown paths are ignored.
+   */
+  placeInstances(moved: ReadonlyArray<Pick<ViewportInstance, 'path' | 'placement'>>): void;
+  /** Whole instances to highlight. A path also covers everything below it (a sub-assembly). */
+  setInstanceHighlights(highlights: {
+    selected: ReadonlyArray<readonly Id[]>;
+    preselected: ReadonlyArray<readonly Id[]>;
+  }): void;
 }

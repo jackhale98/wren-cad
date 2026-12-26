@@ -84,6 +84,7 @@ export type {
   CameraState,
   CompareStats,
   FitOptions,
+  InstanceStats,
   PickStats,
   ReferenceFrame,
   ReferenceStats,

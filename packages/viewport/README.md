@@ -47,7 +47,7 @@ or `'webgl2'`), `maxPixelRatio`, `theme`, `reducedMotion` and `viewCube`.
   `camera.ts` (controls config, fit, standard views, roll), `wheel.ts` (ADR-069 wheel zoom),
   `navControl.ts` (NavigationMachine glue, pivot, marker), `input.ts` (pointer gestures, palm
   rejection, long press), `sketchOverlays.ts`, `adornments.ts` (highlights, markers, handles,
-  previews), `sectionView.ts`, `compareView.ts`, `renderLoop.ts` (wake/sleep, rest work, warm-up,
+  previews), `instances.ts`, `sectionView.ts`, `compareView.ts`, `renderLoop.ts` (wake/sleep, rest work, warm-up,
   context loss) and `probes.ts` (test diagnostics). Shared types and constants are in `types.ts`
   (public) and `internal.ts`. New engine behaviour goes in the matching module, not in `viewport.ts`.
 - **Studio light.** The first frame uses a hemisphere fill light. The procedural studio environment is
@@ -60,6 +60,11 @@ or `'webgl2'`), `maxPixelRatio`, `theme`, `reducedMotion` and `viewCube`.
   instead of a brute-force test. `whenPickReady()` resolves when the buffer matches the current view.
   Edges and vertices are chosen by screen-space distance. The default tolerance is 6 CSS px
   (`defaultTolerance`), and callers pass a larger value for touch and pen.
+- **Instances (M6, ADR-111).** `setShape` / `setInstances` / `placeInstances` draw the parts of an assembly:
+  `instances.ts` keeps one draw call per body, colour and opacity for the faces and one for the edges.
+  Picking goes through `placedIn(vp)` (`placed.ts`), which yields bodies and instances alike; code that asks
+  "what is under this ray" or "what is visible" must use it, not `vp.bodies`. Colours, dimming and caps go
+  through `drawnIn(vp)`.
 - **Ghosts and markers.** `setGhost` draws a translucent proxy, for the last good geometry of a
   failing feature, or for the old place of a reference that needs attention.
 - **Sketch overlays.** Each sketch is drawn as curves, points and filled regions, coloured by the DOF

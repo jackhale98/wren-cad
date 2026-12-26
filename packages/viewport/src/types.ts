@@ -1,4 +1,4 @@
-import type { CompareViewport, Vec3, ViewportOptions } from '@wren-cad/contracts';
+import type { AssemblyViewport, Vec3, ViewportOptions } from '@wren-cad/contracts';
 import type { FeatureSolidSpec, featureSolidStats } from './featureSolid';
 import type { FeatureTint, RegionPrismSpec, tintStats } from './featureTint';
 import type { PivotSource } from './navigation';
@@ -86,8 +86,8 @@ export interface BodyMaterialState {
   color: string;
 }
 
-/** The contract `CompareViewport` plus a few extras for hosts and tests. */
-export interface ViewportEngine extends CompareViewport {
+/** The contract `AssemblyViewport` plus a few extras for hosts and tests. */
+export interface ViewportEngine extends AssemblyViewport {
   /** `fitAll` with an option to frame the compare overlay as well. */
   fitAll(animate?: boolean, options?: FitOptions): void;
   /** Canvas px covered by floating chrome; fits frame the model in the rest. */
@@ -116,6 +116,8 @@ export interface ViewportEngine extends CompareViewport {
   /** Tint, region-prism and solid state for tests. */
   getTintStats(): ChangePreviewStats;
   getReferenceStats(): ReferenceStats;
+  /** What is drawn of an assembly (tests, probes). */
+  getInstanceStats(): InstanceStats;
   /** Live material state of a body (tests: ghosting is restored exactly on `setCompare(null)`). */
   getBodyMaterialState(id: string): BodyMaterialState | null;
   readonly canvas: HTMLCanvasElement;
@@ -142,6 +144,18 @@ export interface ViewportEngine extends CompareViewport {
   /** M3.5 diagnostics for tests: the orbit in progress and the pivot marker. */
   getNavigationState(): NavigationState;
   on<K extends keyof ViewportEventMap>(type: K, cb: (e: ViewportEventMap[K]) => void): () => void;
+}
+
+export interface InstanceStats {
+  /** Given to `setInstances`, and of those the ones drawn (visible, with a known shape). */
+  instances: number;
+  shown: number;
+  shapes: number;
+  /** One draw call for faces and one for edges each. */
+  batches: number;
+  /** Batches made so far: moving instances must not make any. */
+  batchBuilds: number;
+  triangles: number;
 }
 
 export interface TouchStats {
