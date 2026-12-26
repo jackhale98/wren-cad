@@ -16,9 +16,10 @@ This file is the single state file: update it at every merge; a new session star
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
   Next: 6.4, the other mates, from the prototype in `spikes/mates/`.
 - Owner requests of 2026-12-26, on `claude/elegant-euler-9z26fk`, not on main: accepting picks by touch and
-  "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). Sign-in stays hidden until the
-  owner has deployed the Worker `wren-sync` (not in the Cloudflare account on 2026-12-26), registered the app and
-  set the variables (docs/SYNC_SETUP.md §5). It is tested against a fake GitHub with a real git server, not yet
+  "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
+  is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
+  owner has registered the app, put its ID and secret into the Worker and set the repository variables
+  (docs/SYNC_SETUP.md §5); `VITE_SYNC_WORKER_URL` alone already moves git traffic off the public proxy. It is tested against a fake GitHub with a real git server, not yet
   against GitHub itself.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).

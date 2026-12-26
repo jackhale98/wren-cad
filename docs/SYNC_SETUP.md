@@ -45,6 +45,9 @@ route is needed.
 
 Source: `worker/`. Free Cloudflare plan is plenty (100,000 requests a day).
 
+Done for Wren's own sites on 2026-12-26: `https://wren-sync.fonur.workers.dev`. The steps below are for updating it
+or for a site of your own.
+
 ### Cloudflare dashboard (no terminal)
 
 1. Create a free Cloudflare account.
