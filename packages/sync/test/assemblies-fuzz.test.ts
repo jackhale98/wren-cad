@@ -167,5 +167,5 @@ describe('assembly merge fuzz', () => {
     }
     expect(conflicted).toBeGreaterThan(20);
     expect(attention).toBeGreaterThan(5);
-  });
+  }, 60_000); // under 2 s locally; a loaded CI runner took over the 5 s default
 });
