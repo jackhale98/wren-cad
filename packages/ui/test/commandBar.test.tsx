@@ -1,7 +1,15 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommandBar, type ToolId, ToolRail, toolGroups, toolHint, tools } from '../src';
+import {
+  assemblyTools,
+  CommandBar,
+  type ToolId,
+  ToolRail,
+  toolGroups,
+  toolHint,
+  tools,
+} from '../src';
 import { LAST_TOOLS_KEY } from '../src/components/CommandBar';
 import { reservedKeys } from '../src/components/tools';
 import { renderUI } from './helpers';
@@ -26,22 +34,35 @@ describe('CommandBar (grouped)', () => {
     for (const id of direct) expect(bar().querySelector(`[data-tool="${id}"]`)).not.toBeNull();
   });
 
-  it('an open assembly has its own tools, each a button', async () => {
+  it('an open assembly has its own tools; the mates that leave a motion share a flyout', async () => {
     const onTool = vi.fn();
     renderUI(
       <CommandBar
         toolSet="assembly"
-        enabledTools={['insert', 'fasten', 'section']}
+        enabledTools={assemblyTools.map((t) => t.id)}
         onTool={onTool}
       />,
     );
     const assembly = screen.getByRole('toolbar', { name: 'Assembly tools' });
     const names = within(assembly)
       .getAllByRole('button')
-      .map((b) => b.dataset.tool);
-    expect(names.slice(0, 3)).toEqual(['insert', 'fasten', 'section']);
+      .map((b) => b.dataset.toolGroup);
+    expect(names.slice(0, 4)).toEqual(['insert', 'fasten', 'motion', 'section']);
     await userEvent.click(within(assembly).getByRole('button', { name: /Fasten/ }));
     expect(onTool).toHaveBeenCalledWith('fasten');
+    await userEvent.click(within(assembly).getByRole('button', { name: 'Revolute, Motion tools' }));
+    const motion = within(screen.getByRole('group', { name: 'Motion tools' }));
+    expect(motion.getAllByRole('button').map((b) => b.dataset.tool)).toEqual([
+      'revolute',
+      'slider',
+      'cylindrical',
+      'planar',
+      'ball',
+    ]);
+    await userEvent.click(motion.getByRole('button', { name: /Slider/ }));
+    expect(onTool).toHaveBeenLastCalledWith('slider');
+    // The bar offers the one that was used last.
+    expect(within(assembly).getByRole('button', { name: 'Slider, Motion tools' })).toBeVisible();
   });
 
   it('drops the labels when they do not fit, and fades the edge that hides more', () => {
@@ -314,6 +335,9 @@ describe('M3 tool groups', () => {
   });
 
   it('shortcuts are unique and clear of the reserved keys', () => {
+    const inAssembly = assemblyTools.flatMap((t) => (t.shortcut ? [t.shortcut] : []));
+    expect(new Set(inAssembly).size).toBe(inAssembly.length);
+    for (const k of inAssembly) expect(reservedKeys).not.toContain(k);
     const keys = tools.flatMap((t) => (t.shortcut ? [t.shortcut] : []));
     expect(new Set(keys).size).toBe(keys.length);
     for (const k of keys) expect(reservedKeys).not.toContain(k);

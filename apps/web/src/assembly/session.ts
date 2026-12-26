@@ -19,12 +19,15 @@ import type {
   Marker,
   Mate,
   MateConnector,
+  MateType,
   PickHit,
   PickKind,
   Vec3,
+  WrenDoc,
 } from '@wren-cad/contracts';
 import {
   type AssemblyLeaf,
+  type AssemblyMotion,
   AssemblySolver,
   assemblyProblems,
   composeFrames,
@@ -33,12 +36,12 @@ import {
   framePoint,
   IDENTITY_FRAME,
   instanceSource,
+  invertFrame,
   type MateResult,
+  mateUses,
   nextInstanceName,
   nextMateName,
-  type RigidGroup,
   type SolvedAssembly,
-  tidyFrame,
   ulid,
 } from '@wren-cad/document';
 import { type Observable, observable } from '../app/observable';
@@ -47,14 +50,18 @@ import type { PartRecord } from '../doc/part-record';
 import { type Bounds, type FaceInfo, faceInfo, unionBounds } from '../model/faces';
 import { resolvePick, toleranceFor } from '../selection/pick';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
+import { mateLabel, PICKS } from './mate-words';
 import { AssemblyShapes, meshIn, type PartShape, shapeId } from './shapes';
 
 export type MateSide = 'a' | 'b';
 
+/** What `startTool` starts: a mate by its type. */
+export type AssemblyStart = 'insert' | MateType;
+
 export type AssemblyTool =
   | { kind: 'insert' }
   /** Two picks: what moves, then where it goes. */
-  | { kind: 'fasten'; first: MateConnector | null }
+  | { kind: 'mate'; type: MateType; first: MateConnector | null }
   /** Another entity for one side of a mate. */
   | { kind: 'repick'; mateId: Id; side: MateSide };
 
@@ -92,6 +99,12 @@ const MARKERS = 'assembly:connector';
 /** Past this many px a press on a component is a drag, not a click. */
 const DRAG_PX = 5;
 
+const plus = (a: Vec3, b: Vec3, k: number): Vec3 => [
+  a[0] + b[0] * k,
+  a[1] + b[1] * k,
+  a[2] + b[2] * k,
+];
+
 interface Drag {
   pointerId: number;
   /** Client px of the press, and the point of the component under it. */
@@ -99,20 +112,16 @@ interface Drag {
   y: number;
   plane: ReturnType<typeof dragPlane>;
   from: readonly [number, number];
-  /** The component that was pressed, and what moves with it. */
+  grab: Vec3;
+  /** The component that was pressed. */
   id: Id;
-  group: RigidGroup;
-  /** Where the group was. */
-  frames: ReadonlyMap<Id, Frame>;
-  leaves: readonly AssemblyLeaf[];
-  by: Vec3;
-  on: boolean;
+  /** Set once the press has become a drag. */
+  motion: AssemblyMotion | null;
+  /** Where what moves is now; null before the first move. */
+  poses: InstancePoses | null;
 }
 
-const plus = (f: Frame, by: Vec3): Frame => ({
-  ...f,
-  origin: [f.origin[0] + by[0], f.origin[1] + by[1], f.origin[2] + by[2]],
-});
+const HELD = 'It is held in place';
 
 const NOUN: Partial<Record<EntityRef['kind'], string>> = {
   face: 'Face',
@@ -146,7 +155,7 @@ export class AssemblySession {
   /** The view is framed when the first shape arrives. */
   private fitPending = true;
   /** The tool a repeat starts again. */
-  private lastTool: 'insert' | 'fasten' = 'insert';
+  private lastTool: AssemblyStart = 'insert';
 
   constructor(
     private readonly wb: Workbench,
@@ -160,6 +169,11 @@ export class AssemblySession {
 
   get assembly(): Assembly | null {
     return findAssembly(this.wb.doc, this.id) ?? null;
+  }
+
+  /** What a bare length means in this document. */
+  get units(): WrenDoc['units']['length'] {
+    return this.wb.doc.units.length;
   }
 
   get solved(): SolvedAssembly {
@@ -241,8 +255,8 @@ export class AssemblySession {
 
   private stillValid(tool: AssemblyTool | null): AssemblyTool | null {
     if (tool?.kind === 'repick') return this.mate(tool.mateId) ? tool : null;
-    const path = tool?.kind === 'fasten' ? tool.first?.ref.path : undefined;
-    if (path && !this.instance(path[0])) return { kind: 'fasten', first: null };
+    const path = tool?.kind === 'mate' ? tool.first?.ref.path : undefined;
+    if (tool?.kind === 'mate' && path && !this.instance(path[0])) return { ...tool, first: null };
     return tool;
   }
 
@@ -432,8 +446,8 @@ export class AssemblySession {
     });
     const mate = this.mate(tool?.kind === 'repick' ? tool.mateId : mateId);
     const picked: MateConnector[] = [];
-    if (tool?.kind === 'fasten' && tool.first) picked.push(tool.first);
-    if (mate && tool?.kind !== 'fasten') {
+    if (tool?.kind === 'mate' && tool.first) picked.push(tool.first);
+    if (mate && tool?.kind !== 'mate') {
       if (!(tool?.kind === 'repick' && tool.side === 'a')) picked.push(mate.a);
       if (!(tool?.kind === 'repick' && tool.side === 'b')) picked.push(mate.b);
     }
@@ -473,7 +487,7 @@ export class AssemblySession {
   /** Picks are faces, edges and vertices for a mate, not components. */
   get picksGeometry(): boolean {
     const kind = this.view.get().tool?.kind;
-    return kind === 'fasten' || kind === 'repick';
+    return kind === 'mate' || kind === 'repick';
   }
 
   pickKinds(): PickKind[] {
@@ -490,7 +504,7 @@ export class AssemblySession {
   /** The side of the mate being made that is already there. */
   private otherSide(): MateConnector | null {
     const { tool } = this.view.get();
-    if (tool?.kind === 'fasten') return tool.first;
+    if (tool?.kind === 'mate') return tool.first;
     if (tool?.kind !== 'repick') return null;
     return this.mate(tool.mateId)?.[tool.side === 'a' ? 'b' : 'a'] ?? null;
   }
@@ -568,7 +582,7 @@ export class AssemblySession {
   // ------------------------------------------------------------------ dragging
 
   get dragging(): boolean {
-    return this.drag?.on === true;
+    return this.drag?.motion != null;
   }
 
   private get editable(): boolean {
@@ -597,19 +611,16 @@ export class AssemblySession {
     const plane = dragPlane(hit.point, camera.position, camera.target);
     const from = v.screenToPlane(x, y, plane);
     if (!from) return false;
-    const group = this.solved.groupOf(id);
     this.drag = {
       pointerId: e.pointerId,
       x: e.clientX,
       y: e.clientY,
       plane,
       from,
+      grab: hit.point,
       id,
-      group,
-      frames: this.solved.frames,
-      leaves: this.leaves.filter((l) => group.members.has(l.path[0] as Id)),
-      by: [0, 0, 0],
-      on: false,
+      motion: null,
+      poses: null,
     };
     if (touch) e.stopPropagation(); // the camera would orbit with it
     (e.target as Element | null)?.setPointerCapture?.(e.pointerId);
@@ -620,32 +631,55 @@ export class AssemblySession {
   move(e: PointerEvent): boolean {
     const d = this.drag;
     if (!d || d.pointerId !== e.pointerId) return false;
-    if (!d.on) {
+    if (!d.motion) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= DRAG_PX) return true;
       this.wb.endPenHold();
-      if (d.group.fixed) {
+      d.motion = this.solver.motion(this.id, d.id, d.grab);
+      if (!d.motion) {
         this.drag = null;
-        this.wb.toast(this.heldBy(d.id) ?? '', 'info');
+        this.wb.toast(this.heldBy(d.id) ?? HELD, 'info');
         return true;
       }
-      d.on = true;
       this.hoverPick(null);
       this.patch({ dragging: true });
     }
     const v = this.viewport;
     const { x, y } = this.wb.local(e);
+    const { origin, x: ax, y: ay, z } = d.plane;
     const at = v?.screenToPlane(x, y, d.plane);
-    if (!v || !at) return true;
-    const [u, w] = [at[0] - d.from[0], at[1] - d.from[1]];
-    const { x: ax, y: ay } = d.plane;
-    d.by = [0, 1, 2].map((k) => u * (ax[k] as number) + w * (ay[k] as number)) as Vec3;
-    v.placeInstances(d.leaves.map((l) => ({ path: l.path, placement: plus(l.frame, d.by) })));
+    // The same pointer on a plane nearer to the eye: the two give the line it points along.
+    const near = v?.screenToPlane(x, y, { ...d.plane, origin: plus(origin, z, 1) });
+    if (!at || !near) return true;
+    const on = (p: Vec3, u: number, w: number) => plus(plus(p, ax, u), ay, w);
+    const to = on(d.grab, at[0] - d.from[0], at[1] - d.from[1]);
+    const line = on(z, near[0] - at[0], near[1] - at[1]);
+    const l = Math.hypot(...line);
+    d.poses = d.motion.to(to, [line[0] / l, line[1] / l, line[2] / l]);
+    this.show(d.poses);
     return true;
+  }
+
+  /** Draws components somewhere else than where they are solved, for as long as a drag lasts. */
+  private show(poses: InstancePoses): void {
+    const { frames } = this.solved;
+    const moved = this.leaves.flatMap(({ path, frame }) => {
+      const [id, ...inner] = path;
+      const to = id === undefined ? undefined : poses[id];
+      const from = id === undefined ? undefined : frames.get(id);
+      if (!to || !from) return [];
+      const placement =
+        inner.length === 0 ? to : composeFrames(to, composeFrames(invertFrame(from), frame));
+      return [{ path, placement }];
+    });
+    this.viewport?.placeInstances(moved);
   }
 
   /** Why a component cannot move; null when it can. */
   heldBy(id: Id): string | null {
-    if (!this.solved.groupOf(id).fixed) return null;
+    const { solved } = this;
+    const free = solved.freedomOf(id);
+    const held = free ? !free.floating && free.turns + free.slides === 0 : solved.groupOf(id).fixed; // while a part is being built
+    if (!held) return null;
     // The nearest thing that holds it, along the mates.
     const seen = [id];
     for (const at of seen) {
@@ -656,11 +690,15 @@ export class AssemblySession {
         const sides = [m.a.ref.path?.[0], m.b.ref.path?.[0]];
         if (!sides.includes(at) || this.mateResult(m.id).state !== 'ok') continue;
         const other = sides[0] === at ? sides[1] : sides[0];
-        if (other === undefined) return 'It is fastened to the assembly’s origin';
+        if (other === undefined) {
+          return m.type === 'fasten'
+            ? 'It is fastened to the assembly’s origin'
+            : 'Its mates to the assembly’s origin hold it';
+        }
         if (!seen.includes(other)) seen.push(other);
       }
     }
-    return 'It is held in place';
+    return HELD;
   }
 
   /** True when it ended a drag; a press that never moved is a click. */
@@ -677,13 +715,13 @@ export class AssemblySession {
   private endDrag(keep: boolean): boolean {
     const d = this.drag;
     this.drag = null;
-    if (!d?.on) return false;
+    if (!d?.motion) return false;
     this.patch({ dragging: false });
-    const poses = Object.fromEntries(
-      [...d.group.members].map((id) => [id, plus(d.frames.get(id) as Frame, d.by)]),
-    );
+    const { poses } = d;
+    if (!poses) return true;
     if (keep && this.edit([{ kind: 'placeInstances', assemblyId: this.id, poses }])) return true;
-    this.viewport?.placeInstances(d.leaves.map((l) => ({ path: l.path, placement: l.frame })));
+    const { frames } = this.solved;
+    this.show(Object.fromEntries([...frames].filter(([id]) => id in poses)));
     return true;
   }
 
@@ -764,41 +802,29 @@ export class AssemblySession {
     else if (of) void this.wb.openAssembly(of.assemblyId);
   }
 
-  /** Moves a component, and what is fastened to it, to this place along one axis. */
+  /** Moves a component to this place along one axis, with what has to go along. */
   moveTo(id: Id, axis: 0 | 1 | 2, value: number): void {
-    const at = this.solved.frames.get(id);
-    if (!at) return;
-    const by: Vec3 = [0, 0, 0];
-    by[axis] = value - at.origin[axis];
-    if (by[axis] !== 0) this.transform(id, (f) => plus(f, by));
+    this.place(this.solver.moveTo(this.id, id, axis, value), id);
   }
 
-  /** Turns a component, and what is fastened to it, about an axis through its own origin. */
+  /** Turns a component about an axis through its own origin, with what has to go along. */
   turn(id: Id, axis: 0 | 1 | 2, angle: number): void {
-    const about = this.solved.frames.get(id)?.origin;
-    if (!about) return;
-    const [c, s] = [Math.cos(angle), Math.sin(angle)];
-    const spin: Frame =
-      axis === 0
-        ? { origin: [0, 0, 0], x: [1, 0, 0], z: [0, -s, c] }
-        : axis === 1
-          ? { origin: [0, 0, 0], x: [c, 0, -s], z: [s, 0, c] }
-          : { origin: [0, 0, 0], x: [c, s, 0], z: [0, 0, 1] };
-    const back: Vec3 = [-about[0], -about[1], -about[2]];
-    this.transform(id, (f) => plus(composeFrames(spin, plus(f, back)), about));
+    this.place(this.solver.turn(this.id, id, axis, angle), id);
   }
 
-  private transform(id: Id, by: (f: Frame) => Frame): void {
-    const held = this.heldBy(id);
-    if (held !== null) return void this.wb.toast(held, 'info');
-    const group = this.solved.groupOf(id);
-    const poses: InstancePoses = {};
-    for (const m of group.members) {
-      const frame = this.solved.frames.get(m);
-      const next = frame && tidyFrame(by(frame));
-      if (next) poses[m] = next;
+  /** Moves what a mate leaves free to a value, once: nothing holds it there. */
+  drive(mateId: Id, key: 'distance' | 'angle', value: number): void {
+    this.place(this.solver.drive(this.id, mateId, key, value));
+  }
+
+  /** Stores where a typed value puts things, or says why it cannot be. */
+  private place(r: ReturnType<AssemblySolver['moveTo']>, id?: Id): void {
+    if (!r.ok) {
+      const held = id === undefined ? null : this.heldBy(id);
+      return void this.wb.toast(held ?? r.why.reason, 'info');
     }
-    this.edit([{ kind: 'placeInstances', assemblyId: this.id, poses }]);
+    if (Object.keys(r.value).length === 0) return;
+    this.edit([{ kind: 'placeInstances', assemblyId: this.id, poses: r.value }]);
   }
 
   // ------------------------------------------------------------------ insert
@@ -856,14 +882,15 @@ export class AssemblySession {
 
   // ------------------------------------------------------------------ mates
 
-  startTool(kind: 'insert' | 'fasten'): void {
+  startTool(kind: AssemblyStart): void {
     if (!this.editable) return;
-    if (kind === 'fasten' && (this.assembly?.instances.length ?? 0) === 0) {
+    if (kind !== 'insert' && (this.assembly?.instances.length ?? 0) === 0) {
       this.wb.toast('Insert a component first', 'info');
       return;
     }
     this.lastTool = kind;
-    const tool: AssemblyTool = kind === 'insert' ? { kind } : { kind, first: null };
+    const tool: AssemblyTool =
+      kind === 'insert' ? { kind } : { kind: 'mate', type: kind, first: null };
     this.patch({ tool, selected: [], mateId: null, hover: null });
     this.pushHighlights();
     if (kind === 'insert') this.wb.revealInspector(true);
@@ -879,7 +906,7 @@ export class AssemblySession {
   }
 
   lastToolLabel(): string {
-    return this.lastTool === 'insert' ? 'Insert' : 'Fasten';
+    return this.lastTool === 'insert' ? 'Insert' : mateLabel({ type: this.lastTool });
   }
 
   endTool(): void {
@@ -891,11 +918,7 @@ export class AssemblySession {
   /** What the tool wants next. */
   prompt(): string | null {
     const { tool } = this.view.get();
-    if (tool?.kind === 'fasten') {
-      return tool.first
-        ? `Pick where it goes: a face, edge or vertex of another component`
-        : 'Pick a face, edge or vertex of the component to move';
-    }
+    if (tool?.kind === 'mate') return PICKS[tool.type][tool.first ? 1 : 0];
     if (tool?.kind !== 'repick') return null;
     return `Pick a face, edge or vertex for ${this.mate(tool.mateId)?.name ?? 'the mate'}`;
   }
@@ -924,17 +947,17 @@ export class AssemblySession {
       if (mate && this.storeMate({ ...mate, [tool.side]: k })) this.endTool();
       return;
     }
-    if (tool?.kind !== 'fasten') return;
+    if (tool?.kind !== 'mate') return;
     if (!tool.first) {
-      this.patch({ tool: { kind: 'fasten', first: k } });
+      this.patch({ tool: { ...tool, first: k } });
       this.pushHighlights();
       return;
     }
-    this.fasten(tool.first, k);
+    this.addMate(tool.type, tool.first, k);
   }
 
   /** `a` goes to `b`, the way that turns it least; the mate's own values change that later. */
-  private fasten(a: MateConnector, b: MateConnector): void {
+  private addMate(type: MateType, a: MateConnector, b: MateConnector): void {
     const assembly = this.assembly;
     const [fa, fb] = [this.solver.connector(this.id, a), this.solver.connector(this.id, b)];
     if (!assembly || !fa.ok || !fb.ok) {
@@ -943,11 +966,11 @@ export class AssemblySession {
       return;
     }
     const flat = (k: MateConnector) => this.solver.geometry(this.id, k)?.kind === 'plane';
-    const { flip, turns } = easiestFit(fa.value, fb.value, flat(a) && flat(b));
+    const { flip, turns } = easiestFit(fa.value, fb.value, flat(a) && flat(b), type);
     const mate: Mate = {
       id: ulid(),
-      name: nextMateName(assembly, 'fasten'),
-      type: 'fasten',
+      name: nextMateName(assembly, type),
+      type,
       a,
       b,
       ...(flip ? { flip } : {}),
@@ -975,9 +998,38 @@ export class AssemblySession {
     this.edit([{ kind: 'updateMate', assemblyId: this.id, mate: { ...mate, name: text } }]);
   }
 
+  /**
+   * Another type between the same two sides. A value the new type does not hold goes away; a turn it
+   * does hold starts at the quarter turn that is nearest to where the components are.
+   */
+  setMateType(id: Id, type: MateType): void {
+    const { assembly } = this;
+    const mate = this.mate(id);
+    if (!assembly || !mate || mate.type === type) return;
+    const uses = mateUses(type);
+    const { flip, offset, ...rest } = mate;
+    const { angle: about } = this.solved.measure(id);
+    const turns = Math.round((about ?? 0) / (Math.PI / 2)) & 3;
+    const angle = offset?.angle ?? (turns > 0 ? `${turns * 90} deg` : undefined);
+    const held = {
+      ...(uses.distance && offset?.distance ? { distance: offset.distance } : {}),
+      ...(uses.angle && angle ? { angle } : {}),
+    };
+    // "Fasten 1" would be a lie; a name someone gave it stays.
+    const own = new RegExp(`^${mateLabel(mate)} \\d+$`).test(mate.name);
+    const next: Mate = {
+      ...rest,
+      type,
+      name: own ? nextMateName(assembly, type) : mate.name,
+      ...(uses.flip && flip ? { flip } : {}),
+      ...(Object.keys(held).length > 0 ? { offset: held } : {}),
+    };
+    this.storeMate(next, `Change ${mate.name} to ${mateLabel(next)}`);
+  }
+
   flipMate(id: Id): void {
     const mate = this.mate(id);
-    if (!mate) return;
+    if (!mate || !mateUses(mate.type).flip) return;
     const { flip, ...rest } = mate;
     this.storeMate(flip ? rest : { ...rest, flip: true }, `Flip ${mate.name}`);
   }
@@ -1020,7 +1072,7 @@ export class AssemblySession {
   runAction(id: string): void {
     const { selected, mateId } = this.view.get();
     const one = this.instance(selected[0]);
-    if (id === 'insert' || id === 'fasten') this.startTool(id);
+    if (id === 'insert' || id === 'fasten' || id === 'revolute') this.startTool(id);
     else if (id === 'delete') this.deleteSelected();
     else if (id === 'flip' && mateId) this.flipMate(mateId);
     else if (id === 'fix' && one) this.updateInstance(selected, { fixed: !one.fixed });
@@ -1031,8 +1083,8 @@ export class AssemblySession {
   /** Esc: the innermost thing in progress; false when there is none. */
   cancel(): boolean {
     const { tool, selected, mateId } = this.view.get();
-    if (this.drag?.on) this.endDrag(false);
-    else if (tool?.kind === 'fasten' && tool.first) this.startTool('fasten');
+    if (this.dragging) this.endDrag(false);
+    else if (tool?.kind === 'mate' && tool.first) this.startTool(tool.type);
     else if (tool) {
       this.endTool();
       if (tool.kind === 'insert') this.wb.restoreSheet();

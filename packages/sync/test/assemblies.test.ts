@@ -75,9 +75,10 @@ describe('merging assemblies', () => {
 
   it('a placement is one value: two moves conflict and are never mixed', () => {
     const turned = { origin: [10, 0, 0], z: [1, 0, 0], x: [0, 1, 0] } as ReturnType<typeof at>;
-    const ours = editInstance(base, I_PIN, { placement: at(10, 5, 0) });
-    const theirs = editInstance(base, I_PIN, { placement: turned });
-    const r = merge(base, ours, theirs);
+    const loose = edit(base, { kind: 'removeMates', mateIds: [M_ONE] });
+    const ours = editInstance(loose, I_PIN, { placement: at(10, 5, 0) });
+    const theirs = editInstance(loose, I_PIN, { placement: turned });
+    const r = merge(loose, ours, theirs);
     expect(r.conflicts.map((c) => c.path)).toEqual([
       `/assemblies/${ASM}/instances/${I_PIN}/placement`,
     ]);
@@ -86,6 +87,73 @@ describe('merging assemblies', () => {
     expect(conflictSummary(c)).toBe('Pin 1 in Gearbox position: at 10, 5, 0 mm vs at 10, 0, 0 mm');
     const taken = docMerger.resolve(r, [{ conflictId: c.id, take: 'theirs' }]);
     expect(asm(taken).instances[1]?.placement).toEqual(turned);
+  });
+
+  describe('two places for a component', () => {
+    const moved = (doc: WrenDoc, iid = I_PIN) =>
+      merge(
+        doc,
+        editInstance(doc, iid, { placement: at(1, 1, 1) }),
+        editInstance(doc, iid, { placement: at(2, 2, 2) }),
+      );
+    const paths = (r: MergeResult) => r.conflicts.map((c) => c.path.split('/').slice(3).join('/'));
+    const free = editInstance(base, I_BRACKET, { fixed: false });
+
+    it('are no conflict when it is fastened to something fixed, or to the origin', () => {
+      const [here, there] = [at(1, 1, 1), at(2, 2, 2)].map((placement) =>
+        editInstance(base, I_PIN, { placement }),
+      ) as [WrenDoc, WrenDoc];
+      // The same file on both devices, whichever of them merges.
+      expect(asm(clean(base, here, there).doc).instances[1]?.placement).toEqual(at(1, 1, 1));
+      // Through another one, and to the origin itself.
+      const shown = apply(base, {
+        kind: 'patch',
+        ops: [{ op: 'remove', path: '/assemblies/0/configurations' }],
+      });
+      const chain = editMate(shown, M_TWO, { b: { ref: { ...ref('F30:top'), path: [I_PIN] } } });
+      expect(paths(moved(chain, I_PIN2))).toEqual([]);
+      const origin = editMate(free, M_ONE, { b: { ref: ref('origin:XY') } });
+      expect(paths(moved(origin))).toEqual([]);
+      expect(paths(moved(origin, I_BRACKET))).toEqual([`instances/${I_BRACKET}/placement`]);
+    });
+
+    it('are one for the component the others hang on, and only for that', () => {
+      expect(paths(moved(free))).toEqual([]);
+      expect(paths(moved(free, I_BRACKET))).toEqual([`instances/${I_BRACKET}/placement`]);
+      // The fixed one itself goes where someone puts it.
+      expect(paths(moved(base, I_BRACKET))).toEqual([`instances/${I_BRACKET}/placement`]);
+    });
+
+    it('are one on a hinge, or when a configuration lets go of it', () => {
+      const place = [`instances/${I_PIN}/placement`];
+      expect(paths(moved(editMate(base, M_ONE, { type: 'revolute' })))).toEqual(place);
+      expect(paths(moved(editMate(base, M_ONE, { suppressed: true })))).toEqual(place);
+      const bare = apply(base, {
+        kind: 'patch',
+        ops: [
+          {
+            op: 'add',
+            path: '/assemblies/0/configurations/0/mates',
+            value: { [M_ONE]: { suppressed: true } },
+          },
+        ],
+      });
+      expect(paths(moved(bare))).toEqual(place);
+      expect(paths(moved(base, I_PIN2))).toEqual([`instances/${I_PIN2}/placement`]); // not in "Bare"
+    });
+
+    it('are one as long as the mate itself is still to be decided', () => {
+      const ours = editInstance(editMate(base, M_ONE, { name: 'Seat' }), I_PIN, {
+        placement: at(1, 1, 1),
+      });
+      const theirs = editInstance(edit(base, { kind: 'removeMates', mateIds: [M_ONE] }), I_PIN, {
+        placement: at(2, 2, 2),
+      });
+      expect(paths(merge(base, ours, theirs)).sort()).toEqual([
+        `instances/${I_PIN}/placement`,
+        `mates/${M_ONE}`,
+      ]);
+    });
   });
 
   it('a side of a mate is one value: the point belongs to its reference', () => {

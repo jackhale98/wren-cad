@@ -7,6 +7,7 @@ export {
   AssemblyOverview,
   type AssemblyOverviewProps,
   type Axis,
+  type FreeValue,
   InstanceInspector,
   type InstanceInspectorProps,
   InstancesInspector,

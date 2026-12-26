@@ -4072,3 +4072,47 @@ Connecting a repository took a fine-grained token made by hand: six steps on Git
   one reads the list again when it gets the focus. With the option on, GitHub would open a second Wren there.
 - **A sign-in that was declined is said in the panel.** The page has been reloaded by then, so no step is open that
   could show it; before, nothing appeared, for Dropbox and OneDrive too.
+
+## ADR-115: The other mates: solving, dragging, freedom (M6 6.4, 2026-12-26, lead)
+
+Fasten is worked out in closed form (ADR-112). A hinge or a slider leaves something free, and a chain of them can close.
+
+**Solving** (`packages/document/src/mates/`)
+- **Our own solver, in TypeScript, on the main thread**, from spike S1. No new dependency and no Wasm. It runs while a
+  value is typed and on every frame of a drag, and a round trip to a worker would cost more than it does.
+- **What is fastened together is one body; every other mate is a joint** between two. Joints that do not affect each
+  other are solved apart, by damped least squares over a sparse matrix.
+- **What holds already is not touched.** Within 1e-6 mm and 1e-8 rad of its stored place, a component keeps exactly the
+  stored numbers, so opening a file never changes it. A solution counts within 1e-4 mm and 1e-6 rad.
+- **As little movement as possible from where things are.** That decides between the two ways a linkage can fold. What is
+  joined to nothing fixed hangs on its first component in the tree, which stays.
+- **A joint that cannot hold is set aside, the newest first**, and says how far off it is and which joints it disagrees
+  with. The others hold. The search has a budget: with many conflicts in one very long loop, more joints may be set
+  aside than necessary, never fewer, and nothing is placed where a joint that is shown as met is not.
+- **A mate that adds nothing is information, not a warning.** Every flat linkage of hinges has some.
+- **Freedom is counted beside the present pose too** when something is implied: a crank at its dead centre looks held.
+
+**Dragging**
+- **The point under the pointer goes towards the line of sight**, not to a point in the plane of the screen. A pin that
+  slides towards the viewer lagged behind the pointer by a third in the default view. How deep the point lies still counts
+  a little, so that something seen from its end does not race away.
+- Every frame ends with all joints met. Out of reach, it stops at the nearest place.
+- A drag is one undoable `placeInstances`. Nothing else stores a position: a mate has no "current angle" of its own.
+
+**In the app**
+- **Fasten stays a button; the five that leave a motion share one**, with the one used last on it.
+- **What a mate holds and where it is are apart**: Placement has fields of the mate, Moves freely has where the
+  component is now. A value typed there moves it once. Holding it is another type. Limits come later (P2).
+- **Changing the type keeps the picks and the place.** What the new type does not hold is dropped; a fasten made from a
+  hinge takes the nearest quarter turn. A name nobody changed follows the type.
+- **What cannot be is refused with the reason**, at the pick, the typed value or the drag. Nothing half-solved is stored.
+
+**Merging** (`packages/sync/src/merge/assembly-merge.ts`)
+- **Two placements are no conflict when the mates decide it**: fastened, in all configurations, to something fixed, to
+  the origin or to a component before it in the tree. The merge has no geometry, so a component held by several joints is
+  still asked about. So is one whose mate is itself in conflict.
+- Of the two, the merge takes the one that is first as text, whichever side merges: both devices write the same file.
+
+**Measured** (this container, median, solve with freedom / a frame of a drag): 17 bodies with every type of mate 1.5 ms /
+0.5 ms; 500 separate levers 11 ms / 0.02 ms; a chain of 100 links 4 ms a frame. One chain of 500 links is over a frame: 18 to
+22 ms a frame, freedom 50 ms, once per edit.

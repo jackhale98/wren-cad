@@ -90,3 +90,31 @@ export const STAND: Assembly = {
   mates: [],
 };
 export const standDoc = (): WrenDoc => ({ ...assemblyPartsDoc(), assemblies: [STAND] });
+
+/** The pin already in its hole, where a cylindrical mate lets it turn and slide. */
+export const pistonDoc = (): WrenDoc => ({
+  ...assemblyPartsDoc(),
+  assemblies: [
+    {
+      ...STAND,
+      instances: STAND.instances.map((i) =>
+        i.id === INSTANCE.pin
+          ? { ...i, placement: { origin: [20, 20, 0], z: [0, 0, 1], x: [1, 0, 0] } }
+          : i,
+      ),
+      mates: [
+        {
+          id: fid('MCYL'),
+          name: 'Cylindrical 1',
+          type: 'cylindrical',
+          a: {
+            ref: { name: `F${fid('APCYL')}:face.side`, kind: 'face', path: [INSTANCE.pin] },
+          },
+          b: {
+            ref: { name: `F${fid('APHOLE')}:face.side`, kind: 'face', path: [INSTANCE.plate] },
+          },
+        },
+      ],
+    },
+  ],
+});

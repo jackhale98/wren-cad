@@ -1,3 +1,4 @@
+import type { MateType } from '@wren-cad/contracts';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
@@ -29,7 +30,14 @@ import {
   Waves,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
-import { ChamferIcon } from './icons';
+import {
+  BallIcon,
+  ChamferIcon,
+  CylindricalIcon,
+  PlanarIcon,
+  RevoluteIcon,
+  SliderIcon,
+} from './icons';
 
 export type ToolId =
   | 'sketch'
@@ -56,8 +64,8 @@ export type ToolId =
   | 'section'
   | AssemblyToolId;
 
-/** Tools of an open assembly (M6 6.3); `section` is in both sets. */
-export type AssemblyToolId = 'insert' | 'fasten';
+/** Tools of an open assembly (M6 6.3, 6.4); a mate's tool has the name of its type. */
+export type AssemblyToolId = 'insert' | MateType;
 
 export interface ToolDef {
   id: ToolId;
@@ -128,6 +136,7 @@ export type ToolGroupId =
   | 'reference'
   | 'inspect'
   | AssemblyToolId
+  | 'motion'
   | 'section';
 
 export interface ToolGroupDef {
@@ -171,11 +180,40 @@ export const toolGroups: readonly ToolGroupDef[] = [
 
 const section = tools.find((t) => t.id === 'section') as ToolDef;
 
-/** What the command bar offers in an assembly instead: each is a direct button. */
+/** The mates, by what they leave free: nothing first, any turn last. */
+export const mateTools: readonly (ToolDef & { id: MateType })[] = [
+  { id: 'fasten', label: 'Fasten', shortcut: 'F', Icon: Link2 },
+  { id: 'revolute', label: 'Revolute', shortcut: 'R', Icon: RevoluteIcon },
+  { id: 'slider', label: 'Slider', shortcut: 'S', Icon: SliderIcon },
+  { id: 'cylindrical', label: 'Cylindrical', shortcut: 'C', Icon: CylindricalIcon },
+  { id: 'planar', label: 'Planar', shortcut: 'P', Icon: PlanarIcon },
+  { id: 'ball', label: 'Ball', shortcut: 'B', Icon: BallIcon },
+];
+
+/** What the command bar offers in an assembly instead. */
 export const assemblyTools: readonly ToolDef[] = [
   { id: 'insert', label: 'Insert', shortcut: 'I', Icon: PackagePlus },
-  { id: 'fasten', label: 'Fasten', shortcut: 'F', Icon: Link2 },
+  ...mateTools,
   section,
+];
+
+const single = ({ id, label, Icon }: ToolDef): ToolGroupDef => ({
+  id: id as ToolGroupId,
+  label,
+  Icon,
+  tools: [id],
+});
+
+/** As `toolGroups`: the mates that leave a motion share a flyout. */
+const assemblyGroups: readonly ToolGroupDef[] = [
+  ...assemblyTools.slice(0, 2).map(single),
+  {
+    id: 'motion',
+    label: 'Motion',
+    Icon: RevoluteIcon,
+    tools: mateTools.slice(1).map((t) => t.id),
+  },
+  single(section),
 ];
 
 /** What is open decides which tools the bar and the palette show. */
@@ -186,16 +224,7 @@ export const toolSets: Record<
   { label: string; tools: readonly ToolDef[]; groups: readonly ToolGroupDef[] }
 > = {
   part: { label: 'Modeling tools', tools, groups: toolGroups },
-  assembly: {
-    label: 'Assembly tools',
-    tools: assemblyTools,
-    groups: assemblyTools.map(({ id, label, Icon }) => ({
-      id: id as ToolGroupId,
-      label,
-      Icon,
-      tools: [id],
-    })),
-  },
+  assembly: { label: 'Assembly tools', tools: assemblyTools, groups: assemblyGroups },
 };
 
 /** The group a tool lives in. */

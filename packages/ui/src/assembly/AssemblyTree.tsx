@@ -1,3 +1,4 @@
+import type { MateType } from '@wren-cad/contracts';
 import {
   Anchor,
   Ban,
@@ -7,8 +8,8 @@ import {
   Eye,
   EyeOff,
   FlipVertical2,
-  Link2,
   LoaderCircle,
+  Move,
   PackageOpen,
   Pencil,
   Trash2,
@@ -17,6 +18,8 @@ import {
 import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState } from 'react';
 import { type FloatingAnchor, Menu, type MenuItem } from '../components/floating';
 import { cn } from '../components/primitives';
+import type { ToolDef } from '../components/tools';
+import { mateLook } from './mateLook';
 
 export interface AssemblyTreeInstance {
   id: string;
@@ -27,6 +30,8 @@ export interface AssemblyTreeInstance {
   state: 'ok' | 'building' | 'attention';
   message?: string;
   fixed?: boolean;
+  /** Its mates leave it something: "Can turn about 1 axis". */
+  loose?: string;
   hidden?: boolean;
   suppressed?: boolean;
 }
@@ -34,6 +39,7 @@ export interface AssemblyTreeInstance {
 export interface AssemblyTreeMate {
   id: string;
   name: string;
+  type: MateType;
   /** "Bracket 1 · Pin 1". */
   between: string;
   state: 'ok' | 'attention';
@@ -164,12 +170,16 @@ export function AssemblyTree(props: AssemblyTreeProps) {
         ...(touch ? {} : { shortcut: 'F2' }),
         onSelect: () => setRenaming(m.id),
       },
-      {
-        id: 'flip',
-        label: 'Flip',
-        icon: <FlipVertical2 className="size-4" />,
-        onSelect: () => edit.onFlipMate(m.id),
-      },
+      ...(m.type === 'ball'
+        ? [] // it has no side
+        : [
+            {
+              id: 'flip',
+              label: 'Flip',
+              icon: <FlipVertical2 className="size-4" />,
+              onSelect: () => edit.onFlipMate(m.id),
+            },
+          ]),
       {
         id: 'suppressed',
         label: m.suppressed ? 'Unsuppress' : 'Suppress',
@@ -260,6 +270,7 @@ export function AssemblyTree(props: AssemblyTreeProps) {
               marks={
                 <>
                   {i.fixed ? <Mark icon={Anchor} label="Fixed in place" /> : null}
+                  {i.loose && !i.suppressed ? <Mark icon={Move} label={i.loose} /> : null}
                   {i.hidden ? <Mark icon={EyeOff} label="Hidden" /> : null}
                   {i.suppressed ? <Mark icon={Ban} label="Suppressed" /> : null}
                 </>
@@ -288,7 +299,7 @@ export function AssemblyTree(props: AssemblyTreeProps) {
                 id={m.id}
                 name={m.name}
                 detail={m.between}
-                icon={Link2}
+                icon={mateLook(m.type).Icon}
                 on={mateId === m.id}
                 hovered={false}
                 dim={m.suppressed === true}
@@ -364,7 +375,7 @@ function Row({
   id: string;
   name: string;
   detail: string | undefined;
-  icon: typeof Box;
+  icon: ToolDef['Icon'];
   on: boolean;
   hovered: boolean;
   dim: boolean;

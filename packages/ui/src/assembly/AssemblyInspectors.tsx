@@ -1,6 +1,8 @@
+import type { MateType } from '@wren-cad/contracts';
 import {
   Anchor,
   FlipVertical2,
+  Info,
   Link2,
   LoaderCircle,
   PackageOpen,
@@ -12,6 +14,8 @@ import { type ReactNode, useId, useState } from 'react';
 import { Field, fieldClass, Section, Switch } from '../components/controls';
 import { ExpressionInput, type ExpressionInputProps } from '../components/ExpressionInput';
 import { Button, cn } from '../components/primitives';
+import { mateTools } from '../components/tools';
+import { mateLook } from './mateLook';
 
 type Size = 'md' | 'touch';
 type Evaluate = (
@@ -32,7 +36,8 @@ function Header({ title, children }: { title: string; children?: ReactNode }) {
   );
 }
 
-function Note({ tone, children }: { tone: 'warning' | 'muted'; children: ReactNode }) {
+/** `muted`: something is being built; `info`: worth knowing, nothing to do. */
+function Note({ tone, children }: { tone: 'warning' | 'muted' | 'info'; children: ReactNode }) {
   return (
     <p
       role={tone === 'warning' ? 'alert' : 'status'}
@@ -44,6 +49,8 @@ function Note({ tone, children }: { tone: 'warning' | 'muted'; children: ReactNo
     >
       {tone === 'warning' ? (
         <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+      ) : tone === 'info' ? (
+        <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
       ) : (
         <LoaderCircle
           className="mt-0.5 size-4 shrink-0 animate-spin motion-reduce:animate-none"
@@ -61,6 +68,8 @@ export interface AssemblyOverviewProps {
   name: string;
   components: number;
   mates: number;
+  /** Independent ways it can still move; absent while that is not known. */
+  freedom?: number;
   /** Rows of the tree that need attention. */
   attention: number;
   /** The part being built now. */
@@ -81,6 +90,13 @@ export function AssemblyOverview(props: AssemblyOverviewProps) {
         <p className="tnum text-2xs text-fg-muted">
           {count(components, 'component')} · {count(mates, 'mate')}
         </p>
+        {props.freedom !== undefined && components > 0 ? (
+          <p className="tnum text-2xs text-fg-muted" data-testid="assembly-freedom">
+            {props.freedom === 0
+              ? 'Nothing can move'
+              : `${props.freedom} ${props.freedom === 1 ? 'degree' : 'degrees'} of freedom`}
+          </p>
+        ) : null}
       </Header>
       {building ? <Note tone="muted">Building {building}…</Note> : null}
       {attention > 0 ? (
@@ -128,6 +144,7 @@ export function AssemblyOverview(props: AssemblyOverviewProps) {
 export interface MateLink {
   id: string;
   name: string;
+  type: MateType;
   between: string;
   attention?: boolean;
 }
@@ -142,6 +159,8 @@ export interface InstanceInspectorProps {
   position: readonly [string, string, string];
   unit: string;
   fixed: boolean;
+  /** What its mates leave it: "Can turn about 1 axis". */
+  freedom?: string;
   /** The configurations of what it shows; absent when it has none. */
   configurations?: { options: readonly { id: string; name: string }[]; value: string | null };
   mates: readonly MateLink[];
@@ -217,6 +236,11 @@ export function InstanceInspector(props: InstanceInspectorProps) {
             <Anchor className="size-4" aria-hidden /> Fixed in place
           </p>
         ) : null}
+        {props.freedom ? (
+          <p className="text-ui leading-5 text-fg-muted" data-testid="instance-freedom">
+            {props.freedom}
+          </p>
+        ) : null}
         <fieldset
           className="m-0 grid min-w-0 grid-cols-3 gap-2 border-0 p-0"
           aria-describedby={edit?.held ? held : undefined}
@@ -254,30 +278,33 @@ export function InstanceInspector(props: InstanceInspectorProps) {
       {props.mates.length > 0 ? (
         <Section title="Mates">
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {props.mates.map((m) => (
-              <li key={m.id}>
-                <button
-                  type="button"
-                  onClick={() => props.onSelectMate(m.id)}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded-control bg-surface-2 px-2.5 py-1 text-left hover:bg-surface-3',
-                    size === 'touch' ? 'min-h-11' : 'min-h-9',
-                  )}
-                >
-                  {m.attention ? (
-                    <TriangleAlert className="size-4 shrink-0 text-warning-text" aria-hidden />
-                  ) : (
-                    <Link2 className="size-4 shrink-0 text-fg-muted" aria-hidden />
-                  )}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-ui leading-5">{m.name}</span>
-                    <span className="block truncate text-2xs leading-4 text-fg-muted">
-                      {m.between}
+            {props.mates.map((m) => {
+              const { Icon } = mateLook(m.type);
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => props.onSelectMate(m.id)}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-control bg-surface-2 px-2.5 py-1 text-left hover:bg-surface-3',
+                      size === 'touch' ? 'min-h-11' : 'min-h-9',
+                    )}
+                  >
+                    {m.attention ? (
+                      <TriangleAlert className="size-4 shrink-0 text-warning-text" aria-hidden />
+                    ) : (
+                      <Icon className="size-4 shrink-0 text-fg-muted" aria-hidden />
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-ui leading-5">{m.name}</span>
+                      <span className="block truncate text-2xs leading-4 text-fg-muted">
+                        {m.between}
+                      </span>
                     </span>
-                  </span>
-                </button>
-              </li>
-            ))}
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </Section>
       ) : null}
@@ -382,25 +409,37 @@ export function InstancesInspector({
 
 /* ------------------------------------------------------------------------- a mate */
 
+/** A value a mate leaves free, as text in the document's unit. */
+export type FreeValue = 'distance' | 'angle';
+
 export interface MateInspectorProps {
   name: string;
-  /** "Fasten". */
-  type: string;
+  type: MateType;
   suppressed: boolean;
   state: 'ok' | 'attention' | 'pending';
   message?: string;
+  /** Something worth knowing about a mate that holds: "Fasten 1 already holds all of this." */
+  note?: string;
   a: string;
   b: string;
-  flip: boolean;
-  distance: string;
-  angle: string;
+  /** What the type holds; a value it does not use is absent. */
+  flip?: boolean;
+  distance?: string;
+  angle?: string;
+  /** Where it is now on what the type leaves free. */
+  free?: Partial<Record<FreeValue, string>>;
+  /** What a bare length means in this document. */
+  unit: string;
   /** The side being picked again. */
   picking: 'a' | 'b' | null;
   evaluate: Evaluate;
   edit?: {
+    onType(type: MateType): void;
     onFlip(): void;
     onDistance(expr: string): void;
     onAngle(expr: string): void;
+    /** Moves the components there, once: nothing holds them there. */
+    onDrive(key: FreeValue, expr: string): void;
     onRepick(side: 'a' | 'b'): void;
     onSuppressed(on: boolean): void;
     onDelete(): void;
@@ -408,20 +447,48 @@ export interface MateInspectorProps {
   size?: Size;
 }
 
+const VALUES = [
+  { key: 'distance', label: 'Distance', free: 'Along the axis', unit: 'mm' },
+  { key: 'angle', label: 'Angle', free: 'About the axis', unit: 'deg' },
+] as const;
+
 export function MateInspector(props: MateInspectorProps) {
-  const { edit, size = 'md' } = props;
+  const { edit, free, size = 'md' } = props;
+  const held = VALUES.filter(({ key }) => props[key] !== undefined);
+  const moving = VALUES.filter(({ key }) => free?.[key] !== undefined);
+  const dimension = (key: FreeValue) => (key === 'angle' ? 'angle' : 'length');
   return (
     <div data-testid="mate-inspector" data-state={props.state}>
       <Header title={props.name}>
-        <p className="text-2xs text-fg-muted">
-          {props.type}
-          {props.suppressed ? ' · Suppressed' : ''}
-        </p>
+        {edit && !props.suppressed ? null : (
+          <p className="text-2xs text-fg-muted">
+            {mateLook(props.type).label}
+            {props.suppressed ? ' · Suppressed' : ''}
+          </p>
+        )}
       </Header>
       {props.state === 'attention' ? (
         <Note tone="warning">{props.message ?? 'This mate needs attention.'}</Note>
       ) : props.state === 'pending' && !props.suppressed ? (
         <Note tone="muted">Waiting for a part to be built…</Note>
+      ) : props.note ? (
+        <Note tone="info">{props.note}</Note>
+      ) : null}
+      {edit ? (
+        <Section title="Type">
+          <select
+            aria-label="Type"
+            value={props.type}
+            onChange={(e) => edit.onType(e.target.value as MateType)}
+            className={cn(fieldClass, size === 'touch' && 'h-11')}
+          >
+            {mateTools.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </Section>
       ) : null}
       <Section title="Between">
         {(['a', 'b'] as const).map((side) => (
@@ -443,45 +510,72 @@ export function MateInspector(props: MateInspectorProps) {
           </div>
         ))}
       </Section>
-      <Section title="Placement">
-        {(
-          [
-            { key: 'distance', label: 'Distance', unit: 'mm', set: edit?.onDistance },
-            { key: 'angle', label: 'Angle', unit: 'deg', set: edit?.onAngle },
-          ] as const
-        ).map(({ key, label, unit, set }) => (
-          <Field key={key} label={label}>
-            {set ? (
-              <ExpressionInput
-                label={label}
-                value={props[key]}
-                placeholder={`0 ${unit}`}
-                unitHint={unit}
-                allowEmpty
-                evaluate={(e) => props.evaluate(e, key === 'angle' ? 'angle' : 'length')}
-                onCommit={set}
+      {held.length > 0 || (edit && props.flip !== undefined) ? (
+        <Section title="Placement">
+          {held.map(({ key, label, unit }) => (
+            <Field key={key} label={label}>
+              {edit ? (
+                <ExpressionInput
+                  label={label}
+                  value={props[key] ?? ''}
+                  placeholder={`0 ${unit}`}
+                  unitHint={unit}
+                  allowEmpty
+                  evaluate={(e) => props.evaluate(e, dimension(key))}
+                  onCommit={key === 'angle' ? edit.onAngle : edit.onDistance}
+                  size={size}
+                  testId={`mate-${key}`}
+                />
+              ) : (
+                <span className="tnum text-ui">{props[key] || `0 ${unit}`}</span>
+              )}
+            </Field>
+          ))}
+          {edit && props.flip !== undefined ? (
+            <div>
+              <Button
+                variant="secondary"
                 size={size}
-                testId={`mate-${key}`}
-              />
-            ) : (
-              <span className="tnum text-ui">{props[key] || `0 ${unit}`}</span>
-            )}
-          </Field>
-        ))}
-        {edit ? (
-          <div>
-            <Button
-              variant="secondary"
-              size={size}
-              aria-pressed={props.flip}
-              icon={<FlipVertical2 className="size-4" />}
-              onClick={edit.onFlip}
-            >
-              Flip
-            </Button>
-          </div>
-        ) : null}
-      </Section>
+                aria-pressed={props.flip}
+                icon={<FlipVertical2 className="size-4" />}
+                onClick={edit.onFlip}
+              >
+                Flip
+              </Button>
+            </div>
+          ) : null}
+        </Section>
+      ) : null}
+      {moving.length > 0 ? (
+        <Section title="Moves freely">
+          {moving.map(({ key, free: label }) => {
+            const unit = key === 'angle' ? 'deg' : props.unit;
+            return (
+              <Field key={key} label={`${label} (${unit})`}>
+                {edit ? (
+                  <ExpressionInput
+                    label={label}
+                    value={free?.[key] ?? ''}
+                    evaluate={(e) => props.evaluate(e, dimension(key))}
+                    onCommit={(v) => edit.onDrive(key, v)}
+                    showValue={false}
+                    paramLinks="off"
+                    size={size}
+                    testId={`free-${key}`}
+                  />
+                ) : (
+                  <span className="tnum text-ui">{free?.[key]}</span>
+                )}
+              </Field>
+            );
+          })}
+          {edit ? (
+            <p className="text-2xs leading-4 text-fg-muted">
+              Where it is now. A value moves it there; dragging still moves it on.
+            </p>
+          ) : null}
+        </Section>
+      ) : null}
       {edit ? (
         <div className="flex gap-2 px-4 py-3">
           <Button variant="ghost" size={size} onClick={() => edit.onSuppressed(!props.suppressed)}>

@@ -284,6 +284,31 @@ describe('groups that nothing fixed holds', () => {
 });
 
 describe('dragging', () => {
+  it('with a line of sight, a part slides until it is under the pointer', () => {
+    const rail = () =>
+      new Model()
+        .part('rail', IDENTITY_FRAME, true)
+        .part('cart', at([0, 0, 0]))
+        .joint('on', 'slider', 'cart', 'rail', along([0, 0, 0], Z))
+        .system()
+        .solve();
+    const z = (by: Vec3, sight?: Vec3) => {
+      const s = rail();
+      s.drag(1, [5, 0, 0], [5 + by[0], by[1], by[2]], sight);
+      holds(s);
+      return s.frame(1).origin[2];
+    };
+    // Seen from 30° above, 10 mm up in the plane of the screen.
+    const [c, h] = [Math.sqrt(0.75), 0.5];
+    const up: Vec3 = [-10 * h, 0, 10 * c];
+    expect(z(up)).toBeCloseTo(10 * c, 4); // the nearest point falls short on the screen
+    expect(z(up, [-c, 0, -h])).toBeCloseTo(10 / c, 1);
+    // Seen from its end, nothing on the screen moves it: it does not race away either.
+    expect(z([10, 0, 0], [0, 0, -1])).toBeCloseTo(0, 4);
+    const steep: Vec3 = [-0.05, 0, -Math.sqrt(1 - 0.05 ** 2)];
+    expect(Math.abs(z([-10, 0, 0.5], steep))).toBeLessThan(60);
+  });
+
   it('slides a part on a face without turning it, wherever it is held', () => {
     const m = new Model()
       .part('table', IDENTITY_FRAME, true)

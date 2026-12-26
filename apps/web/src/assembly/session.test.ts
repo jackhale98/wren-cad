@@ -28,6 +28,13 @@ async function three() {
   await b.s.whenSettled();
   b.s.endTool();
 }
+/** Lid 1's edge, which is along x, on the one of Cube 1: a hinge. */
+function hinge() {
+  b.s.startTool('revolute');
+  b.s.choose(b.edge('Lid 1'), false);
+  b.s.choose(b.edge('Cube 1'), false);
+  return mates()[0]?.id ?? '';
+}
 /** Lid 1's bottom on Cube 1's top. */
 function fasten() {
   b.s.startTool('fasten');
@@ -147,7 +154,7 @@ describe('fastening', () => {
     expect(toast()).toBe('Pick something on another component');
     expect(b.s.view.get().tool).toMatchObject({ first: { ref: { name: 'bottom' } } });
     expect(b.wb.cancel()).toBe(true); // Esc: the first pick, then the tool
-    expect(b.s.view.get().tool).toEqual({ kind: 'fasten', first: null });
+    expect(b.s.view.get().tool).toEqual({ kind: 'mate', type: 'fasten', first: null });
     b.wb.cancel();
     expect(b.s.view.get().tool).toBeNull();
   });
@@ -198,6 +205,106 @@ describe('fastening', () => {
     b.s.deleteSelected();
     expect(mates()).toEqual([]);
     expect(b.at('Lid 1')).toEqual([0, 0, 10]);
+  });
+});
+
+describe('mates that leave a motion', () => {
+  it('a hinge: what was picked first goes there, and can still turn', async () => {
+    await three();
+    const id = hinge();
+    expect(mates()).toMatchObject([{ name: 'Revolute 1', type: 'revolute' }]);
+    expect(b.at('Lid 1')).toEqual([0, 0, 0]);
+    const lid = b.id('Lid 1');
+    expect(b.s.solved.freedomOf(lid)).toEqual({ turns: 1, slides: 0, floating: false });
+    expect(b.s.heldBy(lid)).toBeNull();
+    // A value moves it there, as one step, and is not something the mate holds.
+    b.s.drive(id, 'angle', Math.PI / 2);
+    expect(b.s.instance(lid)?.placement.z[1]).toBeCloseTo(-1, 9);
+    expect(mates()[0]).not.toHaveProperty('offset');
+    expect(b.s.solved.measure(id).angle).toBeCloseTo(Math.PI / 2, 9);
+    b.wb.undo();
+    expect(b.s.solved.measure(id).angle).toBeCloseTo(0, 9);
+  });
+
+  it('a drag turns it, and leaves it where it was let go', async () => {
+    await three();
+    const id = hinge();
+    const lid = b.id('Lid 1');
+    // Held at (5, 10, 0), seen from the end of the x axis: up on the screen is z.
+    b.view.pick.mockReturnValue([{ ...b.hit('Lid 1', 'back'), point: [5, 10, 0] }]);
+    b.view.getCameraState.mockReturnValue({ position: [100, 0, 0], target: [0, 0, 0] });
+    const steps = b.labels().length;
+    b.s.press(pointer(0, 0));
+    b.s.move(pointer(-10, -10));
+    expect(b.s.dragging).toBe(true);
+    expect(b.view.placeInstances.mock.lastCall?.[0]).toHaveLength(1);
+    b.s.release(pointer(-10, -10));
+    expect(b.labels()).toHaveLength(steps + 1);
+    expect(b.s.solved.measure(id).angle).toBeCloseTo(Math.PI / 2, 3);
+    expect(b.s.solved.frames.get(lid)).toBe(b.s.instance(lid)?.placement);
+  });
+
+  it('what the mates do not allow is refused with a reason, and nothing moves', async () => {
+    await three();
+    hinge();
+    const steps = b.labels().length;
+    b.s.moveTo(b.id('Lid 1'), 0, 5);
+    expect(toast()).toBe('The mates don’t let it go there');
+    expect(b.labels()).toHaveLength(steps);
+    b.s.startTool('planar');
+    b.s.choose(b.hit('Lid 1', 'left'), false);
+    b.s.choose(b.hit('Cube 1', 'right'), false);
+    expect(mates()).toHaveLength(1);
+    expect(toast()).toBe('The other mates don’t let its two sides meet');
+  });
+
+  it('changing the type keeps the place, the picks and what the new type can hold', async () => {
+    await three();
+    fasten();
+    const id = mates()[0]?.id ?? '';
+    b.s.setOffset(id, 'distance', '5 mm');
+    b.s.setMateType(id, 'planar');
+    expect(mates()[0]).toMatchObject({
+      name: 'Planar 1',
+      type: 'planar',
+      flip: true,
+      offset: { distance: '5 mm' },
+    });
+    expect(b.labels().at(-1)).toBe('Change Fasten 1 to Planar');
+    expect(b.at('Lid 1')).toEqual([0, 0, 15]);
+    b.s.drive(id, 'angle', (100 * Math.PI) / 180);
+    b.s.renameMate(id, 'Table');
+    b.s.setMateType(id, 'ball');
+    expect(mates()[0]).not.toHaveProperty('flip');
+    expect(mates()[0]).not.toHaveProperty('offset');
+    b.s.flipMate(id);
+    expect(mates()[0]).not.toHaveProperty('flip');
+    expect(mates()[0]?.name).toBe('Table');
+  });
+
+  it('back to one that holds the turn, it takes the nearest quarter', async () => {
+    await three();
+    const id = hinge();
+    b.s.drive(id, 'angle', (100 * Math.PI) / 180);
+    b.s.setMateType(id, 'fasten');
+    expect(mates()[0]).toMatchObject({ name: 'Fasten 1', offset: { angle: '90 deg' } });
+    expect(b.s.instance(b.id('Lid 1'))?.placement.z[1]).toBeCloseTo(-1, 9);
+  });
+
+  it('R starts it again, Esc takes back the first pick and then the tool', async () => {
+    await three();
+    b.s.startTool('ball');
+    expect(b.s.prompt()).toBe(
+      'Pick the ball, round edge or vertex that the component swivels about',
+    );
+    expect(b.s.lastToolLabel()).toBe('Ball');
+    b.s.choose(b.edge('Lid 1'), false);
+    expect(b.s.prompt()).toBe('Pick the point it swivels on');
+    b.wb.cancel();
+    expect(b.s.view.get().tool).toEqual({ kind: 'mate', type: 'ball', first: null });
+    b.wb.cancel();
+    b.s.repeat();
+    expect(b.s.view.get().tool).toMatchObject({ type: 'ball' });
   });
 });
 

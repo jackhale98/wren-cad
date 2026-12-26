@@ -533,20 +533,38 @@ project's parameters, so one value can drive two parts.
 ### Assemblies (preview)
 
 An assembly shows several parts together, each as often as you need it. Turn on **Preview: assemblies** in
-Settings first. This is an early version: components can be fastened to each other, but not hinged or slid
-yet, and an assembly has no drawings, mass or export.
+Settings first. This is an early version: an assembly has no drawings, mass, parts list or export yet.
 
 - **New assembly** is in the list above the feature tree, below the parts. The assembly takes the place of
   the open part on screen. The same list leads back to a part.
 - **Insert** (I) lists the project's parts and its other assemblies. Every press adds one. The first
   component is fixed in place; the next ones appear beside it.
 - **Move.** Drag a component, or select it and type its position in the inspector. **Turn by** turns it
-  about X, Y or Z. On a touch screen, tap a component first, then drag it. Something that is fixed, or
-  fastened to something fixed, stays, and a message says what holds it.
+  about X, Y or Z. On a touch screen, tap a component first, then drag it. What its mates hold, stays, and a
+  message says what holds it.
 - **Fasten** (F) takes two picks: a face, edge or vertex of the component to move, then the place it goes
   to on another component, or the assembly's origin. For a pin in a hole, pick the side of the pin, then the
   edge of the hole. In the mate's panel, **Flip** turns the component over, and **Distance** and **Angle** set it
   off. They take expressions and parameters.
+- **The other mates** leave a motion. They work the same way, with two picks:
+
+  | Mate | Key | What it leaves free | Pick |
+  | --- | --- | --- | --- |
+  | **Revolute** | R | turning about an axis, like a hinge | a hole, a shaft or an edge on both |
+  | **Slider** | S | sliding along an axis | a hole, a shaft or an edge on both |
+  | **Cylindrical** | C | turning about an axis and sliding along it, like a pin in a hole | a hole or shaft on both |
+  | **Planar** | P | sliding on a face and turning on it | a flat face on both |
+  | **Ball** | B | swivelling about a point | a ball, a round edge or a vertex on both |
+
+- **Drag a component** to move it the way its mates allow. What hangs together moves together: pull the
+  slider of a crank and the crank turns. The drag is one undo step.
+- **Moves freely** in a mate's panel shows where the component is on what the mate leaves free. Type a value
+  to put it there exactly. It is not held there: dragging moves it on. To hold it, choose another **Type**.
+- **What can still move** is in the inspector: "Can turn about 1 axis" for a component, the number of degrees
+  of freedom for the whole assembly when nothing is selected. A small cross of arrows marks a component in the
+  tree that can move.
+- **When mates disagree**, the newest one is marked and says how far off it is and which mates it disagrees
+  with. Nothing moves to a wrong place. A mate that adds nothing to the others says so; that is no error.
 - **The tree** lists components and mates. Right-click a row, or press its **…** button, to rename, hide,
   suppress, fix or delete it, or to open the part it shows.
 - **Edit a part** and its assemblies follow. When a mate loses the face or edge it was on, its row says so:

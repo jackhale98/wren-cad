@@ -6,6 +6,7 @@
 import {
   type RadialEditorCommand,
   type RadialItem,
+  RevoluteIcon,
   sketchCurveTools,
   sketchTools,
   tools,
@@ -63,6 +64,7 @@ const EXTRA: Record<string, { label: string; icon: ReactNode }> = {
     icon: <PackagePlus className={ic} aria-hidden />,
   },
   'assembly:fasten': { label: 'Fasten', icon: <Link2 className={ic} aria-hidden /> },
+  'assembly:revolute': { label: 'Revolute', icon: <RevoluteIcon className={ic} aria-hidden /> },
   'assembly:fix': { label: 'Fix or free', icon: <Anchor className={ic} aria-hidden /> },
   'assembly:hide': { label: 'Hide', icon: <EyeOff className={ic} aria-hidden /> },
   'assembly:open': { label: 'Open', icon: <PackageOpen className={ic} aria-hidden /> },

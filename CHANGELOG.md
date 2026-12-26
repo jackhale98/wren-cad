@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Assemblies: all six mates** (preview, ADR-115). Beside **Fasten** there are **Revolute** (R), **Slider** (S), **Cylindrical** (C), **Planar** (P) and **Ball** (B), each with two picks.
+  - **Dragging moves a component the way its mates allow**, and what hangs together moves together. It stays under the pointer from any direction you look.
+  - **What can still move is shown**: in words for a component, as degrees of freedom for the assembly, and with a mark in the tree.
+  - **Moves freely** in a mate's panel shows where the component is, and a typed value puts it there exactly. **Type** changes one mate into another.
+  - **Mates that disagree** say how far off they are and with which other mate. A mate that adds nothing says so.
+  - **Merging versions** no longer asks about the position of a component that its mates hold in place anyway.
 - **Sign in to GitHub** (owner, ADR-114). **Connections → Add connection → GitHub** signs you in on GitHub's own page, and you choose there which repositories Wren may use. No access token to make. Then pick a repository from a list: Wren opens the project in it, or adds the open one beside the files that are there. It has to be set up once for the site (docs/SYNC_SETUP.md §5); until then GitHub takes an access token as before.
 - **A sign-in that was declined or failed is now said** in the Connections panel, for Dropbox and OneDrive too. Signing in from a new, untouched part no longer comes back with "That document is no longer in the library".
 - **Look straight at a face** (owner, ADR-113). **Normal to** in the right-click ring of a flat face, the **8** key and the command palette turn the view to it. It also works while a tool is picking, in an assembly, and in a sketch, where it goes back to the sketch plane.

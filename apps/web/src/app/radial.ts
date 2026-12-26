@@ -96,14 +96,22 @@ export function modelRadialIds(
 
 /**
  * An open assembly (M6 6.3), by what is selected in it. `assembly:*` go to its session. `flat`: the
- * ring was opened on a flat face.
+ * ring was opened on a flat face. The other mates are in the bar, the palette and on their keys.
  */
 export function assemblyRadialIds(
   sel: 'nothing' | 'mate' | 'component' | 'components',
   flat = false,
 ): string[] {
   if (sel === 'nothing')
-    return ['assembly:insert', 'assembly:fasten', 'section', 'fit', 'iso', 'undo', 'redo'];
+    return [
+      'assembly:insert',
+      'assembly:fasten',
+      'assembly:revolute',
+      'section',
+      'fit',
+      'undo',
+      'redo',
+    ];
   if (sel === 'mate') return ['assembly:flip', 'assembly:delete', 'fit', 'undo'];
   return [
     'assembly:fasten',

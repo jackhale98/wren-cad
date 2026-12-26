@@ -110,6 +110,8 @@ export interface AssemblyBench {
   id(name: string): Id;
   /** A pick on a face of a component. */
   hit(name: string, face: Face): PickHit;
+  /** On its one edge: along x, from its origin. */
+  edge(name: string): PickHit;
   labels(): (string | undefined)[];
 }
 
@@ -134,20 +136,22 @@ export async function assemblyBench(): Promise<AssemblyBench> {
     if (!found) throw new Error(`No component “${name}”`);
     return found.id;
   };
+  const pick = (name: string, kind: 'face' | 'edge', index: number): PickHit => ({
+    kind,
+    bodyId: 'cube',
+    index,
+    path: [id(name)],
+    point: [0, 0, 0],
+    distancePx: 0,
+  });
   return {
     wb,
     s,
     view,
     id,
     at: (name) => s.solved.frames.get(id(name))?.origin,
-    hit: (name, face) => ({
-      kind: 'face',
-      bodyId: 'cube',
-      index: FACES.indexOf(face),
-      path: [id(name)],
-      point: [0, 0, 0],
-      distancePx: 0,
-    }),
+    hit: (name, face) => pick(name, 'face', FACES.indexOf(face)),
+    edge: (name) => pick(name, 'edge', 0),
     labels: () => wb.store.history().past.map((x) => x.label),
   };
 }

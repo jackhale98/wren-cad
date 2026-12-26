@@ -15,7 +15,8 @@ This file is the single state file: update it at every merge; a new session star
   **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need;
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
-  Next: 6.4, the other mates, from the prototype in `spikes/mates/`.
+  On the session branch: **6.4** (ADR-115): all six mates, freedom, dragging through it, and the merge of
+  placements that mates determine. Next: 6.5, mass, parts list and exploded views.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
@@ -70,8 +71,8 @@ This file is the single state file: update it at every merge; a new session star
   - Spike S1 merged: a purpose-built TypeScript rigid-body solver is recommended
     (`docs/spikes/mate-solver.md`, prototype in `spikes/mates/`, 33 tests). Both thresholds pass
     with a wide margin (25 parts: 1.2 ms from scratch, 0.2 ms per drag frame; re-run by the
-    lead). libslvs solves points, not bodies, and planegcs is 2D. Limits for 6.4 are in
-    `docs/m6-design.md` §5.
+    lead). libslvs solves points, not bodies, and planegcs is 2D. Built in 6.4
+    (ADR-115).
   - 2d, feature half, merged: `FEATURE_DEFS` in `packages/document`. A new feature kind still
     touches 19 files, but 9 fail typecheck if forgotten (was 4); CONTRIBUTING.md, "Adding a
     feature kind". ui keeps its own label tables (pinned to the table by a web test).
@@ -313,7 +314,8 @@ first failure (`fail-fast: true`), so a local run is the quickest way to see eve
 - 6.3 Insert, move, fasten; assembly tree. **Done** (ADR-112). Left for later: the drag of an assembly with
   hundreds of components is not measured in the app (6.8), the phone's tree does not name the open assembly,
   and Firefox and WebKit have only the Soak run.
-- 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF.
+- 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF. **Done**
+  (ADR-115). Left out: limits of a motion (P2), arrows that show the free directions in the view.
 - 6.5 Mass and centre of mass, BOM, exploded views.
 - 6.6 Assembly drawings (balloons, BOM table).
 - 6.7 Assembly STEP export and import with per-part PMI (the façade's XCAF builder takes a

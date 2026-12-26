@@ -29,7 +29,7 @@ export {
   type MenuItem,
   type MenuProps,
 } from './components/floating';
-export { ChamferIcon } from './components/icons';
+export { ChamferIcon, RevoluteIcon } from './components/icons';
 export { PromptChip, type PromptChipProps } from './components/PromptChip';
 export {
   type ParamLinks,
@@ -68,8 +68,10 @@ export {
 } from './components/StatusChip';
 export { ToolRail, type ToolRailProps } from './components/ToolRail';
 export {
+  type AssemblyToolId,
   assemblyTools,
   groupOf,
+  mateTools,
   type ToolDef,
   type ToolGroupDef,
   type ToolGroupId,

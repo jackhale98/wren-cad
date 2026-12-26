@@ -82,8 +82,12 @@ export interface InstanceFreedom {
 export interface AssemblyMotion {
   /** What may move with it, itself included. */
   readonly moves: ReadonlySet<Id>;
-  /** Where all of that is when the point that is held goes to `target`, as far as the mates let it. */
-  to(target: Vec3): InstancePoses;
+  /**
+   * Where all of that is when the point that is held goes to `target`, as far as the mates let it.
+   * With `sight`, the direction someone looks along, anywhere on that line through `target` will do:
+   * what slides towards the eye stays under the pointer.
+   */
+  to(target: Vec3, sight?: Vec3): InstancePoses;
 }
 
 /** Instances that hold each other in place. */
@@ -715,8 +719,8 @@ class Solution implements SolvedAssembly {
     );
     return {
       moves,
-      to: (target) => {
-        system.drag(g.body, held, target);
+      to: (target, sight) => {
+        system.drag(g.body, held, target, sight);
         const poses: InstancePoses = {};
         for (const [id, f] of this.framesAt(system.bodies.map((b) => b.frame))) {
           if (moves.has(id)) poses[id] = f;

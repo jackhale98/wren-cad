@@ -144,34 +144,20 @@ The open question here (all entities, or only those in use) was settled by measu
 8 kB per NIST model. A part without a current record is built once, in the background, when an
 assembly that shows it opens (6.3, `AssemblyShapes`).
 
-## 5. Solving (`modeling.ts`, worker API)
+## 5. Solving
 
-**Fasten is built (6.3):** `AssemblySolver` in `packages/document/src/assembly-solve.ts` places fastened components in
-closed form, on the main thread (no iteration, no Wasm). What follows is the draft for the other mates (6.4).
+**Built (6.3, 6.4):** `AssemblySolver` in `packages/document/src/assembly-solve.ts`, on `packages/document/src/mates/`.
+Pure TypeScript and synchronous on the main thread: no Wasm, no worker, and the work of one call is bounded. The design,
+its limits and the measurements are in ADR-115; what each mate holds is in `docs/FILE_FORMAT.md` §4.5.
 
-```ts
-export interface AssemblySolveResult {
-  /** Solved transform per instance path, as a Frame in the assembly's frame. */
-  transforms: Record<string, Frame>;
-  /** Remaining degrees of freedom of the whole assembly and per instance. */
-  dof: { total: number; instances: Record<Id, number> };
-  mates: Record<Id, { status: 'ok' | 'redundant' | 'conflict' | 'unresolved'; with?: Id[]; reason?: string }>;
-}
+`AssemblySolver.solve(id)` gives a `SolvedAssembly`: the frame of every instance, the state of every mate (`ok`,
+`pending`, `attention` with the reason, how far off it is and the mates it disagrees with), what every instance can still
+do (turns and slides apart), which mates add nothing, and where a mate is on what it leaves free. `motion` is a drag;
+`moveTo`, `turn` and `drive` put something at a typed value or refuse.
 
-/** What an operation needs (rule 6); the same declaration drives the phone's lazy kernel. */
-export type Needs = 'nothing' | 'kernel' | 'resolvedParts';
-```
-
-The solver does not use the kernel, so it can run in its own small worker (the main thread never
-touches Wasm, and never blocks on a solve either). From S1: the result also carries, per
-instance, rotational and translational DOF separately, and per mate the position and angle
-error, the count of redundant equations and the mates involved; a drag step is its own call that
-re-solves only the dragged component. Measured (Node, 2.3 GHz Xeon, median): 25 parts from
-scratch 1.2 ms, a drag frame 0.2 ms; 501 instances from scratch 10 ms. Known limits to fix in
-6.4: the DOF analysis is dense (a single 100-body loop takes about 0.5 s; needs a sparse or
-spanning-tree analysis), a 500-body single chain drags at 14 ms median, tolerances need a
-per-body scale, and a planar loop of revolutes always reports three redundant equations, which
-is information, not a warning.
+What the draft of this section had and the code does not: transforms per instance path (a sub-assembly is rigid in
+its parent, so its own instances follow it), a worker of its own (the biggest assemblies measured need a few milliseconds),
+and `Needs`.
 
 ## 6. Annotations, drawings, configurations
 
@@ -218,10 +204,11 @@ Canonical JSON as every other file; `instances` in tree order, `mates` and `anno
 by id. Merge is keyed by id at every level, so adding an instance on one branch and a mate on
 another merges cleanly.
 
-**Open for 6.4:** a mate edit writes the solved poses of every instance it moved. Two devices that each edit
-a mate in one chain then conflict on placements nobody set by hand. Once the solver runs after a merge, a
-placement that mates determine completely can take either side and be solved again; one with a free degree
-of freedom must still conflict, because the user chose it.
+**Placements that mates determine (6.4):** a mate edit writes the solved poses of every instance it moved, so two
+devices that each edit a mate in one chain store two placements nobody chose. The merge has no geometry. It therefore
+decides only what follows from the mates alone: a component fastened to something fixed, to the origin, or to a component
+before it in the tree, takes either placement, the same one on both devices. Everything else, a component on a
+hinge for one, is still a conflict (ADR-115).
 
 ## 9. Owner decisions (2026-11-23)
 

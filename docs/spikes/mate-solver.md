@@ -4,6 +4,8 @@ Date: 2026-11-23 · NEXT.md Phase 2 (S1), Phase 3 slice 6.4 · PLAN §2.3, M6 ("
 default") · Code: [`spikes/mates/`](../../spikes/mates) (outside the pnpm workspace, not run by
 `pnpm test`, no dependencies)
 
+**Built in 6.4** (2026-12-26): `packages/document/src/mates/`, ADR-115. This page is the record of the spike.
+
 ## Headline
 
 **Recommendation: candidate A, a purpose-built rigid-body solver in TypeScript.** The prototype

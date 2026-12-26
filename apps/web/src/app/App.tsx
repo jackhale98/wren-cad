@@ -2,6 +2,8 @@ import type { Feature, Id, TouchViewport } from '@wren-cad/contracts';
 import { exportFileNames, ulid } from '@wren-cad/document';
 import {
   AppShell,
+  type AssemblyToolId,
+  assemblyTools,
   type ExportTarget,
   type PaletteCommand,
   readNestSketches,
@@ -96,7 +98,7 @@ const joinNames = (names: string[]): string =>
 
 /** Every tool of the command bar and rail (M3: all of them work). */
 const ENABLED_TOOLS: readonly ToolId[] = shellTools.map((t) => t.id);
-const ASSEMBLY_TOOLS: readonly ToolId[] = ['insert', 'fasten', 'section'];
+const ASSEMBLY_TOOLS: readonly ToolId[] = assemblyTools.map((t) => t.id);
 const NO_ASSEMBLY_EXPORT = 'Not for assemblies yet. Open a part to export it.';
 const UNEXPORTED: Partial<Record<ExportTarget, string>> = {
   step: NO_ASSEMBLY_EXPORT,
@@ -127,7 +129,10 @@ export function App({ wb }: { wb: Workbench }) {
   const { assembly } = wb;
   const assemblyTool = useSyncExternalStore(
     useCallback((cb) => assembly?.view.subscribe(cb) ?? (() => {}), [assembly]),
-    () => assembly?.view.get().tool?.kind ?? null,
+    () => {
+      const tool = assembly?.view.get().tool ?? null;
+      return tool?.kind === 'mate' ? tool.type : (tool?.kind ?? null);
+    },
   );
   const withAssemblies = useObservable(wb.previewAssemblies) || doc.assemblies.length > 0;
   const [updateReady, setUpdateReady] = useState(false);
@@ -394,7 +399,7 @@ export function App({ wb }: { wb: Workbench }) {
         ? 'measure'
         : ui.section.open
           ? 'section'
-          : assemblyTool === 'insert' || assemblyTool === 'fasten'
+          : assemblyTool !== null && assemblyTool !== 'repick'
             ? assemblyTool
             : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
   // The next tap belongs in the view: a panel over it (phone, narrow tablet) steps aside.
@@ -403,8 +408,7 @@ export function App({ wb }: { wb: Workbench }) {
     ui.picking !== null ||
     ui.pushPull !== null ||
     ui.section.picking ||
-    assemblyTool === 'fasten' ||
-    assemblyTool === 'repick';
+    (assemblyTool !== null && assemblyTool !== 'insert');
   // A mode starting (section, measure) frames the model in the area the sheet leaves free.
   const modeOn = ui.section.enabled || ui.measure?.active === true;
   useEffect(() => {
@@ -575,7 +579,7 @@ export function App({ wb }: { wb: Workbench }) {
           onTool={(tool) => {
             if (ui.sketch) return;
             if (activeTool === tool && tool !== 'section') wb.cancel();
-            else if (tool === 'insert' || tool === 'fasten') assembly?.startTool(tool);
+            else if (assembly && tool !== 'section') assembly.startTool(tool as AssemblyToolId);
             else if (tool === 'sketch') wb.sketchTool();
             else void wb.runTool(tool);
           }}

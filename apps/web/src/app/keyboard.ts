@@ -10,6 +10,7 @@ import {
   type SketchToolId,
   sortCandidates,
 } from '@wren-cad/ui';
+import type { AssemblyStart } from '../assembly/session';
 import type { FeatureTool, ModelTool } from '../features/factories';
 import { hitKey } from '../selection/pick';
 import { selectedFaceOwner } from './face-owner';
@@ -139,7 +140,7 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
   if (sketching) return; // the sketch toolbar owns the sketch tool keys
   if (cmd.id.startsWith('assembly:')) {
     e.preventDefault();
-    wb.assembly?.startTool(cmd.id.slice('assembly:'.length) as 'insert' | 'fasten');
+    wb.assembly?.startTool(cmd.id.slice('assembly:'.length) as AssemblyStart);
   } else if (cmd.id.startsWith('tool:')) {
     e.preventDefault();
     const tool = cmd.id.slice('tool:'.length) as ModelTool | FeatureTool;

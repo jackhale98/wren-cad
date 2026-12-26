@@ -1,7 +1,15 @@
 /** What the assembly's panels show, from the document and the session (no React). */
 
 import type { Assembly, Id, Mate, WrenDoc } from '@wren-cad/contracts';
-import { assemblyContains, instanceSource, lengthFactor, mateInstances } from '@wren-cad/document';
+import {
+  assemblyContains,
+  type InstanceFreedom,
+  instanceSource,
+  lengthFactor,
+  type MateResult,
+  mateInstances,
+  mateUses,
+} from '@wren-cad/document';
 import type {
   AssemblyTreeInstance,
   AssemblyTreeMate,
@@ -10,20 +18,31 @@ import type {
 } from '@wren-cad/ui/assembly';
 import type { AssemblySession } from './session';
 
-const MATE_LABEL: Record<Mate['type'], string> = {
-  fasten: 'Fasten',
-  revolute: 'Revolute',
-  slider: 'Slider',
-  cylindrical: 'Cylindrical',
-  planar: 'Planar',
-  ball: 'Ball',
-};
-export const mateLabel = (m: Pick<Mate, 'type'>): string => MATE_LABEL[m.type];
-
 /** What a position field shows: a bare number, which means `unit` in this document. */
 export function lengthText(mm: number, unit: WrenDoc['units']['length']): string {
   const places = unit === 'mm' ? 1e4 : 1e5;
   return String(Math.round((mm / lengthFactor(unit)) * places) / places || 0);
+}
+
+/** Radians as what an angle field shows: degrees, a bare number. */
+export const angleText = (rad: number): string =>
+  String(Math.round(((rad * 180) / Math.PI) * 1e4) / 1e4 || 0);
+
+/** "Can turn about 1 axis and slide in 2 directions"; null for what is held or fixed. */
+export function freedomText({ turns, slides, floating }: InstanceFreedom): string | null {
+  if (floating) return 'Free to move';
+  const turn = turns === 3 ? 'turn any way' : turns > 0 ? `turn about ${axes(turns)}` : '';
+  const slide = slides === 3 ? 'move any way' : slides > 0 ? `slide in ${directions(slides)}` : '';
+  const can = [turn, slide].filter(Boolean).join(' and ');
+  return can === '' ? null : `Can ${can}`;
+}
+const axes = (n: number) => (n === 1 ? '1 axis' : `${n} axes`);
+const directions = (n: number) => (n === 1 ? '1 direction' : `${n} directions`);
+
+/** "A", "A and B", "A, B and 3 more". */
+function names(list: readonly string[]): string {
+  if (list.length < 3) return list.join(' and ');
+  return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`;
 }
 
 /** "Bracket 1 · Pin 1"; a side on the assembly itself is "Origin". */
@@ -39,11 +58,14 @@ export function treeInstances(session: AssemblySession, doc: WrenDoc): AssemblyT
   return (session.assembly?.instances ?? []).map((i) => {
     const source = instanceSource(doc, i.of)?.name;
     const { state, message } = session.status(i.id);
+    const free = i.fixed ? null : session.solved.freedomOf(i.id);
+    const loose = free && freedomText(free);
     return {
       id: i.id,
       name: i.name,
       kind: i.of.kind,
       state,
+      ...(loose ? { loose } : {}),
       // "Bracket 2" already says that it is a Bracket.
       ...(source && !i.name.startsWith(source) ? { source } : {}),
       ...(message ? { message } : {}),
@@ -63,7 +85,44 @@ export function mateState(
   const r = session.mateResult(mate.id);
   if (r.state === 'ok' || r.state === 'inactive') return { state: 'ok' };
   if (r.state === 'pending') return { state: 'pending' };
-  return { state: 'attention', ...(r.reason ? { message: r.reason } : {}) };
+  return { state: 'attention', ...(r.reason ? { message: whatIsWrong(session, r) } : {}) };
+}
+
+/** "… not where this mate would put them (5 mm off). It disagrees with Slider 1." */
+function whatIsWrong(session: AssemblySession, r: MateResult): string {
+  const { distance = 0, angle = 0 } = r.apart ?? {};
+  const unit = session.units;
+  const mm = Math.round((distance / lengthFactor(unit)) * 1000) / 1000;
+  const deg = Math.round(((angle * 180) / Math.PI) * 100) / 100;
+  const off = mm > 0 ? ` (${mm} ${unit} off)` : deg > 0 ? ` (${deg}° off)` : '';
+  const others = mateNames(session, r.with ?? []);
+  return `${r.reason}${off}${others ? `. It disagrees with ${others}` : ''}`;
+}
+
+const mateNames = (session: AssemblySession, ids: readonly Id[]): string =>
+  names(ids.flatMap((id) => session.mate(id)?.name ?? []));
+
+/** Of a mate that holds: that others already do all of it. */
+export function mateNote(session: AssemblySession, mate: Mate): string | null {
+  const by = mateNames(session, session.solved.impliedBy(mate.id));
+  return by === ''
+    ? null
+    : `It adds nothing: ${by} already ${by.includes(' and ') ? 'hold' : 'holds'} all of this.`;
+}
+
+/** The values of a mate its type has, and where it is now on what the type leaves free. */
+export function mateValues(session: AssemblySession, mate: Mate) {
+  const uses = mateUses(mate.type);
+  const now = session.solved.measure(mate.id);
+  return {
+    ...(uses.flip ? { flip: mate.flip === true } : {}),
+    ...(uses.distance ? { distance: mate.offset?.distance ?? '' } : {}),
+    ...(uses.angle ? { angle: mate.offset?.angle ?? '' } : {}),
+    free: {
+      ...(now.distance === undefined ? {} : { distance: lengthText(now.distance, session.units) }),
+      ...(now.angle === undefined ? {} : { angle: angleText(now.angle) }),
+    },
+  };
 }
 
 export function treeMates(session: AssemblySession): AssemblyTreeMate[] {
@@ -73,6 +132,7 @@ export function treeMates(session: AssemblySession): AssemblyTreeMate[] {
     return {
       id: m.id,
       name: m.name,
+      type: m.type,
       between: between(assembly as Assembly, m),
       state: state === 'attention' ? 'attention' : 'ok',
       ...(message ? { message } : {}),
@@ -89,6 +149,7 @@ export function matesOf(session: AssemblySession, id: Id): MateLink[] {
     .map((m) => ({
       id: m.id,
       name: m.name,
+      type: m.type,
       between: between(assembly as Assembly, m),
       ...(mateState(session, m).state === 'attention' ? { attention: true } : {}),
     }));

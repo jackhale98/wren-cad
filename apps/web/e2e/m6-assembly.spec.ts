@@ -63,9 +63,14 @@ async function onPin(page: Page, name = 'Pin 1') {
 /** Pin 1's side to the edge of the hole in the plate's top. */
 async function fasten(page: Page) {
   await tool(page, 'fasten');
+  await expect(page.getByText(/^Pick a face, edge or vertex/)).toBeVisible();
+  await pinInHole(page);
+}
+
+async function pinInHole(page: Page) {
   const pin = await onPin(page);
   await page.mouse.click(pin.x, pin.y);
-  await expect(page.getByText(/^Pick where it goes/)).toBeVisible();
+  await expect(page.getByText(/^Pick (where it goes|the hole or shaft it)/)).toBeVisible();
   const rim = await toPage(page, [20, 15, 10]);
   await page.mouse.click(rim.x, rim.y);
   await expect(page.getByTestId('mate-inspector')).toBeVisible();
@@ -146,6 +151,67 @@ test('insert, drag, fasten: the pin sits in the hole, each step undone alone', a
   await undo.click();
   await expect.poll(() => at(page, 'Pin 1')).toEqual(before);
   expect((await assembly(page)).mates).toEqual([]);
+});
+
+test('a cylindrical mate: the pin slides and turns in the hole, by hand and by value', async ({
+  page,
+}) => {
+  await start(page);
+  await insertBoth(page);
+  const a = app(page);
+  const inspector = page.getByTestId('mate-inspector');
+  const along = inspector.getByLabel('Along the axis');
+
+  await page.locator('[data-tool-group="motion"]').click();
+  await page.locator('[data-flyout-item][data-tool="cylindrical"]').click();
+  await pinInHole(page);
+  expect((await at(page, 'Pin 1'))?.slice(0, 2)).toEqual([20, 20]);
+  await expect(row(page, 'Cylindrical 1')).toBeVisible();
+  await expect(inspector.getByLabel('Distance', { exact: true })).toHaveCount(0); // it holds none
+  await expect(inspector.getByLabel('About the axis')).toHaveValue('0');
+
+  // Drag up and to the side: it goes up as far as the pointer does, and stays on the axis.
+  await page.keyboard.press('Escape');
+  await cameraStill(page);
+  const before = await at(page, 'Pin 1');
+  const from = await onPin(page);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 25, from.y - 60, { steps: 6 });
+  await page.mouse.up();
+  const up = await at(page, 'Pin 1');
+  expect(up?.slice(0, 2)).toEqual([20, 20]);
+  expect(up?.[2]).toBeGreaterThan(before?.[2] ?? 0);
+  expect(Math.abs((await onPin(page)).y - from.y + 60)).toBeLessThan(4); // still under the pointer
+  expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
+
+  // A value puts it there once; what the mate does not allow is refused.
+  await row(page, 'Cylindrical 1').click();
+  await along.fill('1 cm');
+  await along.press('Enter');
+  await expect(along).toHaveValue('10');
+  const typed = await at(page, 'Pin 1');
+  expect(typed).not.toEqual(up);
+  await row(page, 'Pin 1').click();
+  const instance = page.getByTestId('instance-inspector');
+  await expect(instance.getByTestId('instance-freedom')).toHaveText(
+    'Can turn about 1 axis and slide in 1 direction',
+  );
+  await instance.getByLabel('Position X').fill('30');
+  await instance.getByLabel('Position X').press('Enter');
+  await toast(page, 'The mates don’t let it go there');
+  expect(await at(page, 'Pin 1')).toEqual(typed);
+
+  // Another type between the same two faces: nothing is left to move.
+  await row(page, 'Cylindrical 1').click();
+  await inspector.getByRole('combobox', { name: 'Type' }).selectOption('Fasten');
+  await expect(row(page, 'Fasten 1')).toBeVisible();
+  await expect(inspector.getByText('Moves freely')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('assembly-freedom')).toHaveText('Nothing can move');
+  await pressMod(page, 'z');
+  await expect(page.getByTestId('assembly-freedom')).toHaveText('2 degrees of freedom');
+  expect(await at(page, 'Pin 1')).toEqual(typed);
 });
 
 test('an edited part shows in the assembly, and a lost edge needs attention', async ({ page }) => {

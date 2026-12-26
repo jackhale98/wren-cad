@@ -15,7 +15,7 @@ import type { Frame, Vec3 } from '@wren-cad/contracts';
 import { composeFrames, framePoint, invertFrame } from '../frames';
 import { BlockCholesky } from './cholesky';
 import { type Freedom, freedomOf, spanningTree, walk } from './freedom';
-import { apart, axesOf, cross, type Holds, length, minus, snap } from './joint';
+import { apart, axesOf, cross, dot, type Holds, length, minus, plus, snap } from './joint';
 
 export interface Body {
   /** In the assembly's frame. */
@@ -72,8 +72,12 @@ interface Pull {
   body: number;
   grab: Vec3;
   target: Vec3;
+  /** Which way the hand looks (unit): how deep the point lies along that counts for little. */
+  sight: Vec3 | null;
   from: [number, number, number, number];
 }
+/** How much it counts: enough that what slides towards the eye does not race away. */
+const DEPTH = 0.1;
 /** So little next to the joints that a target out of reach does not bend them. */
 const PULL = 1e-2;
 const UPRIGHT = 1e-3;
@@ -392,19 +396,22 @@ export class JointSystem {
     }
     out.worst = worst;
     if (pull) {
-      const { body, grab, target, from } = pull;
+      const { body, grab, target, sight, from } = pull;
       const at = this.worldPoint(body, grab);
       const arm = minus(at, [w[body * 3]!, w[body * 3 + 1]!, w[body * 3 + 2]!]);
       const turned = between(this.q, body * 4, from);
       jac.fill(0, n * 12, (n + 6) * 12);
+      const off = seen(minus(at, target), sight);
       for (let k = 0; k < 3; k++) {
-        const e: Vec3 = [k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0];
+        const e = seen([k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0], sight);
         const c = cross(arm, e);
-        for (let i = 0; i < 3; i++) jac[n * 12 + i] = c[i]! * scale * PULL;
-        jac[n * 12 + 3 + k] = PULL;
+        for (let i = 0; i < 3; i++) {
+          jac[n * 12 + i] = c[i]! * scale * PULL;
+          jac[n * 12 + 3 + i] = e[i]! * PULL;
+        }
         ia[n] = this.slot[body]!;
         ib[n] = -1;
-        add((at[k]! - target[k]!) * scale * PULL);
+        add(off[k]! * scale * PULL);
       }
       for (let k = 0; k < 3; k++) {
         jac[n * 12 + k] = UPRIGHT;
@@ -672,7 +679,7 @@ export class JointSystem {
    * One frame of a drag: `grab`, a point of body `i` in its own frame, goes to `target` as far as
    * the joints allow, and they hold when it is done. Turns the body only when sliding is not enough.
    */
-  drag(i: number, grab: Vec3, target: Vec3): void {
+  drag(i: number, grab: Vec3, target: Vec3, sight: Vec3 | null = null): void {
     const { bodies, whole } = this.reach(i);
     if (whole) {
       const by = minus(target, this.worldPoint(i, grab));
@@ -686,25 +693,32 @@ export class JointSystem {
     // The arm of the hand counts too: a part on one hinge has no other lever.
     s.lever = Math.max(lever, length(minus(grab, this.pivot[i]!)));
     const start = this.save(s, new Float64Array(s.saved.length));
-    const miss = () => length(minus(this.worldPoint(i, grab), target));
+    const miss = () => length(seen(minus(this.worldPoint(i, grab), target), sight));
     const before = miss();
-    this.pull(s, joints, i, grab, target);
+    this.pull(s, joints, i, grab, target, sight);
     const stuck = before > 1e-3 * s.lever && before - miss() < 1e-6 * s.lever;
     if (stuck && s.bodies.length < 50) {
       // A dead centre: from there no pull moves a linkage that a small step to a side does.
       const least = miss();
       this.save(s, start);
       const goes = this.nudge(s, joints);
-      if (goes) this.pull(s, joints, i, grab, target);
+      if (goes) this.pull(s, joints, i, grab, target, sight);
       if (!goes || least - miss() < 1e-3 * s.lever) this.restore(s, start);
     }
     s.lever = lever;
   }
 
   /** Steps towards the target, with the joints made to hold again after each. */
-  private pull(s: Island, joints: readonly number[], i: number, grab: Vec3, target: Vec3): void {
+  private pull(
+    s: Island,
+    joints: readonly number[],
+    i: number,
+    grab: Vec3,
+    target: Vec3,
+    sight: Vec3 | null,
+  ): void {
     const before = new Float64Array(s.saved.length);
-    const miss = () => length(minus(this.worldPoint(i, grab), target));
+    const miss = () => length(seen(minus(this.worldPoint(i, grab), target), sight));
     let left = miss();
     let stride = 0.2;
     this.work = WORK;
@@ -712,7 +726,7 @@ export class JointSystem {
       this.save(s, before);
       const from = [0, 1, 2, 3].map((k) => this.q[i * 4 + k]!) as Pull['from'];
       const [now] = s.rows;
-      this.evaluate(s, joints, now, { body: i, grab, target, from });
+      this.evaluate(s, joints, now, { body: i, grab, target, sight, from });
       if (!this.direction(s, now, 1e-12)) return;
       this.advance(s, stride, Math.max(left, this.extent(s, joints)));
       const holds = this.descend(s, joints, 12, 0.2);
@@ -730,6 +744,10 @@ export class JointSystem {
     }
   }
 }
+
+/** A distance as it counts in a drag: the part of it along the line of sight for little. */
+const seen = (v: Vec3, sight: Vec3 | null): Vec3 =>
+  sight ? plus(v, sight, (DEPTH - 1) * dot(v, sight)) : v;
 
 const rowsOf = (h: Holds): number =>
   h.along.filter(Boolean).length + { free: 0, axis: 3, all: 6 }[h.turn];

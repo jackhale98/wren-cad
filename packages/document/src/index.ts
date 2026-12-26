@@ -35,6 +35,7 @@ export * from './frames';
 export * from './hole-size';
 export * from './hole-tables';
 export * from './materials';
+export { mateLeaves, mateUses } from './mates/joint';
 export * from './migrations';
 export * from './parser';
 export * from './part-inputs';

@@ -3,11 +3,15 @@ import { installBrowserGlobals } from '../app/testing/bench';
 import { hitOfRef, placedBounds, refOfHit } from './geometry';
 import { type AssemblyBench, assemblyBench, CUBE, LID } from './testing';
 import {
+  angleText,
   attentionCount,
+  freedomText,
   insertSources,
   lengthText,
+  mateNote,
   mateState,
   matesOf,
+  mateValues,
   treeInstances,
   treeMates,
 } from './view-model';
@@ -67,6 +71,70 @@ describe('the tree of an assembly', () => {
     s.suppressMate(mate.id, true);
     expect(attentionCount(s, wb.doc)).toBe(0);
     expect(mateState(s, s.assembly?.mates[0] ?? lost)).toEqual({ state: 'ok' });
+  });
+});
+
+describe('what a mate and a component can still do', () => {
+  const first = () => {
+    const mate = b.s.assembly?.mates[0];
+    if (!mate) throw new Error('no mate');
+    return mate;
+  };
+  const add = (type: 'planar' | 'cylindrical', on: 'top' | 'left') => {
+    b.s.startTool(type);
+    b.s.choose(b.hit('Lid 1', on === 'top' ? 'bottom' : 'left'), false);
+    b.s.choose(b.hit('Cube 1', on), false);
+  };
+
+  it('says it in words, for the row, the panel and the assembly', () => {
+    const words = (turns: number, slides: number, floating = false) =>
+      freedomText({ turns, slides, floating });
+    expect(words(0, 0)).toBeNull();
+    expect(words(1, 0)).toBe('Can turn about 1 axis');
+    expect(words(0, 1)).toBe('Can slide in 1 direction');
+    expect(words(1, 2)).toBe('Can turn about 1 axis and slide in 2 directions');
+    expect(words(3, 0)).toBe('Can turn any way');
+    expect(words(3, 3, true)).toBe('Free to move');
+    b.s.setMateType(first().id, 'planar');
+    const [cube, lid] = treeInstances(b.s, b.wb.doc);
+    expect(cube).not.toHaveProperty('loose'); // it is fixed: that says enough
+    expect(lid?.loose).toBe('Can turn about 1 axis and slide in 2 directions');
+    expect(b.s.solved.freedom).toBe(3);
+  });
+
+  it('a mate has the values of its type, and where it is on what that leaves free', () => {
+    expect(mateValues(b.s, first())).toEqual({ flip: true, distance: '', angle: '', free: {} });
+    b.s.setMateType(first().id, 'cylindrical');
+    expect(mateValues(b.s, first())).toEqual({ flip: true, free: { distance: '0', angle: '0' } });
+    b.s.drive(first().id, 'angle', Math.PI / 6);
+    b.s.drive(first().id, 'distance', 2.5);
+    expect(mateValues(b.s, first()).free).toEqual({ distance: '2.5', angle: '30' });
+    b.s.setMateType(first().id, 'ball');
+    expect(mateValues(b.s, first())).toEqual({ free: {} });
+    expect(angleText(-Math.PI)).toBe('-180');
+  });
+
+  it('one that adds nothing says which mate already does it', () => {
+    b.s.setMateType(first().id, 'planar');
+    add('planar', 'top');
+    const second = b.s.assembly?.mates[1];
+    expect(mateNote(b.s, first())).toBeNull();
+    expect(second && mateNote(b.s, second)).toBe(
+      'It adds nothing: Planar 1 already holds all of this.',
+    );
+    expect(second && mateState(b.s, second)).toEqual({ state: 'ok' });
+  });
+
+  it('a conflict says how far off it is, and with what it disagrees', () => {
+    b.s.setMateType(first().id, 'planar');
+    add('planar', 'top');
+    const second = b.s.assembly?.mates[1];
+    b.s.setOffset(second?.id ?? '', 'distance', '4 mm');
+    expect(treeMates(b.s)[1]).toMatchObject({
+      state: 'attention',
+      message:
+        'The other mates don’t let its two sides meet (4 mm off). It disagrees with Planar 1',
+    });
   });
 });
 

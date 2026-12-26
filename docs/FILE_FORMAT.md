@@ -438,7 +438,19 @@ holds them together with mates. It stores placements and references, never geome
 - **Mates.** `type` ∈ `fasten revolute slider cylindrical planar ball`. Each side reduces to a frame
   (`at` picks the point on the entity); the frame of `a` is brought onto that of `b`. Without
   `flip` the z axes point the same way, with it against each other. `offset` is along and about
-  the z axis of `b`'s frame. A sub-assembly is rigid in its parent.
+  the z axis of `b`'s frame. A sub-assembly is rigid in its parent. What each type holds:
+
+  | `type` | origin of `a` | directions | uses |
+  | --- | --- | --- | --- |
+  | `fasten` | on `b`'s origin | all | `flip`, `distance`, `angle` |
+  | `revolute` | on `b`'s origin | z | `flip`, `distance` |
+  | `slider` | on `b`'s z axis | all | `flip`, `angle` |
+  | `cylindrical` | on `b`'s z axis | z | `flip` |
+  | `planar` | in `b`'s xy plane | z | `flip`, `distance` |
+  | `ball` | on `b`'s origin | none | none |
+
+  A value the type does not use is ignored, and not written by Wren. Where a component is on what its
+  mates leave free is only in its `placement`.
 - **Folders** group instances or mates (`of`) in the tree. Members name their folder
   (`folderId`); a `folderId` of no folder, or of one for the other kind, is dropped on load.
 - **What fails a load:** wrong types, ids used twice, a placement that is not rigid, a mate side

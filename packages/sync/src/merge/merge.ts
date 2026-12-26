@@ -69,7 +69,12 @@ import type {
 } from '@wren-cad/contracts';
 import { normalizeAssemblies, normalizeFolders, validateDoc } from '@wren-cad/document';
 import { normalizeDrawings, registerDrawingSupport } from '@wren-cad/document/drawing';
-import { type AssemblyMergeNote, assemblyValueText, finishAssemblies } from './assembly-merge';
+import {
+  type AssemblyMergeNote,
+  assemblyValueText,
+  finishAssemblies,
+  settlePlacements,
+} from './assembly-merge';
 import {
   type ConfigurationNote,
   configurationValueText,
@@ -208,7 +213,7 @@ const sameOrder = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 class MergeRun {
-  readonly conflicts: StructuralMergeConflict[] = [];
+  conflicts: StructuralMergeConflict[] = [];
   readonly notes: MergeNote[] = [];
   autoMerged = 0;
   /** Values decided before the walk (dependent-edit rule), by pointer; `undefined` = absent. */
@@ -237,6 +242,7 @@ class MergeRun {
     this.notes.push(...sheetNotes, ...drawingMergeNotes(doc, this.sides, normalized.notes));
     const finished = finishAssemblies(doc, this.sides);
     this.notes.push(...finished.notes);
+    this.conflicts = settlePlacements(finished.doc, this.sides, this.conflicts);
     return finished.doc;
   }
 

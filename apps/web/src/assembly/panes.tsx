@@ -3,12 +3,13 @@
  * view. One lazy chunk with `@wren-cad/ui/assembly`; the session itself is `wb.assembly`.
  */
 
-import type { DeviceCapabilities, Id, NamedDimension } from '@wren-cad/contracts';
+import type { DeviceCapabilities, Id, MateType, NamedDimension } from '@wren-cad/contracts';
 import { instanceSource } from '@wren-cad/document';
 import { Button, cn, PromptChip, type SectionPanelProps } from '@wren-cad/ui';
 import {
   AssemblyOverview,
   AssemblyTree,
+  type FreeValue,
   InsertPanel,
   InstanceInspector,
   InstancesInspector,
@@ -21,11 +22,13 @@ import { DocumentSection, DrawingsSection, useDoc } from '../ui/Inspector';
 import { ASSEMBLY_ORIGIN, type AssemblySession } from './session';
 import {
   attentionCount,
+  freedomText,
   insertSources,
   lengthText,
-  mateLabel,
+  mateNote,
   mateState,
   matesOf,
+  mateValues,
   treeInstances,
   treeMates,
 } from './view-model';
@@ -118,25 +121,31 @@ export function InspectorPane({
   const mate = s.mate(mateId);
   if (mate) {
     const { state, message } = mateState(s, mate);
+    const note = state === 'ok' ? mateNote(s, mate) : null;
     return (
       <MateInspector
         key={mate.id}
         name={mate.name}
-        type={mateLabel(mate)}
+        type={mate.type}
         suppressed={mate.suppressed === true}
         state={state}
         {...(message ? { message } : {})}
         a={s.labelOf(mate.a)}
         b={s.labelOf(mate.b)}
-        flip={mate.flip === true}
-        distance={mate.offset?.distance ?? ''}
-        angle={mate.offset?.angle ?? ''}
+        {...mateValues(s, mate)}
+        {...(note ? { note } : {})}
+        unit={doc.units.length}
         picking={tool?.kind === 'repick' && tool.mateId === mate.id ? tool.side : null}
         evaluate={evaluate}
         size={size}
         {...(can
           ? {
               edit: {
+                onType: (type: MateType) => s.setMateType(mate.id, type),
+                onDrive: (key: FreeValue, expr: string) => {
+                  const r = wb.evaluate(expr, key === 'angle' ? 'angle' : 'length');
+                  if (r.ok) s.drive(mate.id, key, r.value);
+                },
                 onFlip: () => s.flipMate(mate.id),
                 onDistance: (v: string) => s.setOffset(mate.id, 'distance', v),
                 onAngle: (v: string) => s.setOffset(mate.id, 'angle', v),
@@ -180,6 +189,8 @@ export function InspectorPane({
     const part = one.of.kind === 'part' && source && 'features' in source ? source : null;
     const configs = part?.configurations ?? [];
     const held = s.heldBy(one.id);
+    const free = one.fixed ? null : s.solved.freedomOf(one.id);
+    const freedom = free && freedomText(free);
     return (
       <InstanceInspector
         key={one.id}
@@ -191,6 +202,7 @@ export function InspectorPane({
         position={[x, y, z]}
         unit={unit}
         fixed={one.fixed === true}
+        {...(freedom ? { freedom } : {})}
         {...(configs.length > 0
           ? { configurations: { options: configs, value: one.configurationId ?? null } }
           : {})}
@@ -227,6 +239,7 @@ export function InspectorPane({
         name={assembly.name}
         components={assembly.instances.length}
         mates={assembly.mates.length}
+        {...(s.solved.freedom === null ? {} : { freedom: s.solved.freedom })}
         attention={attentionCount(s, doc)}
         building={s.building()}
         size={size}
@@ -253,7 +266,7 @@ export function OverlayPane({ wb, session, touch }: Omit<PaneProps, 'caps'> & { 
   const prompt = session.prompt();
   const building = session.building();
   // A second side can be the assembly itself, which nothing in the view stands for.
-  const origin = tool?.kind === 'repick' || (tool?.kind === 'fasten' && tool.first !== null);
+  const origin = tool?.kind === 'repick' || (tool?.kind === 'mate' && tool.first !== null);
   return (
     <>
       {prompt ? (

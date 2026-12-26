@@ -6,12 +6,20 @@
  * kept and named here, never replaced.
  */
 
-import type { Assembly, DiffSubject, Id, WrenDoc } from '@wren-cad/contracts';
-import { assemblyProblems, normalizeAssembly } from '@wren-cad/document';
+import type {
+  Assembly,
+  DiffSubject,
+  Frame,
+  Id,
+  JsonPointer,
+  Mate,
+  WrenDoc,
+} from '@wren-cad/contracts';
+import { assemblyProblems, canonicalJson, normalizeAssembly } from '@wren-cad/document';
 import type { DrawingSides } from './drawing-merge';
 import { formatValue, listText } from './format';
 import { subjectAt } from './labels';
-import { isObj, type Segs } from './tree';
+import { isObj, type Segs, toPointer } from './tree';
 
 export interface AssemblyMergeNote {
   kind: /** Something neither side had to look at: "the part ‘Pin 2’ shows is not in this project". */
@@ -181,3 +189,92 @@ export function finishAssemblies(
 
 const problemKey = (p: { kind: string; instanceId?: Id; mateId?: Id }): string =>
   `${p.kind}/${p.instanceId ?? ''}/${p.mateId ?? ''}`;
+
+/** What an instance hangs on that is the assembly itself. */
+const ORIGIN = '';
+
+/** The two instances (or the origin) a mate fastens in every configuration; null when it does not. */
+function fastens(a: Assembly, m: Mate): [Id, Id] | null {
+  if (m.type !== 'fasten' || m.suppressed) return null;
+  if (a.configurations?.some((c) => c.mates?.[m.id]?.suppressed)) return null;
+  const [x, y] = [m.a.ref.path?.[0] ?? ORIGIN, m.b.ref.path?.[0] ?? ORIGIN];
+  return x !== y && [x, y].every((id) => id === ORIGIN || present(a, id)) ? [x, y] : null;
+}
+
+const present = (a: Assembly, id: Id): boolean => {
+  const i = a.instances.find((x) => x.id === id);
+  return !!i && !i.suppressed && !a.configurations?.some((c) => c.instances?.[id]?.suppressed);
+};
+
+/**
+ * The placements of a merged document that nobody has to choose: fastened to something fixed, or to
+ * a component before it in the tree, a component is where its mates put it (ADR-115), and what is
+ * stored is only where that was last. Counts only what no open choice of this merge can change; a
+ * component on a joint (a hinge, a slider) has a place of its own, and two of them are a conflict.
+ */
+function derivedPlacements(doc: WrenDoc, sides: DrawingSides): Set<JsonPointer> {
+  const out = new Set<JsonPointer>();
+  for (const a of doc.assemblies) {
+    const [base, ...others] = [sides.base, sides.ours, sides.theirs].map((d) =>
+      d.assemblies.find((x) => x.id === a.id),
+    );
+    const versions = [a, ...others.filter((v) => v !== undefined)];
+    /** In all versions that can have it: one that deleted it is still to be asked about. */
+    const agreed = (list: 'instances' | 'mates', id: Id, test: (v: Assembly) => boolean) => {
+      const has = (v: Assembly | undefined) => v?.[list].some((x) => x.id === id) === true;
+      return versions.every((v) => (has(v) ? test(v) : !has(base)));
+    };
+    const group = new Map<Id, Id[]>(
+      [ORIGIN, ...a.instances.map((i) => i.id)].map((id) => [id, [id]]),
+    );
+    const join = (x: Id, y: Id) => {
+      const [p, q] = [group.get(x), group.get(y)];
+      if (!p || !q || p === q) return;
+      p.push(...q);
+      for (const id of q) group.set(id, p);
+    };
+    for (const m of a.mates) {
+      const ends = fastens(a, m);
+      if (!ends) continue;
+      const same = (v: Assembly) => {
+        const other = v.mates.find((x) => x.id === m.id);
+        return !!other && fastens(v, other)?.join() === ends.join();
+      };
+      if (agreed('mates', m.id, same)) join(...ends);
+    }
+    for (const { id } of a.instances) {
+      const fixed = (v: Assembly) =>
+        present(v, id) && v.instances.find((x) => x.id === id)?.fixed === true;
+      if (agreed('instances', id, fixed)) join(ORIGIN, id);
+    }
+    for (const { id, fixed } of a.instances) {
+      const members = group.get(id) as Id[];
+      const after = (v: Assembly) => v.instances.find((x) => members.includes(x.id))?.id !== id;
+      if (!fixed && (members.includes(ORIGIN) || versions.every(after))) {
+        out.add(toPointer(['assemblies', a.id, 'instances', id, 'placement']));
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Decides those placements in `doc` and takes them out of `conflicts`. Which of the two it is does
+ * not matter to anyone, only that it is the same one whichever side merges.
+ */
+export function settlePlacements<C extends { path: string; ours?: unknown; theirs?: unknown }>(
+  doc: WrenDoc,
+  sides: DrawingSides,
+  conflicts: C[],
+): C[] {
+  if (!conflicts.some((c) => c.path.endsWith('/placement'))) return conflicts;
+  const derived = derivedPlacements(doc, sides);
+  return conflicts.filter((c) => {
+    if (!derived.has(c.path)) return true;
+    const [, , a, , i] = c.path.split('/');
+    const at = doc.assemblies.find((x) => x.id === a)?.instances.find((x) => x.id === i);
+    const [ours, theirs] = [c.ours as Frame, c.theirs as Frame];
+    if (at) at.placement = canonicalJson(ours) < canonicalJson(theirs) ? ours : theirs;
+    return false;
+  });
+}

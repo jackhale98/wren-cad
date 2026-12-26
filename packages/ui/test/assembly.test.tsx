@@ -21,12 +21,19 @@ const evaluate = makeEvaluator([{ name: 'gap', expr: '3 mm' }]);
 
 const instances: AssemblyTreeProps['instances'] = [
   { id: 'i1', name: 'Plate 1', kind: 'part', state: 'ok', fixed: true },
-  { id: 'i2', name: 'Pin 1', kind: 'part', state: 'building' },
+  { id: 'i2', name: 'Pin 1', kind: 'part', state: 'building', loose: 'Can turn about 1 axis' },
   { id: 'i3', name: 'Hinge', kind: 'assembly', state: 'attention', message: 'Door has errors' },
 ];
 const mates: AssemblyTreeProps['mates'] = [
-  { id: 'm1', name: 'Fasten 1', between: 'Pin 1 · Plate 1', state: 'ok' },
-  { id: 'm2', name: 'Fasten 2', between: 'Hinge · Plate 1', state: 'ok', suppressed: true },
+  { id: 'm1', name: 'Fasten 1', type: 'fasten', between: 'Pin 1 · Plate 1', state: 'ok' },
+  {
+    id: 'm2',
+    name: 'Ball 1',
+    type: 'ball',
+    between: 'Hinge · Plate 1',
+    state: 'ok',
+    suppressed: true,
+  },
 ];
 
 function tree(over: Partial<AssemblyTreeProps> = {}) {
@@ -63,10 +70,10 @@ describe('AssemblyTree', () => {
     tree();
     expect(within(list('Components')).getAllByRole('listitem')).toHaveLength(3);
     expect(row('i1')).toHaveAccessibleName(/Plate 1.*Fixed in place/);
-    expect(row('i2')).toHaveAccessibleName(/Pin 1.*Building/);
+    expect(row('i2')).toHaveAccessibleName(/Pin 1.*Building.*Can turn about 1 axis/);
     expect(row('i3')).toHaveAccessibleName(/Hinge.*Door has errors/);
     expect(within(list('Mates')).getByText('Pin 1 · Plate 1')).toBeInTheDocument();
-    expect(row('m2')).toHaveAccessibleName(/Fasten 2.*Hinge · Plate 1.*Suppressed/);
+    expect(row('m2')).toHaveAccessibleName(/Ball 1.*Hinge · Plate 1.*Suppressed/);
   });
 
   it('selects one, adds with Ctrl, a run with Shift, and nothing with a second press', async () => {
@@ -127,7 +134,9 @@ describe('AssemblyTree', () => {
     const { edit, user } = tree();
     await user.click((await menuOf(user, 'Fasten 1')).getByText('Flip'));
     expect(edit.onFlipMate).toHaveBeenCalledWith('m1');
-    await user.click((await menuOf(user, 'Fasten 2')).getByText('Unsuppress'));
+    const ball = await menuOf(user, 'Ball 1');
+    expect(ball.queryByText('Flip')).toBeNull(); // it has no side
+    await user.click(ball.getByText('Unsuppress'));
     expect(edit.onSuppressMate).toHaveBeenCalledWith('m2', false);
     await user.click((await menuOf(user, 'Fasten 1')).getByText('Delete'));
     expect(edit.onDeleteMate).toHaveBeenCalledWith('m1');
@@ -188,6 +197,11 @@ describe('AssemblyOverview', () => {
     const { rerender } = renderUI(<AssemblyOverview {...props} components={1} attention={0} />);
     expect(screen.getByText('1 component · 1 mate')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fasten' })).toBeNull();
+    expect(screen.queryByTestId('assembly-freedom')).toBeNull();
+    rerender(<AssemblyOverview {...props} components={2} attention={0} freedom={1} />);
+    expect(screen.getByTestId('assembly-freedom')).toHaveTextContent('1 degree of freedom');
+    rerender(<AssemblyOverview {...props} components={2} attention={0} freedom={0} />);
+    expect(screen.getByTestId('assembly-freedom')).toHaveTextContent('Nothing can move');
     rerender(
       <AssemblyOverview {...props} components={3} attention={2} building="Pin" onRetry={vi.fn()} />,
     );
@@ -217,7 +231,7 @@ function instance(over: Partial<InstanceInspectorProps> = {}, held?: string) {
       position={['12.5', '0', '-3']}
       unit="mm"
       fixed={false}
-      mates={[{ id: 'm1', name: 'Fasten 1', between: 'Pin 1 · Plate 1' }]}
+      mates={[{ id: 'm1', name: 'Fasten 1', type: 'fasten', between: 'Pin 1 · Plate 1' }]}
       evaluate={evaluate}
       edit={edit}
       {...on}
@@ -242,6 +256,12 @@ describe('InstanceInspector', () => {
     await user.type(by, '45 deg{Enter}');
     await user.click(screen.getByRole('button', { name: 'Turn about X' }));
     expect(edit.onTurn).toHaveBeenLastCalledWith(0, '45 deg');
+  });
+
+  it('says what its mates leave it', () => {
+    instance({ freedom: 'Can turn about 1 axis' });
+    expect(screen.getByTestId('instance-freedom')).toHaveTextContent('Can turn about 1 axis');
+    expect(screen.getByLabelText('Position X')).toBeEnabled();
   });
 
   it('says why it cannot move, and offers nothing that would', () => {
@@ -287,8 +307,11 @@ it('several components are fixed, hidden and deleted together', async () => {
   expect([edit.onHide, edit.onDelete].map((f) => f.mock.calls.length)).toEqual([1, 1]);
 });
 
-function mate(over: Partial<MateInspectorProps> = {}) {
+type Over<T> = { [K in keyof T]?: T[K] | undefined };
+function mate(over: Over<MateInspectorProps> = {}) {
   const edit = {
+    onType: vi.fn(),
+    onDrive: vi.fn(),
     onFlip: vi.fn(),
     onDistance: vi.fn(),
     onAngle: vi.fn(),
@@ -299,7 +322,8 @@ function mate(over: Partial<MateInspectorProps> = {}) {
   renderUI(
     <MateInspector
       name="Fasten 1"
-      type="Fasten"
+      type="fasten"
+      unit="mm"
       suppressed={false}
       state="ok"
       a="Face of Pin 1"
@@ -310,7 +334,7 @@ function mate(over: Partial<MateInspectorProps> = {}) {
       picking={null}
       evaluate={evaluate}
       edit={edit}
-      {...over}
+      {...(over as Partial<MateInspectorProps>)}
     />,
   );
   return { edit, user: userEvent.setup() };
@@ -329,6 +353,40 @@ describe('MateInspector', () => {
     expect(flip).toHaveAttribute('aria-pressed', 'true');
     await user.click(flip);
     expect(edit.onFlip).toHaveBeenCalledOnce();
+  });
+
+  it('has only what its type holds, and moves what that leaves free', async () => {
+    const { edit, user } = mate({
+      type: 'cylindrical',
+      distance: undefined,
+      angle: undefined,
+      free: { distance: '12.5', angle: '30' },
+      note: 'Slider 1 already holds all of this.',
+    });
+    expect(screen.queryByLabelText('Distance')).toBeNull();
+    expect(screen.queryByLabelText('Angle')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Flip' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Slider 1 already holds all of this.');
+    const along = screen.getByLabelText('Along the axis');
+    expect(along).toHaveValue('12.5');
+    await user.clear(along);
+    await user.type(along, 'gap * 2{Enter}');
+    expect(edit.onDrive).toHaveBeenLastCalledWith('distance', 'gap * 2');
+    const about = screen.getByLabelText('About the axis');
+    await user.clear(about);
+    await user.type(about, '90 deg{Enter}');
+    expect(edit.onDrive).toHaveBeenLastCalledWith('angle', '90 deg');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Type' }), 'Slider');
+    expect(edit.onType).toHaveBeenCalledExactlyOnceWith('slider');
+  });
+
+  it('shows the same without fields where it cannot be edited', () => {
+    mate({ edit: undefined, type: 'ball', flip: undefined, distance: undefined, angle: undefined });
+    expect(screen.getByText('Ball')).toBeInTheDocument();
+    expect(screen.queryByText('Placement')).toBeNull();
+    expect(screen.queryByText('Moves freely')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('says what is wrong and lets either side be picked again', async () => {

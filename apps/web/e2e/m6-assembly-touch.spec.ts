@@ -1,6 +1,6 @@
 import { devices, expect, type Page, test } from '@playwright/test';
 import { app, boot, cameraStill, panel, toPage, touch } from './helpers';
-import { INSTANCE, STAND, standDoc } from './support/assembly-parts';
+import { INSTANCE, pistonDoc, STAND, standDoc } from './support/assembly-parts';
 
 /**
  * M6 6.3 acceptance by touch: on a tablet a finger moves the component that is selected and turns
@@ -10,10 +10,10 @@ import { INSTANCE, STAND, standDoc } from './support/assembly-parts';
 const origin = async (page: Page, id: string) =>
   (await app(page).assembly())?.frames[id]?.origin ?? null;
 
-async function start(page: Page) {
+async function start(page: Page, doc = standDoc()) {
   await page.addInitScript(() => localStorage.setItem('wren.previewAssemblies', '1'));
   await boot(page);
-  await app(page).load(standDoc());
+  await app(page).load(doc);
   await app(page).idle();
   const close = page.getByRole('button', { name: 'Close welcome' });
   if (await close.isVisible()) await close.tap();
@@ -55,6 +55,30 @@ test.describe('tablet', () => {
     const o = (await origin(page, INSTANCE.pin)) ?? [0, 0, 0];
     const to = await toPage(page, [o[0], o[1], o[2] + 30]);
     expect(Math.hypot(to.x - from.x + 40, to.y - from.y - 30)).toBeLessThan(4);
+  });
+
+  test('a finger slides the pin in its hole, and the mate stays met', async ({ page }) => {
+    test.slow();
+    await start(page, pistonDoc());
+    const a = app(page);
+    await page.getByTestId('part-switcher').tap();
+    await page.getByTestId('part-list').getByRole('button', { name: 'Stand', exact: true }).tap();
+    await a.idle();
+    await cameraStill(page);
+    const t = await touch(page);
+    await t.tap([await toPage(page, [20, 20, 30])]);
+    await expect.poll(async () => (await a.assembly())?.selected).toEqual([INSTANCE.pin]);
+    await expect(panel(page, 'right').getByTestId('instance-freedom')).toBeAttached();
+    await cameraStill(page);
+    const from = await toPage(page, [20, 20, 30]);
+    await t.drag(from, { x: from.x + 20, y: from.y - 50 });
+    await expect.poll(async () => (await origin(page, INSTANCE.pin))?.[2] ?? 0).toBeGreaterThan(5);
+    const o = (await origin(page, INSTANCE.pin)) ?? [0, 0, 0];
+    expect(o[0]).toBeCloseTo(20, 4);
+    expect(o[1]).toBeCloseTo(20, 4);
+    const to = await toPage(page, [20, 20, o[2] + 30]);
+    expect(Math.abs(to.y - from.y + 50)).toBeLessThan(4); // still under the finger
+    expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
   });
 });
 

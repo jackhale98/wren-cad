@@ -68,7 +68,9 @@ export default function RadialLayer({ wb }: { wb: Workbench }) {
         ? pickingRadialIds(flat)
         : inAssembly
           ? assemblyRadialIds(inAssembly, flat).filter(
-              (id) => caps.editFeatures || !id.startsWith('assembly:'),
+              (id) =>
+                (caps.editFeatures || !id.startsWith('assembly:')) &&
+                !(id === 'assembly:flip' && wb.assembly?.mate(view?.mateId)?.type === 'ball'),
             )
           : ui.sketch
             ? sketchRadialIds()
