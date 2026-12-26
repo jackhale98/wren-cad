@@ -1,8 +1,8 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `8934c74` on wren-cad.app and github.io (released 2026-12-26: accepting picks by touch, "Normal to",
-GitHub sign-in, still hidden; both deploys succeeded and both sites serve that build). Assemblies are behind
+Live: main `ca9b48d` on wren-cad.app and github.io (released 2026-12-26: all six assembly mates, ADR-115;
+both deploys succeeded and both sites serve that build). GitHub sign-in is still hidden. Assemblies are behind
 "Preview: assemblies". Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
@@ -15,8 +15,8 @@ This file is the single state file: update it at every merge; a new session star
   **6.1c** (ADR-110): the shape of every part is cached beside the library, with the geometry mates need;
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
-  On the session branch: **6.4** (ADR-115): all six mates, freedom, dragging through it, and the merge of
-  placements that mates determine. Next: 6.5, mass, parts list and exploded views.
+  **6.4** (ADR-115): all six mates, freedom, dragging through it, and the merge of placements that mates
+  determine. Next: 6.5, mass, parts list and exploded views.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
@@ -35,7 +35,15 @@ This file is the single state file: update it at every merge; a new session star
 - Phase 0: done. The Soak run of 2026-12-23 was read and its failures fixed (keyboard undo and the
   keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
   Firefox, WebKit and stress jobs are `continue-on-error`, so a green run can hide failures: read
-  the job summaries. Open: once a run has no failing test, drop that flag from `browsers`. CI runs
+  the job summaries. Open: once a run has no failing test, drop that flag from `browsers`.
+  Run of 2026-12-26 (`8934c74`): Firefox clean in all three shards. WebKit has ten failing tests:
+  - Eight drawing tests hang in `newDrawing` (`__wrenDrawing.settled()` never answers) and pass when tried
+    again. It looks like one intermittent fault: a new drawing sometimes does not finish building in WebKit. Not
+    yet known whether Safari does the same. The waiting also ran shard 2 into its 40-minute limit.
+  - `params-discoverability.spec.ts:84`, twice in a row: Enter takes `dia2` from the parameter list where
+    `dia` is expected.
+  - `update.spec.ts:91`, twice in a row: the new service worker is still "activating" after 5 s.
+  CI runs
   `scripts/check-workflow-permissions.mjs` (a caller that does not grant what a reusable workflow
   asks for); `actionlint` was not added and is in the backlog (§6).
 - Phase 1: done, on main and live (`7bc8e3d`). Results: NIST imports lose 12 annotations across
