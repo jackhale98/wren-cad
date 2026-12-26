@@ -1,8 +1,9 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `fedd36a` on wren-cad.app and github.io (released 2026-12-26 with assemblies behind "Preview:
-assemblies", slices 6.1c to 6.3; both deploys succeeded and both sites serve that build). Work happens on a `claude/**` session
+Live: main `8934c74` on wren-cad.app and github.io (released 2026-12-26: accepting picks by touch, "Normal to",
+GitHub sign-in, still hidden; both deploys succeeded and both sites serve that build). Assemblies are behind
+"Preview: assemblies". Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
 
@@ -15,7 +16,7 @@ This file is the single state file: update it at every merge; a new session star
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
   Next: 6.4, the other mates, from the prototype in `spikes/mates/`.
-- Owner requests of 2026-12-26, on `claude/elegant-euler-9z26fk`, not on main: accepting picks by touch and
+- Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
   owner has registered the app, put its ID and secret into the Worker and set the repository variables
