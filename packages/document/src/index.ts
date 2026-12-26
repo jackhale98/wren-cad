@@ -15,6 +15,7 @@ export * from './annotation-fields';
 export * from './annotation-kinds';
 export * from './archive';
 export * from './assemblies';
+export * from './assembly-solve';
 export * from './codec';
 export * from './commands';
 export * from './configurations';

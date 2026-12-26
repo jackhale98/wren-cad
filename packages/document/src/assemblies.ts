@@ -327,6 +327,20 @@ export function normalizeAssemblies<T extends { assemblies?: unknown }>(doc: T):
 export const findAssembly = (doc: Pick<WrenDoc, 'assemblies'>, id: Id): Assembly | undefined =>
   doc.assemblies.find((a) => a.id === id);
 
+/** “Bracket 2”: `base` and the first number that is free. */
+function numbered(base: string, taken: readonly { name: string }[]): string {
+  const names = new Set(taken.map((x) => x.name));
+  for (let n = 1; ; n++) if (!names.has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+export const nextAssemblyName = (doc: Pick<WrenDoc, 'assemblies'>): string =>
+  numbered('Assembly', doc.assemblies);
+/** `base`: the name of the part or assembly it shows. */
+export const nextInstanceName = (a: Pick<Assembly, 'instances'>, base: string): string =>
+  numbered(base, a.instances);
+export const nextMateName = (a: Pick<Assembly, 'mates'>, type: MateType): string =>
+  numbered(`${type[0]?.toUpperCase()}${type.slice(1)}`, a.mates);
+
 /** The part or assembly an instance is a copy of, if it is in the project. */
 export function instanceSource(
   doc: Pick<WrenDoc, 'parts' | 'assemblies'>,
