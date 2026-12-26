@@ -31,8 +31,8 @@ const PRIORITY: Record<PickKind, number> = {
   face: 2,
 };
 
-export const hitKey = (h: Pick<PickHit, 'bodyId' | 'kind' | 'index' | 'entity'>): string =>
-  `${h.bodyId}|${h.kind}|${h.index}|${h.entity ?? ''}`;
+export const hitKey = (h: Pick<PickHit, 'path' | 'bodyId' | 'kind' | 'index' | 'entity'>): string =>
+  `${h.path ? `${h.path.join('/')}|` : ''}${h.bodyId}|${h.kind}|${h.index}|${h.entity ?? ''}`;
 
 export function toHighlight(h: PickHit | HighlightItem): HighlightItem {
   return h.entity === undefined

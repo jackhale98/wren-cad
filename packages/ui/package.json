@@ -10,6 +10,7 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./assembly": "./src/assembly/index.ts",
     "./config-table": "./src/config/ConfigurationTable.tsx",
     "./drawing": "./src/drawing/index.ts",
     "./styles.css": "./src/styles/index.css"

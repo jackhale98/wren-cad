@@ -240,6 +240,7 @@ export function attachViewport(
   // touch taps right after a pen contact are palm rejected.
   if (wb.policy.penDraws) viewport.setInputPolicy({ penDraws: true });
   wb.syncViewport();
+  wb.assembly?.attachViewport();
   wb.syncSection();
   const view = wb.regen.get();
   if (view) wb.keepInView(view);
@@ -362,6 +363,7 @@ export function syncAttentionMarkers(wb: Workbench): void {
 export function pushHighlights(wb: Workbench): void {
   const v = wb.viewport;
   if (!v) return;
+  if (wb.assembly) return void wb.assembly.pushHighlights();
   const u = wb.ui.get();
   if (u.sketch) {
     wb.sketch?.pushHighlights();

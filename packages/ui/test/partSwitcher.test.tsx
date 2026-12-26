@@ -106,7 +106,76 @@ describe('PartSwitcher', () => {
   });
 });
 
+describe('PartSwitcher with assemblies', () => {
+  const setupBoth = (openId: string | null) => {
+    const assemblies = {
+      items: [{ id: 'x', name: 'Hinge' }],
+      openId,
+      onOpen: vi.fn(),
+      edit: { onAdd: vi.fn(), onRename: vi.fn(), onDelete: vi.fn() },
+    };
+    return { assemblies, ...setup({ assemblies }) };
+  };
+
+  it('names the open assembly, and going back to the part is a press', async () => {
+    const { onOpen, user } = setupBoth('x');
+    expect(trigger()).toHaveAccessibleName('Assembly: Hinge. Parts and assemblies list');
+    expect(trigger()).not.toHaveTextContent('2 parts');
+    await user.click(trigger());
+    expect(within(list()).getByRole('button', { name: 'Hinge' })).toHaveAttribute('aria-current');
+    const plate = within(list()).getByRole('button', { name: 'Plate' });
+    expect(plate).not.toHaveAttribute('aria-current');
+    await user.click(plate);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith('a');
+  });
+
+  it('opens, adds, renames and deletes them; a part may have the same name', async () => {
+    const { assemblies, edit, user } = setupBoth(null);
+    await user.click(trigger());
+    await user.click(within(list()).getByRole('button', { name: 'Rename Hinge' }));
+    await user.keyboard('Plate{Enter}');
+    expect(assemblies.edit.onRename).toHaveBeenCalledExactlyOnceWith('x', 'Plate');
+    expect(within(list()).queryByRole('button', { name: 'Duplicate Hinge' })).toBeNull();
+    await user.click(within(list()).getByRole('button', { name: 'Delete Hinge' }));
+    await user.click(screen.getByTestId('part-delete-confirm'));
+    expect(assemblies.edit.onDelete).toHaveBeenCalledExactlyOnceWith('x');
+    expect(edit.onDelete).not.toHaveBeenCalled();
+    await user.click(within(list()).getByRole('button', { name: 'Hinge' }));
+    expect(assemblies.onOpen).toHaveBeenCalledExactlyOnceWith('x');
+    await user.click(trigger());
+    await user.click(screen.getByTestId('assembly-new'));
+    expect(assemblies.edit.onAdd).toHaveBeenCalledOnce();
+  });
+
+  it('moves with the arrow keys from the last part to the first assembly', async () => {
+    const { user } = setupBoth(null);
+    await user.click(trigger());
+    within(list()).getByRole('button', { name: 'Pin' }).focus();
+    await user.keyboard('{ArrowDown}');
+    expect(within(list()).getByRole('button', { name: 'Hinge' })).toHaveFocus();
+  });
+});
+
 describe('PartsPanel with several parts', () => {
+  it('lists the assemblies after them, without an eye', () => {
+    const onSelectAssembly = vi.fn();
+    renderUI(
+      <PartsPanel
+        parts={[{ id: 'a', name: 'Plate' }]}
+        assemblies={[{ id: 'x', name: 'Hinge' }]}
+        selectedId="x"
+        onSelect={vi.fn()}
+        onSelectAssembly={onSelectAssembly}
+        onToggleVisible={vi.fn()}
+      />,
+    );
+    const hinge = screen.getByRole('button', { name: 'Hinge, assembly' });
+    expect(hinge).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /(Hide|Show) Hinge/ })).toBeNull();
+    fireEvent.click(hinge);
+    expect(onSelectAssembly).toHaveBeenCalledWith('x');
+  });
+
   it('marks the open part and offers the eye for it alone', () => {
     const onSelect = vi.fn();
     renderUI(

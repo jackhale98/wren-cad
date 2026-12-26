@@ -68,13 +68,16 @@ export {
 } from './components/StatusChip';
 export { ToolRail, type ToolRailProps } from './components/ToolRail';
 export {
+  assemblyTools,
   groupOf,
   type ToolDef,
   type ToolGroupDef,
   type ToolGroupId,
   type ToolId,
+  type ToolSetId,
   toolGroups,
   toolHint,
+  toolSets,
   tools,
 } from './components/tools';
 export { ValueChip, type ValueChipProps } from './components/ValueChip';

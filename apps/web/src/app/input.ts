@@ -108,22 +108,30 @@ export function writeRightClickFinishes(on: boolean): void {
 /** Phone setting "Use full editor" (ADR-101): per device, off by default. */
 export const FULL_EDITOR_KEY = 'wren.fullEditor';
 
-export function readFullEditor(): boolean {
+/** Setting "Preview: assemblies" (M6): per device, off until they are finished. */
+export const PREVIEW_ASSEMBLIES_KEY = 'wren.previewAssemblies';
+
+function readFlag(key: string): boolean {
   try {
-    return globalThis.localStorage?.getItem(FULL_EDITOR_KEY) === '1';
+    return globalThis.localStorage?.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-export function writeFullEditor(on: boolean): void {
+function writeFlag(key: string, on: boolean): void {
   try {
-    if (on) globalThis.localStorage?.setItem(FULL_EDITOR_KEY, '1');
-    else globalThis.localStorage?.removeItem(FULL_EDITOR_KEY);
+    if (on) globalThis.localStorage?.setItem(key, '1');
+    else globalThis.localStorage?.removeItem(key);
   } catch {
     // Storage may be unavailable (private mode): the setting lasts for the session.
   }
 }
+
+export const readFullEditor = (): boolean => readFlag(FULL_EDITOR_KEY);
+export const writeFullEditor = (on: boolean): void => writeFlag(FULL_EDITOR_KEY, on);
+export const readPreviewAssemblies = (): boolean => readFlag(PREVIEW_ASSEMBLIES_KEY);
+export const writePreviewAssemblies = (on: boolean): void => writeFlag(PREVIEW_ASSEMBLIES_KEY, on);
 
 export interface InputSettings {
   navigation: NavigationOptions;
@@ -158,12 +166,11 @@ export function withNavigation(s: InputSettings, navigation: NavigationOptions):
   return { ...s, navigation };
 }
 
-/** The command a binding runs in the contexts that are active (`sketch` or `model`, plus global). */
+/** The command a binding runs in the contexts that are active: the mode's own, plus global. */
 export function commandFor(
   s: InputSettings,
   bindingId: string,
-  sketch: boolean,
+  mode: Exclude<KeymapContext, 'global'>,
 ): KeymapCommand | undefined {
-  const ctx: KeymapContext[] = sketch ? ['sketch', 'global'] : ['model', 'global'];
-  return matchCommand(APP_COMMANDS, s.resolved, bindingId, ctx);
+  return matchCommand(APP_COMMANDS, s.resolved, bindingId, [mode, 'global']);
 }

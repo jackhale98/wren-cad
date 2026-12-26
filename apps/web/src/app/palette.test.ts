@@ -32,6 +32,18 @@ describe('palette commands by capability', () => {
       'open-file',
     ]);
   });
+  it('an assembly has no use for what makes or changes the features of a part', () => {
+    const caps = capabilitiesFor('desktop', { fullEditor: true });
+    const commands = ids.map((id) => ({ id, label: id }));
+    expect(allowedCommands(commands, caps, true).map((c) => c.id)).toEqual([
+      'settings',
+      'full-editor',
+      'new-part',
+      'section',
+      'undo',
+      'open-file',
+    ]);
+  });
   it('every other layout offers everything', () => {
     expect(offered(true, 'phone')).toEqual(ids);
     expect(offered(false, 'tablet')).toEqual(ids);

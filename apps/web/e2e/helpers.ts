@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import type { Measurement, WrenDoc, WrenTestHooks } from '@wren-cad/contracts';
+import type { Frame, Measurement, Vec3, WrenDoc, WrenTestHooks } from '@wren-cad/contracts';
 
 /** App-level E2E hooks (`window.__wrenApp`, see src/app/workbench.ts `testHooks`). */
 export interface AppHooks {
@@ -154,6 +154,19 @@ export interface AppHooks {
     bodies: { id: string; volume: number | null }[];
     connectors: string[] | null;
   } | null>;
+  /** M6 6.3: the open assembly as it is solved and shown; null while a part is open. */
+  assembly(): {
+    id: string;
+    selected: string[];
+    mateId: string | null;
+    tool: { kind: string } | null;
+    dragging: boolean;
+    bounds: { min: Vec3; max: Vec3 } | null;
+    /** By component. */
+    frames: Record<string, Frame>;
+    mates: { id: string; state: string; reason?: string }[];
+    shapes: { partId: string; state: string }[];
+  } | null;
   sentAttachments(): string[];
   attentionMarkers(): string[];
   pendingHeals(): Record<string, { path: string; name: string }[]>;
@@ -316,6 +329,7 @@ export const app = (page: Page) => ({
   projectFiles: () => page.evaluate(() => (window as unknown as W).__wrenApp.projectFiles()),
   partRecord: (partId?: string) =>
     page.evaluate((id) => (window as unknown as W).__wrenApp.partRecord(id), partId),
+  assembly: () => page.evaluate(() => (window as unknown as W).__wrenApp.assembly()),
   sentAttachments: () => page.evaluate(() => (window as unknown as W).__wrenApp.sentAttachments()),
   attentionMarkers: () =>
     page.evaluate(() => (window as unknown as W).__wrenApp.attentionMarkers()),

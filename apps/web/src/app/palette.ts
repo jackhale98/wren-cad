@@ -19,13 +19,28 @@ const NEEDS: Readonly<Record<string, keyof DeviceCapabilities>> = {
   'new-drawing': 'editDrawings',
   'new-part': 'editFeatures',
   'duplicate-part': 'editFeatures',
+  'new-assembly': 'editFeatures',
 };
+
+/** Commands about the open part: an assembly leaves them out. */
+const OF_A_PART: ReadonlySet<string> = new Set([
+  'box',
+  'cylinder',
+  'plane',
+  'boolean',
+  'flat-history',
+  'new-drawing',
+  'duplicate-part',
+  'origin-planes',
+]);
 
 export function allowedCommands(
   commands: readonly PaletteCommand[],
   caps: DeviceCapabilities,
+  inAssembly = false,
 ): PaletteCommand[] {
   return commands.filter((c) => {
+    if (inAssembly && OF_A_PART.has(c.id)) return false;
     const need = NEEDS[c.id];
     return need === undefined || caps[need] === true;
   });

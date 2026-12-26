@@ -47,6 +47,9 @@ export const DEFAULT_COMMANDS: readonly KeymapCommand[] = [
   cmd('tool:point', 'Point', 'Modeling', 'model', `Shift+${K('P')}`),
   cmd('tool:measure', 'Measure', 'Modeling', 'model', K('M')),
 
+  cmd('assembly:insert', 'Insert component', 'Assembly', 'assembly', K('I')),
+  cmd('assembly:fasten', 'Fasten', 'Assembly', 'assembly', K('F')),
+
   cmd('view:iso', 'Isometric view', 'View', 'global', 'Digit0', 'Digit7', 'Numpad0', 'Numpad7'),
   cmd('view:front', 'Front view', 'View', 'global', 'Digit1', 'Numpad1'),
   cmd('view:back', 'Back view', 'View', 'global', 'Digit2', 'Numpad2'),

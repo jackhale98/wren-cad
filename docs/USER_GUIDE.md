@@ -516,6 +516,29 @@ project's parameters, so one value can drive two parts.
 - **Undo** opens the part it changes, so you always see what it did.
 - **Export** writes the open part. Drawings, configurations and materials belong to one part each.
 
+### Assemblies (preview)
+
+An assembly shows several parts together, each as often as you need it. Turn on **Preview: assemblies** in
+Settings first. This is an early version: components can be fastened to each other, but not hinged or slid
+yet, and an assembly has no drawings, mass or export.
+
+- **New assembly** is in the list above the feature tree, below the parts. The assembly takes the place of
+  the open part on screen. The same list leads back to a part.
+- **Insert** (I) lists the project's parts and its other assemblies. Every press adds one. The first
+  component is fixed in place; the next ones appear beside it.
+- **Move.** Drag a component, or select it and type its position in the inspector. **Turn by** turns it
+  about X, Y or Z. On a touch screen, tap a component first, then drag it. Something that is fixed, or
+  fastened to something fixed, stays, and a message says what holds it.
+- **Fasten** (F) takes two picks: a face, edge or vertex of the component to move, then the place it goes
+  to on another component, or the assembly's origin. For a pin in a hole, pick the side of the pin, then the
+  edge of the hole. In the mate's panel, **Flip** turns the component over, and **Distance** and **Angle** set it
+  off. They take expressions and parameters.
+- **The tree** lists components and mates. Right-click a row, or press its **…** button, to rename, hide,
+  suppress, fix or delete it, or to open the part it shows.
+- **Edit a part** and its assemblies follow. When a mate loses the face or edge it was on, its row says so:
+  open the mate and choose **Pick again**.
+- On the phone, the **Parts** tab opens an assembly to look at.
+
 ### Bodies
 
 A part can have several bodies. A new feature with the **Add** operation joins the bodies it

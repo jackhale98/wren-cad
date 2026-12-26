@@ -9,6 +9,7 @@
 
 import type { DeviceCapabilities } from '@wren-cad/contracts';
 import { ConfigurationPill } from '@wren-cad/ui';
+import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { useConfigurationView } from './config-view';
 
@@ -21,6 +22,7 @@ export default function ConfigurationBar({
 }) {
   const v = useConfigurationView(wb);
   const phone = caps.layout === 'review';
+  if (useObservable(wb.openAssemblyId) !== null) return null; // these are a part's configurations
   if (phone && v.count === 0 && !v.missing) return null;
   return (
     <ConfigurationPill

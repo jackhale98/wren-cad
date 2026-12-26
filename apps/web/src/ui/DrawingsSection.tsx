@@ -7,6 +7,7 @@
 import type { Drawing, Part } from '@wren-cad/contracts';
 import { DrawingList, type DrawingListItem } from '@wren-cad/ui/drawing';
 import { useMemo, useSyncExternalStore } from 'react';
+import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 
@@ -24,6 +25,7 @@ export default function DrawingsSection({
   reviewOnly: boolean;
 }) {
   const doc = useSyncExternalStore(wb.subscribeDoc, wb.getDoc);
+  const inAssembly = useObservable(wb.openAssemblyId) !== null;
   const items = useMemo<DrawingListItem[]>(
     () => doc.drawings.map((d) => ({ id: d.id, name: d.name, summary: summary(d, doc.parts) })),
     [doc.drawings, doc.parts],
@@ -41,7 +43,11 @@ export default function DrawingsSection({
         drawings={items}
         size={touch ? 'touch' : 'md'}
         reviewOnly={reviewOnly}
-        {...(doc.parts.length === 0 ? { newDisabled: 'Add a part first' } : {})}
+        {...(doc.parts.length === 0
+          ? { newDisabled: 'Add a part first' }
+          : inAssembly
+            ? { newDisabled: 'Open the part to draw first' }
+            : {})}
         onOpen={(id) => wb.openDrawing(id)}
         onNew={() => wb.openDrawing(null)}
         onRename={(id, name) => {

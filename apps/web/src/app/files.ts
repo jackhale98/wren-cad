@@ -64,7 +64,8 @@ export function flushSave(wb: Workbench): Promise<void> {
 export async function thumbnail(wb: Workbench): Promise<Uint8Array | undefined> {
   const canvas = wb.canvas;
   const v = wb.viewport;
-  if (!canvas || !v || wb.shownBodies.size === 0 || wb.ui.get().sketch) return undefined;
+  const shown = wb.shownBodies.size > 0 || wb.assembly?.shown === true;
+  if (!canvas || !v || !shown || wb.ui.get().sketch) return undefined;
   // The thumbnail is the plain model: no tint, swept volume or Before view. Nothing is marked as
   // taken here, so the next save without a preview takes it (and a first one is still due).
   if (wb.changePreview.showing()) return undefined;
@@ -145,11 +146,14 @@ export function loadDocument(
     });
   }
   // The new project opens at its first part (a copy of a project has the same part ids).
+  const assembly = wb.openAssemblyId.get();
+  wb.leaveAssembly();
   const openPart = wb.openPartId.get();
   wb.openPartId.set(null);
   const r = wb.store.load(bundle.doc);
   if (!r.ok) {
     wb.openPartId.set(openPart);
+    if (assembly !== null) void wb.openAssembly(assembly);
     wb.toast(r.error, 'error');
     return false;
   }
@@ -331,10 +335,12 @@ export async function importFiles(
     );
     return;
   }
-  if (into === 'new' || !wb.part) {
+  const stem = (usable[0]?.name ?? 'Import').replace(/\.[^.]+$/, '');
+  if (into === 'current' && wb.openAssemblyId.get() !== null) {
+    if (!wb.addPart(stem)) return; // a file dropped on an assembly becomes a part of the project
+  } else if (into === 'new' || !wb.part) {
     await wb.flushSave();
     const doc = freshDocument();
-    const stem = (usable[0]?.name ?? 'Import').replace(/\.[^.]+$/, '');
     wb.loadDocument({ doc: { ...doc, meta: { ...doc.meta, name: stem } } }, false);
   }
   if (wb.ui.get().sketch) wb.sketch?.exit(true);
@@ -404,12 +410,12 @@ export async function exportFolder(
 export async function exportDoc(wb: Workbench, request: ExportRequest): Promise<void> {
   const part = wb.part;
   const view = wb.regen.get();
-  if (!part) return;
   wb.patchUi({ exporting: true });
   try {
     if (request.target === 'folder') return await exportFolder(wb);
     const lib = await import('../doc/library');
     if (request.target === 'wren') return await wb.exportWren();
+    if (!part) return;
     const { exportAll, exportBase, refuseIssues, refuseMissing } = await import('./config-export');
     // M3.7: files are named by part number; a missing configuration is never exported as Default.
     if (refuseMissing(wb) || (request.configurations !== 'all' && refuseIssues(wb))) return;

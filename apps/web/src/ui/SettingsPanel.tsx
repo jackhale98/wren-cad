@@ -50,6 +50,8 @@ export default function SettingsPanel({ wb, touch }: { wb: Workbench; touch: boo
   const panel = useRef<HTMLElement>(null);
   const tab = ui.settings ?? 'navigation';
   const fullEditor = useObservable(wb.fullEditor);
+  const previewAssemblies = useObservable(wb.previewAssemblies);
+  const canEdit = useObservable(wb.capabilities).editFeatures;
 
   useEffect(() => {
     let live = true;
@@ -113,6 +115,20 @@ export default function SettingsPanel({ wb, touch }: { wb: Workbench; touch: boo
           <p className="mt-1 text-2xs text-fg-subtle">
             The desktop layout with touch-size controls: sketches, features and drawings become
             editable. Your document stays as it is.
+          </p>
+        </div>
+      ) : null}
+      {canEdit ? (
+        <div className="border-b border-border px-3.5 py-2.5">
+          <Switch
+            label="Preview: assemblies"
+            checked={previewAssemblies}
+            onChange={(on) => wb.setPreviewAssemblies(on)}
+            className={touch ? 'min-h-11' : ''}
+          />
+          <p className="mt-1 text-2xs text-fg-subtle">
+            Put parts of a project together and fasten them. Unfinished: a project with an assembly
+            needs this version of Wren or a later one.
           </p>
         </div>
       ) : null}

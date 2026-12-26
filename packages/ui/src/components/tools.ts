@@ -10,8 +10,10 @@ import {
   Grid3x3,
   Hammer,
   Layers,
+  Link2,
   MoveDiagonal,
   MoveVertical,
+  PackagePlus,
   PenLine,
   Rotate3d,
   RotateCcw,
@@ -51,7 +53,11 @@ export type ToolId =
   | 'axis'
   | 'point'
   | 'measure'
-  | 'section';
+  | 'section'
+  | AssemblyToolId;
+
+/** Tools of an open assembly (M6 6.3); `section` is in both sets. */
+export type AssemblyToolId = 'insert' | 'fasten';
 
 export interface ToolDef {
   id: ToolId;
@@ -120,7 +126,9 @@ export type ToolGroupId =
   | 'hole'
   | 'pattern'
   | 'reference'
-  | 'inspect';
+  | 'inspect'
+  | AssemblyToolId
+  | 'section';
 
 export interface ToolGroupDef {
   id: ToolGroupId;
@@ -160,6 +168,35 @@ export const toolGroups: readonly ToolGroupDef[] = [
   { id: 'reference', label: 'Reference', Icon: Axis3d, tools: ['plane', 'axis', 'point'] },
   { id: 'inspect', label: 'Inspect', Icon: ScanSearch, tools: ['measure', 'section'] },
 ];
+
+const section = tools.find((t) => t.id === 'section') as ToolDef;
+
+/** What the command bar offers in an assembly instead: each is a direct button. */
+export const assemblyTools: readonly ToolDef[] = [
+  { id: 'insert', label: 'Insert', shortcut: 'I', Icon: PackagePlus },
+  { id: 'fasten', label: 'Fasten', shortcut: 'F', Icon: Link2 },
+  section,
+];
+
+/** What is open decides which tools the bar and the palette show. */
+export type ToolSetId = 'part' | 'assembly';
+
+export const toolSets: Record<
+  ToolSetId,
+  { label: string; tools: readonly ToolDef[]; groups: readonly ToolGroupDef[] }
+> = {
+  part: { label: 'Modeling tools', tools, groups: toolGroups },
+  assembly: {
+    label: 'Assembly tools',
+    tools: assemblyTools,
+    groups: assemblyTools.map(({ id, label, Icon }) => ({
+      id: id as ToolGroupId,
+      label,
+      Icon,
+      tools: [id],
+    })),
+  },
+};
 
 /** The group a tool lives in. */
 export function groupOf(id: ToolId): ToolGroupDef | undefined {

@@ -141,10 +141,13 @@ IndexedDB beside the library. It is never in a stored project and never synced; 
 - `sketches`, `references`: what the part shows besides its bodies.
 
 The open question here (all entities, or only those in use) was settled by measuring: all of them, 4 to
-8 kB per NIST model. A part without a current record has to be built once; 6.3 does that when an
-assembly opens.
+8 kB per NIST model. A part without a current record is built once, in the background, when an
+assembly that shows it opens (6.3, `AssemblyShapes`).
 
 ## 5. Solving (`modeling.ts`, worker API)
+
+**Fasten is built (6.3):** `AssemblySolver` in `packages/document/src/assembly-solve.ts` places fastened components in
+closed form, on the main thread (no iteration, no Wasm). What follows is the draft for the other mates (6.4).
 
 ```ts
 export interface AssemblySolveResult {

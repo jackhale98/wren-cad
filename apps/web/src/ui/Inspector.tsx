@@ -77,7 +77,7 @@ export function describeRef(doc: WrenDoc, ref: EntityRef): string {
   return owner ? `${kind} of ${owner.name}` : kind;
 }
 
-function DocumentSection({ wb }: { wb: Workbench }) {
+export function DocumentSection({ wb }: { wb: Workbench }) {
   const doc = useDoc(wb);
   const [draft, setDraft] = useState<string | null>(null);
   return (

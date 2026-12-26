@@ -17,7 +17,7 @@ import { BirdMark } from '../brand/Bird';
 import type { PaletteCommand } from '../components/CommandPalette';
 import { type ParamLinks, ParamLinksContext, ParamNamesContext } from '../components/paramNames';
 import { Button, cn, IconButton, TooltipProvider } from '../components/primitives';
-import { toolHint, tools } from '../components/tools';
+import { toolHint, toolSets } from '../components/tools';
 import { ExportMenu } from '../export/ExportMenu';
 import type { FeatureTreeProps } from '../features/FeatureTree';
 import { defaultFormatValue } from '../format';
@@ -110,6 +110,7 @@ export function ShellRoot({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const { tools } = toolSets[props.toolSet ?? 'part'];
   const commands = useMemo<PaletteCommand[]>(
     () => [
       ...tools.flatMap(({ id, label, shortcut, Icon }) => {
@@ -142,6 +143,7 @@ export function ShellRoot({
       props.commands,
       props.enabledTools,
       props.onTool,
+      tools,
     ],
   );
 

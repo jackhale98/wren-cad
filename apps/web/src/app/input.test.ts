@@ -48,28 +48,28 @@ describe('app keymap', () => {
       expect(c.commands).toEqual([]);
       expect(c.reserved).toBeUndefined();
     }
-    expect(commandFor(settings(), 'KeyH', false)?.id).toBe('before');
-    expect(commandFor(settings(), 'KeyH', true)).toBeUndefined();
+    expect(commandFor(settings(), 'KeyH', 'model')?.id).toBe('before');
+    expect(commandFor(settings(), 'KeyH', 'sketch')).toBeUndefined();
     // Rebindable like the others.
-    expect(commandFor(settings({ before: ['KeyJ'] }), 'KeyJ', false)?.id).toBe('before');
-    expect(commandFor(settings({ before: ['KeyJ'] }), 'KeyH', false)).toBeUndefined();
+    expect(commandFor(settings({ before: ['KeyJ'] }), 'KeyJ', 'model')?.id).toBe('before');
+    expect(commandFor(settings({ before: ['KeyJ'] }), 'KeyH', 'model')).toBeUndefined();
   });
 
   it('matches by physical key in the active contexts', () => {
     const s = settings();
-    expect(commandFor(s, 'KeyE', false)?.id).toBe('tool:extrude');
-    expect(commandFor(s, 'KeyE', true)?.id).toBe('sketch:extend');
-    expect(commandFor(s, 'Shift+KeyE', true)?.id).toBe('sketch:ellipse');
-    expect(commandFor(s, 'Mod+KeyZ', true)?.id).toBe('undo');
-    expect(commandFor(s, 'KeyQ', true)?.id).toBe('radial');
-    expect(commandFor(s, 'KeyB', false)).toBeUndefined(); // a sketch-only key
+    expect(commandFor(s, 'KeyE', 'model')?.id).toBe('tool:extrude');
+    expect(commandFor(s, 'KeyE', 'sketch')?.id).toBe('sketch:extend');
+    expect(commandFor(s, 'Shift+KeyE', 'sketch')?.id).toBe('sketch:ellipse');
+    expect(commandFor(s, 'Mod+KeyZ', 'sketch')?.id).toBe('undo');
+    expect(commandFor(s, 'KeyQ', 'sketch')?.id).toBe('radial');
+    expect(commandFor(s, 'KeyB', 'model')).toBeUndefined(); // a sketch-only key
   });
 
   it('follows overrides, and an unbound command stops firing', () => {
     const s = settings({ 'tool:extrude': ['KeyJ'], 'tool:fillet': [] });
-    expect(commandFor(s, 'KeyJ', false)?.id).toBe('tool:extrude');
-    expect(commandFor(s, 'KeyE', false)).toBeUndefined();
-    expect(commandFor(s, 'KeyF', false)).toBeUndefined();
+    expect(commandFor(s, 'KeyJ', 'model')?.id).toBe('tool:extrude');
+    expect(commandFor(s, 'KeyE', 'model')).toBeUndefined();
+    expect(commandFor(s, 'KeyF', 'model')).toBeUndefined();
   });
 
   it('sanitises stored overrides and applies new ones', () => {
@@ -85,7 +85,7 @@ describe('app keymap', () => {
     expect(Object.keys(clean)).toEqual([]);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     const next = withKeymap(settings(), { 'tool:extrude': ['KeyJ'] });
-    expect(commandFor(next, 'KeyJ', false)?.id).toBe('tool:extrude');
+    expect(commandFor(next, 'KeyJ', 'model')?.id).toBe('tool:extrude');
   });
   it('M3.8: "Right click finishes the current sketch tool" is on by default and persists', () => {
     const store = new Map<string, string>();

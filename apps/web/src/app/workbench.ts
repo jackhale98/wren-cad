@@ -53,6 +53,7 @@ import {
   type SheetTabId,
   type ToolId,
 } from '@wren-cad/ui';
+import type { AssemblySession } from '../assembly/session';
 import { type Autosaver, createAutosaver } from '../doc/autosave';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 import type { DocLibrary, OpenedFile, ProjectBundle, StoredBundle } from '../doc/library';
@@ -81,12 +82,20 @@ import { activeIdOf, type MassSummaryView } from './config-model';
 import * as editLayout from './edit-layout';
 import * as fileOps from './files';
 import type { BubbleActionId } from './gestures';
-import { commandFor, type InputSettings, loadInput, readFullEditor } from './input';
+import {
+  commandFor,
+  type InputSettings,
+  loadInput,
+  readFullEditor,
+  readPreviewAssemblies,
+  writePreviewAssemblies,
+} from './input';
 import * as keys from './keyboard';
 import * as librarySave from './library-save';
 import { MeasureTool } from './measure-tool';
 import type { MotionPrefs } from './motion';
 import { type Observable, observable } from './observable';
+import * as assemblies from './open-assembly';
 import * as parts from './open-part';
 import { PartRecords } from './part-records';
 import * as pointer from './pointer';
@@ -360,6 +369,7 @@ export class Workbench {
     this.boot?.dispose();
     this.boot = null;
     this.sketch?.dispose();
+    this.leaveAssembly();
     this.records.dispose();
   }
 
@@ -583,8 +593,9 @@ export class Workbench {
   /** Parts the engine holds shapes of, least recently built first. */
   readonly builtParts = new Set<Id>();
 
-  /** The part being shown and edited. */
+  /** The part being shown and edited; null while an assembly is. */
   get part(): Part | null {
+    if (this.openAssemblyId.get() !== null) return null;
     return openPartOf(this.doc, this.openPartId.get());
   }
 
@@ -606,8 +617,8 @@ export class Workbench {
     parts.partBuilt(this, id);
   }
 
-  addPart(): boolean {
-    return parts.addPart(this);
+  addPart(name?: string): boolean {
+    return parts.addPart(this, name);
   }
 
   duplicatePart(id: Id): boolean {
@@ -620,6 +631,41 @@ export class Workbench {
 
   removePart(id: Id): boolean {
     return parts.removePart(this, id);
+  }
+
+  // ------------------------------------------------------------------ assemblies (M6 6.3)
+
+  /** The assembly on screen instead of a part. Set by `openAssembly` and `leaveAssembly` only. */
+  readonly openAssemblyId = observable<Id | null>(null);
+  /** Its controller, once its chunk has loaded; `assemblyReady` counts up then. */
+  assembly: AssemblySession | null = null;
+  readonly assemblyReady = observable(0);
+  /** "Preview: assemblies" (per device): offers them in projects that have none yet. */
+  readonly previewAssemblies = observable(readPreviewAssemblies());
+
+  setPreviewAssemblies(on: boolean): void {
+    writePreviewAssemblies(on);
+    this.previewAssemblies.set(on);
+  }
+
+  openAssembly(id: Id): Promise<boolean> {
+    return this.track(assemblies.openAssembly(this, id));
+  }
+
+  leaveAssembly(): void {
+    assemblies.leaveAssembly(this);
+  }
+
+  addAssembly(): Promise<boolean> {
+    return this.track(assemblies.addAssembly(this));
+  }
+
+  renameAssembly(id: Id, name: string): void {
+    assemblies.renameAssembly(this, id, name);
+  }
+
+  removeAssembly(id: Id): boolean {
+    return assemblies.removeAssembly(this, id);
   }
 
   // ------------------------------------------------------------------ document changes
@@ -647,6 +693,7 @@ export class Workbench {
     if (u.featureId && !ids.has(u.featureId)) this.patchUi({ featureId: null, picking: null });
     if (u.sketch && !ids.has(u.sketch.featureId)) this.sketch?.exit(false);
     this.sketch?.onDocChange();
+    this.assembly?.onDocChange();
     this.refreshSketchVisibility();
   }
 
@@ -1388,7 +1435,7 @@ export class Workbench {
   /** The sketch toolbar's tool keys from the keymap: a tool id, `construction`, or null. */
   sketchShortcut = (e: KeyboardEvent): string | null => {
     const id = eventBindingId(e);
-    const cmd = id ? commandFor(this.input.get(), id, true) : undefined;
+    const cmd = id ? commandFor(this.input.get(), id, 'sketch') : undefined;
     if (!cmd?.id.startsWith('sketch:')) return null;
     return cmd.id.slice('sketch:'.length);
   };
@@ -1577,6 +1624,10 @@ export class Workbench {
 
   /** Opens the drawing route (M4) and the part it draws; `null` starts a new one of the open part. */
   openDrawing(id: Id | null = null): void {
+    if (id === null && this.openAssemblyId.get() !== null) {
+      this.toast('Open the part to draw first', 'info');
+      return;
+    }
     const subject = this.doc.drawings.find((d) => d.id === id)?.subject.partId;
     // A part that is gone still opens its drawing, which says so.
     if (this.doc.parts.some((p) => p.id === subject) && !this.openPart(subject as Id)) return;

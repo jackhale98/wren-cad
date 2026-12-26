@@ -35,7 +35,7 @@ interface Address {
 
 interface Waiting extends Address {
   record: PartRecord;
-  /** The live result it was made from; absent for one that came with a file. */
+  /** The live result it was made from; absent for one from a file or built for an assembly. */
   from?: RegenView;
 }
 
@@ -68,12 +68,16 @@ export class PartRecords {
     return this.store;
   }
 
-  /** `doc` is the stored document: the part is taken in its active configuration. */
-  private addressOf(doc: WrenDoc, partId: Id): Address | null {
-    const key = partKey(resolveConfiguration(doc, partId).doc, partId);
+  /**
+   * `doc` is the stored document. `configurationId`: omitted = the part's active configuration,
+   * `null` = Default (an assembly says which one it uses).
+   */
+  private addressOf(doc: WrenDoc, partId: Id, configurationId?: Id | null): Address | null {
+    const key = partKey(resolveConfiguration(doc, partId, configurationId).doc, partId);
     if (key === null) return null;
-    const configuration = doc.parts.find((p) => p.id === partId)?.activeConfigurationId ?? '';
-    return { id: [doc.meta.id ?? '', partId, configuration], key };
+    const active = doc.parts.find((p) => p.id === partId)?.activeConfigurationId;
+    const configuration = configurationId === undefined ? active : configurationId;
+    return { id: [doc.meta.id ?? '', partId, configuration ?? ''], key };
   }
 
   private remember(record: PartRecord): void {
@@ -99,9 +103,9 @@ export class PartRecords {
   }
 
   /** The shape of a part as the document has it now, from memory or storage; null when unknown. */
-  async read(doc: WrenDoc, partId: Id): Promise<PartRecord | null> {
+  async read(doc: WrenDoc, partId: Id, configurationId?: Id | null): Promise<PartRecord | null> {
     try {
-      const at = this.addressOf(doc, partId);
+      const at = this.addressOf(doc, partId, configurationId);
       if (!at) return null;
       const known = this.known(at);
       if (known) return known;
@@ -129,6 +133,15 @@ export class PartRecords {
     const record = recordOf(at.key, view.result, !massPending(this.wb));
     this.remember(record);
     this.waiting.set(nameOf(at.id), { ...at, record, from: view });
+    this.schedule();
+  }
+
+  /** A shape an assembly had to build: kept until the part itself is opened and gives a whole one. */
+  add(doc: WrenDoc, partId: Id, configurationId: Id | null, record: PartRecord): void {
+    const at = this.addressOf(doc, partId, configurationId);
+    if (at?.key !== record.key) return;
+    this.remember(record);
+    this.waiting.set(nameOf(at.id), { ...at, record });
     this.schedule();
   }
 

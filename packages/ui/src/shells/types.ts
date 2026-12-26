@@ -2,7 +2,7 @@ import type { DeviceTier, KernelStatus, RuntimeDiagnostics } from '@wren-cad/con
 import type { ReactNode } from 'react';
 import type { PaletteCommand } from '../components/CommandPalette';
 import type { ContextBubbleProps } from '../components/ContextBubble';
-import type { ToolId } from '../components/tools';
+import type { ToolId, ToolSetId } from '../components/tools';
 import type { ValueChipProps } from '../components/ValueChip';
 import type { ExportFolderProps } from '../export/ExportForm';
 import type {
@@ -143,6 +143,13 @@ export interface ShellProps {
   /* ---- M6 several parts in one project ---- */
   /** Which part is open, with the list to switch (`PartSwitcher`): the head of the feature panel. */
   partBar?: ReactNode;
+  /**
+   * An assembly is open (6.3): its tree, under this name, in the place of the features on every
+   * tier. The command bar and the palette then show `toolSets.assembly`.
+   */
+  assembly?: { label: string; tree: ReactNode };
+  /** `assembly` with an assembly open; a part's tools otherwise. */
+  toolSet?: ToolSetId;
 
   /* ---- M3.7 part configurations ---- */
   /** The part's configurations for the export form (active or all, one file each). */

@@ -26,6 +26,24 @@ describe('CommandBar (grouped)', () => {
     for (const id of direct) expect(bar().querySelector(`[data-tool="${id}"]`)).not.toBeNull();
   });
 
+  it('an open assembly has its own tools, each a button', async () => {
+    const onTool = vi.fn();
+    renderUI(
+      <CommandBar
+        toolSet="assembly"
+        enabledTools={['insert', 'fasten', 'section']}
+        onTool={onTool}
+      />,
+    );
+    const assembly = screen.getByRole('toolbar', { name: 'Assembly tools' });
+    const names = within(assembly)
+      .getAllByRole('button')
+      .map((b) => b.dataset.tool);
+    expect(names.slice(0, 3)).toEqual(['insert', 'fasten', 'section']);
+    await userEvent.click(within(assembly).getByRole('button', { name: /Fasten/ }));
+    expect(onTool).toHaveBeenCalledWith('fasten');
+  });
+
   it('drops the labels when they do not fit, and fades the edge that hides more', () => {
     const room = (px: number, scrollWidth: number) => {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px);

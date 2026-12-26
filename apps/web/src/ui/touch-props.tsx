@@ -215,7 +215,11 @@ export function usePartsProps(wb: Workbench): PartsPanelProps {
   const doc = useDoc(wb);
   useObservable(wb.ui);
   const open = wb.part?.id;
+  const openAssembly = useObservable(wb.openAssemblyId);
+  const several = doc.parts.length + doc.assemblies.length > 1;
   return {
+    assemblies: doc.assemblies,
+    onSelectAssembly: (id) => void wb.openAssembly(id),
     parts: doc.parts.map((p) => {
       const color = p.color ?? p.material?.appearance;
       return {
@@ -225,7 +229,7 @@ export function usePartsProps(wb: Workbench): PartsPanelProps {
         ...(color ? { color } : {}),
       };
     }),
-    ...(doc.parts.length > 1 ? { selectedId: open ?? null } : {}),
+    ...(several ? { selectedId: openAssembly ?? open ?? null } : {}),
     onSelect: (id) => wb.focusPart(id),
     onToggleVisible: (id, visible) => wb.setPartVisible(id, visible),
     // M4: drawings, review only on a phone (PLAN §9.1: editing there is parameters and simple features).

@@ -31,6 +31,9 @@ import { describeRef, useDoc } from './Inspector';
 import { MotionReconnectChip } from './MotionReconnectChip';
 
 const LibraryPanel = lazy(() => import('./LibraryPanel'));
+const AssemblyOverlay = lazy(() =>
+  import('../assembly/panes').then((m) => ({ default: m.OverlayPane })),
+);
 // The inline extrude depth loads when an extrude is first edited.
 const ExtrudeDepth = lazy(() => import('./ExtrudeDepth'));
 // Sketch Edit-menu panels: only in sketch mode, so not on the initial route.
@@ -291,7 +294,8 @@ function BoxBand({ box }: { box: NonNullable<UiState['box']> }) {
 export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean }) {
   const ui = useObservable(wb.ui);
   const doc = useDoc(wb);
-  const { part } = wb;
+  useObservable(wb.assemblyReady);
+  const { part, assembly } = wb;
   const session = wb.sketch;
   // Edit-only overlays (sketch layer, toolbar, feature handles) follow the capability, so a layout
   // that cannot edit never shows them even if an edit were left open (ADR-101).
@@ -435,7 +439,10 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
 
       {ui.chooser ? (
         <WhichOneChooserLazy
-          candidates={ui.chooser.hits.map((h, i) => candidateFor(doc, h, i))}
+          candidates={ui.chooser.hits.map((h, i) => {
+            const c = candidateFor(doc, h, i);
+            return assembly ? { ...c, label: assembly.labelOfHit(h) } : c;
+          })}
           at={{ x: ui.chooser.x, y: ui.chooser.y }}
           size={touch ? 'touch' : 'md'}
           onHover={(id) => wb.previewChooser(id === null ? null : Number(id))}
@@ -544,6 +551,11 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
               {shownPrompt}
             </PromptChip>
           </div>
+        ) : null}
+        {assembly && !ui.section.picking ? (
+          <Suspense fallback={null}>
+            <AssemblyOverlay wb={wb} session={assembly} touch={touch} />
+          </Suspense>
         ) : null}
         {ui.section.enabled && !ui.section.picking && !hideSectionChip ? (
           <div data-testid="section-chip-slot">

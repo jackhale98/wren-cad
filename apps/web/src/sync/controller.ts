@@ -142,7 +142,7 @@ export interface RemoteResult {
 export interface SyncHost {
   currentId(): string | undefined;
   doc(): WrenDoc;
-  /** The part on screen (`modeling` holds its live model); null in a project without parts. */
+  /** The part on screen (`modeling` holds its live model); null while an assembly is open. */
   part(): Part | null;
   extra(): ProjectFiles;
   /** Runs `fn` with the library, one at a time with the app's own saves (null: no storage). */
@@ -1318,14 +1318,14 @@ export class SyncController {
     }
     const modeling = await this.host.modeling();
     const part = this.host.part();
-    if (!modeling || !part)
+    if (!modeling)
       return void this.patchProject({
         notice: 'The geometry kernel is needed to export the release.',
       });
     const exports = await releaseExports({
       modeling,
       doc: this.host.doc(),
-      openPartId: part.id,
+      openPartId: part?.id ?? null,
       attachments: (doc, id) => this.host.attachments(doc, id),
       built: (id) => this.host.partBuilt(id),
     });

@@ -50,6 +50,7 @@ export function local(
 export function pickKinds(wb: Workbench): PickKind[] {
   const u = wb.ui.get();
   if (u.section.picking) return ['face'];
+  if (wb.assembly) return wb.assembly.pickKinds();
   if (u.measure?.active) return ['face', 'edge', 'vertex'];
   if (u.picking) return wb.pickAccepts()?.kinds ?? [];
   if (u.prompt) return TOOL_NEEDS[u.prompt.tool].kinds;
@@ -147,7 +148,7 @@ export function onPointerMove(wb: Workbench, e: PointerEvent): void {
     wb.sketch?.onPointerMove(e);
     return;
   }
-  if (wb.boxMove(e)) return;
+  if (wb.assembly?.move(e) || wb.boxMove(e)) return;
   if (wb.penHold && e.pointerId === wb.penHold.id) {
     if (Math.hypot(e.clientX - wb.penHold.x, e.clientY - wb.penHold.y) > BOX_DRAG_PX)
       wb.endPenHold();
@@ -164,6 +165,7 @@ export function onPointerMove(wb: Workbench, e: PointerEvent): void {
 
 export function boxAllowed(wb: Workbench): boolean {
   const u = wb.ui.get();
+  if (wb.assembly?.picksGeometry) return false;
   return !(u.picking || u.prompt || u.measure?.active || u.section.picking || u.pushPull);
 }
 
@@ -200,6 +202,7 @@ export async function applyBox(
   box: NonNullable<UiState['box']>,
   mods: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
 ): Promise<void> {
+  if (wb.assembly) return wb.assembly.box(box, mods);
   const v = wb.viewport;
   if (!v) return;
   const hits = v.pickRect(
@@ -239,6 +242,7 @@ export function startPenHold(wb: Workbench, e: PointerEvent): void {
   const timer = setTimeout(() => {
     wb.penHold = null;
     wb.boxDown = null;
+    wb.assembly?.dropDrag(id);
     wb.penOpened = id; // its lift is the end of the long press, not a click
     const at = wb.local({ clientX: x, clientY: y });
     const hit = resolvePick(wb.pickAt(at.x, at.y, 'pen', wb.pickKinds()), {
@@ -255,6 +259,7 @@ export function setHover(wb: Workbench, hit: PickHit | null): void {
     wb.sketch?.setHover(null);
     return;
   }
+  if (wb.assembly) return void wb.assembly.hoverPick(hit);
   const same =
     (hit === null && u.hover === null) || (hit && u.hover && hitKey(hit) === hitKey(u.hover));
   if (same) return;
@@ -285,9 +290,12 @@ export function onPointerDown(wb: Workbench, e: PointerEvent): void {
     wb.downs.drop(e.pointerId);
     return;
   }
+  // In an assembly a press on a component drags that. (A second finger is always the camera's.)
+  if (e.pointerType === 'touch' && wb.downs.size > 1) wb.assembly?.dropDrag();
+  const held = wb.assembly?.press(e) === true;
   // Left button, mouse or Pencil: a drag from here is a box selection (touch keeps orbit).
   if (e.button === 0 && e.pointerType !== 'touch') {
-    if (wb.boxAllowed()) {
+    if (!held && wb.boxAllowed()) {
       wb.boxDown = { id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
       (e.target as Element | null)?.setPointerCapture?.(e.pointerId);
     }
@@ -304,6 +312,7 @@ export function onPointerUp(wb: Workbench, e: PointerEvent): void {
     wb.penOpened = null;
     return;
   }
+  if (wb.assembly?.release(e)) return;
   if (!wb.ui.get().sketch && wb.boxEnd(e)) return;
   wb.boxDown = null;
   if (wb.ui.get().sketch) {
@@ -325,6 +334,7 @@ export function onPointerCancel(wb: Workbench, e: PointerEvent): void {
     if (wb.ui.get().box) wb.patchUi({ box: null });
   }
   if (wb.penHold?.id === e.pointerId) wb.endPenHold();
+  wb.assembly?.dropDrag(e.pointerId);
   wb.pushPull.onPointerCancel(e);
   wb.sectionTool.onPointerCancel(e);
   wb.sketch?.onPointerCancel(e);
@@ -351,6 +361,7 @@ export function tapAt(
   additive: boolean,
 ): void {
   if (wb.ui.get().bubble) wb.patchUi({ bubble: null });
+  if (wb.assembly) return void wb.assembly.tap(x, y, pointerType, additive);
   const { best, ties } = resolvePick(wb.pickAt(x, y, pointerType, wb.pickKinds()), {
     pointerType,
   });
@@ -412,6 +423,7 @@ export function onGesture(wb: Workbench, g: ViewportGesture): void {
 export function zoomToHit(wb: Workbench, hit: PickHit): void {
   const v = wb.viewport;
   if (!v) return;
+  if (wb.assembly) return void wb.assembly.zoomTo(hit);
   // `zoomTo`'s radius fills about half the view: half the face's radius makes it fill the view.
   const f = hit.kind === 'face' ? wb.face(hit.bodyId, hit.index) : null;
   const diag = partDiagonal(wb.regen.get()?.result);
@@ -435,6 +447,7 @@ export async function applyChoice(
 ): Promise<void> {
   wb.choices++;
   wb.patchUi({ chooser: null });
+  if (wb.assembly) return wb.assembly.choose(hit, additive);
   const u = wb.ui.get();
   const part = wb.part;
   if (!part) return;

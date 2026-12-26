@@ -127,6 +127,7 @@ export function sectionSettings(wb: Workbench): SectionSettings {
 }
 
 export function bounds(wb: Workbench) {
+  if (wb.assembly) return wb.assembly.bounds();
   return unionBounds((wb.regen.get()?.result.bodies ?? []).map((b) => b.mesh.bbox));
 }
 
@@ -142,7 +143,8 @@ export function syncSection(wb: Workbench): void {
 }
 
 export function sectionFromFace(wb: Workbench, hit: PickHit): void {
-  const f = hit.kind === 'face' ? wb.face(hit.bodyId, hit.index) : null;
+  const face = () => wb.assembly?.face(hit) ?? wb.face(hit.bodyId, hit.index);
+  const f = hit.kind === 'face' ? face() : null;
   if (!f) return;
   if (!f.planar) {
     wb.toast('Pick a flat face for the section plane.', 'info');
@@ -158,6 +160,7 @@ export function sectionFromFace(wb: Workbench, hit: PickHit): void {
 }
 
 export function selectionLabel(wb: Workbench, hit: PickHit): string | null {
+  if (wb.assembly) return wb.assembly.labelOfHit(hit);
   const mesh = wb.regen.get()?.result.bodies.find((b) => b.id === hit.bodyId)?.mesh;
   const name =
     hit.kind === 'face'
@@ -225,6 +228,7 @@ export function cancel(wb: Workbench): boolean {
   else if (u.pushPull) wb.pushPull.cancel();
   else if (u.section.picking) wb.setSection({ picking: false });
   else if (u.measure?.active) wb.measure.stop();
+  else if (wb.assembly?.cancel()) return true;
   else if (u.picking) wb.patchUi({ picking: null });
   else if (u.prompt) wb.patchUi({ prompt: null });
   else if (u.selection.length) wb.clearSelection();

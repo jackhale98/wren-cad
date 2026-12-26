@@ -501,7 +501,7 @@ export function findReserved(
 /* ------------------------------------------------------------------------- commands */
 
 /** Where a command is available. `global` is available in every context. */
-export type KeymapContext = 'global' | 'model' | 'sketch';
+export type KeymapContext = 'global' | 'model' | 'sketch' | 'assembly';
 
 export interface KeymapCommand {
   id: string;

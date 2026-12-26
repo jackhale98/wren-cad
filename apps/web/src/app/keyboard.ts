@@ -45,7 +45,9 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
   if (!id) return;
   const u = wb.ui.get();
   const sketching = u.sketch !== null;
-  const cmd = commandFor(wb.input.get(), id, sketching);
+  const { assembly } = wb;
+  const mode = sketching ? 'sketch' : assembly ? 'assembly' : 'model';
+  const cmd = commandFor(wb.input.get(), id, mode);
   const typing = isTyping(e.target);
   if (!cmd) {
     // Tab: cycle the preselection under a still pointer (focus is on the page, not a control).
@@ -69,9 +71,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       void wb.choose(hit, e.shiftKey);
       return;
     }
-    if (sketching && (e.key === 'Delete' || e.key === 'Backspace') && !typing) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && !u.drawing) {
+      if (!sketching && !assembly) return;
       e.preventDefault();
-      wb.sketch?.deleteSelected();
+      if (sketching) wb.sketch?.deleteSelected();
+      else assembly?.deleteSelected();
     }
     return;
   }
@@ -127,7 +131,10 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       return;
   }
   if (sketching) return; // the sketch toolbar owns the sketch tool keys
-  if (cmd.id.startsWith('tool:')) {
+  if (cmd.id.startsWith('assembly:')) {
+    e.preventDefault();
+    wb.assembly?.startTool(cmd.id.slice('assembly:'.length) as 'insert' | 'fasten');
+  } else if (cmd.id.startsWith('tool:')) {
     e.preventDefault();
     const tool = cmd.id.slice('tool:'.length) as ModelTool | FeatureTool;
     if (tool === 'sketch') wb.sketchTool();
@@ -177,6 +184,7 @@ export function repeatLast(wb: Workbench): void {
     wb.sketch?.repeatTool();
     return;
   }
+  if (wb.assembly) return void wb.assembly.repeat();
   const last = wb.ui.get().lastTool;
   if (!last) return;
   if (last === 'sketch') wb.sketchTool();
@@ -185,6 +193,7 @@ export function repeatLast(wb: Workbench): void {
 
 export function lastCommandLabel(wb: Workbench): string | null {
   if (wb.ui.get().sketch) return wb.sketch?.lastToolLabel() ?? null;
+  if (wb.assembly) return wb.assembly.lastToolLabel();
   return wb.ui.get().lastTool;
 }
 
@@ -192,6 +201,7 @@ export function radialAction(wb: Workbench, id: string): void {
   wb.patchUi({ radial: null });
   if (id === 'repeat') wb.repeatLast();
   else if (id === 'sketch:finish') wb.sketch?.finish();
+  else if (id.startsWith('assembly:')) wb.assembly?.runAction(id.slice('assembly:'.length));
   else if (id.startsWith('sketch:')) wb.sketch?.setTool(id.slice(7) as SketchToolId);
   else if (id === 'iso') wb.viewport?.setView('iso', true);
   else if (id === 'folder:add') void wb.addFolder(wb.folderRunOf(wb.treeSelection.get()));
@@ -213,7 +223,9 @@ export async function openRadial(
   const u = wb.ui.get();
   // The selection is set synchronously (the menu's items follow it); its persistent reference
   // resolves in the kernel afterwards. The menu never waits for that round trip (ADR-076).
-  if (!u.sketch && hit && !u.selection.some((s) => s.key === hitKey(hit)))
+  if (wb.assembly) {
+    if (hit) wb.assembly.selectForMenu(hit);
+  } else if (!u.sketch && hit && !u.selection.some((s) => s.key === hitKey(hit)))
     void wb.track(wb.selectHit(hit, false));
   const r = wb.canvas?.getBoundingClientRect();
   wb.patchUi({

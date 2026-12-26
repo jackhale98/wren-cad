@@ -11,13 +11,20 @@ import {
   tools,
 } from '@wren-cad/ui';
 import {
+  Anchor,
   CircleMinus,
+  EyeOff,
+  FlipVertical2,
   FolderInput,
+  Link2,
   Maximize,
+  PackageOpen,
+  PackagePlus,
   PenLine,
   Redo2,
   Scissors,
   SlidersHorizontal,
+  Trash2,
   Undo2,
   Box as ViewIcon,
   X as XIcon,
@@ -44,6 +51,16 @@ const EXTRA: Record<string, { label: string; icon: ReactNode }> = {
   iso: { label: 'Isometric', icon: <ViewIcon className={ic} aria-hidden /> },
   undo: { label: 'Undo', icon: <Undo2 className={ic} aria-hidden /> },
   redo: { label: 'Redo', icon: <Redo2 className={ic} aria-hidden /> },
+  'assembly:insert': {
+    label: 'Insert',
+    icon: <PackagePlus className={ic} aria-hidden />,
+  },
+  'assembly:fasten': { label: 'Fasten', icon: <Link2 className={ic} aria-hidden /> },
+  'assembly:fix': { label: 'Fix or free', icon: <Anchor className={ic} aria-hidden /> },
+  'assembly:hide': { label: 'Hide', icon: <EyeOff className={ic} aria-hidden /> },
+  'assembly:open': { label: 'Open', icon: <PackageOpen className={ic} aria-hidden /> },
+  'assembly:flip': { label: 'Flip', icon: <FlipVertical2 className={ic} aria-hidden /> },
+  'assembly:delete': { label: 'Delete', icon: <Trash2 className={ic} aria-hidden /> },
   'sketch:finish': { label: 'Finish sketch', icon: <XIcon className={ic} aria-hidden /> },
 };
 

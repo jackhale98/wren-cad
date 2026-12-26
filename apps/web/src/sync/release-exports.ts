@@ -8,7 +8,8 @@ export interface ReleaseExportHost {
   modeling: Modeling;
   doc: WrenDoc;
   /** The part on screen: the engine already holds it as it is now. */
-  openPartId: Id;
+  /** The part the engine has as it is on screen; null when an assembly is open. */
+  openPartId: Id | null;
   /** The files a part's imports read. */
   attachments(doc: WrenDoc, partId: Id): Record<string, Uint8Array>;
   /** The engine now holds this part's shapes too (`Workbench.partBuilt`). */

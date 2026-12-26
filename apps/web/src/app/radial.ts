@@ -83,6 +83,21 @@ export function modelRadialIds(
   return ['measure', 'fit', 'undo', 'redo'];
 }
 
+/** An open assembly (M6 6.3), by what is selected in it. `assembly:*` go to its session. */
+export function assemblyRadialIds(sel: 'nothing' | 'mate' | 'component' | 'components'): string[] {
+  if (sel === 'nothing')
+    return ['assembly:insert', 'assembly:fasten', 'section', 'fit', 'iso', 'undo', 'redo'];
+  if (sel === 'mate') return ['assembly:flip', 'assembly:delete', 'fit', 'undo'];
+  return [
+    'assembly:fasten',
+    'assembly:fix',
+    'assembly:hide',
+    ...(sel === 'component' ? ['assembly:open'] : []),
+    'assembly:delete',
+    'fit',
+  ];
+}
+
 /** Sketch mode: the drawing tools, then Dimension and Finish. */
 export function sketchRadialIds(): string[] {
   return [

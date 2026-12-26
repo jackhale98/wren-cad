@@ -68,7 +68,8 @@ export function libLocked<T>(wb: Workbench, fn: () => Promise<T>): Promise<T> {
 
 export function midEdit(wb: Workbench): boolean {
   const u = wb.ui.get();
-  return !!u.sketch || !!wb.sketchLanding || !!u.pushPull?.dragging || wb.downs.size > 0;
+  const dragging = u.pushPull?.dragging === true || wb.assembly?.dragging === true;
+  return !!u.sketch || !!wb.sketchLanding || dragging || wb.downs.size > 0;
 }
 
 export function syncController(wb: Workbench): Promise<SyncController> {

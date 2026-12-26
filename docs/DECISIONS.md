@@ -3996,3 +3996,34 @@ call took 27 calls and 0.7 ms (software WebGL, same scene).
   orbit frame, about 1 ms per pick. The probe is in `instances.spec.ts` and runs with the other viewport budgets.
 - **Not done:** coarser meshes for small and distant parts (6.8, with the 500-instance test), and sorting translucent
   instances among themselves. The tests run on WebGL2; there is no WebGPU adapter here or in CI.
+
+## ADR-112: An open assembly takes the place of the open part (M6 slice 6.3, 2026-12-26, lead)
+
+The first slice of assemblies a user can see, behind "Preview: assemblies" in Settings: new assembly, insert, drag,
+typed positions and turns, fasten with flip, distance and angle, suppress, hide, fix, rename, delete, undo.
+
+- **One thing is open.** While an assembly is, `Workbench.part` is null and `Workbench.assembly` is what the app shows
+  (`apps/web/src/assembly`, a lazy chunk; its panels are `@wren-cad/ui/assembly`). So nothing regenerates and no
+  part tool can act, without a check in each of them. `openPartId` keeps the part to go back to. The tree, inspector,
+  command bar, radial menu, palette and shortcuts have an assembly's version; the shells do not change.
+- **Shapes come from the part cache** (ADR-110), one per part and configuration. A part without a current one is
+  built once, in the background, one at a time. Until then its last shape stays on screen and its mates wait
+  ("pending", not "needs attention"). A part that cannot be built says why, with "Try again".
+- **The document is the truth, the solver's result is not stored on its own.** An edit in the assembly writes the
+  solved placement of what it moved in the same undo step. A change in a part moves things on screen and writes
+  nothing. A mate that stops working therefore lets its component go back to where the last edit of the assembly put
+  it. That can look like a jump, but every device shows the same, whatever was open before.
+- **Two picks make a mate**: what moves, then where it goes, or the assembly's own origin. The first component is moved
+  the way that turns it least (`easiestFit`), stored as `flip`. There is no form to fill in first: the mate exists at once
+  and its panel changes it. What a mate cannot use is refused at the pick, with the reason.
+- **The first component is fixed at the origin**, the next ones are put to the right of everything.
+- **A drag moves a component with everything fastened to it**, in the plane through the point under the pointer that
+  faces the eye. Something fixed does not move and says what holds it. A finger moves only a component that is already
+  selected, so it turns the view everywhere else. One undo step per drag;
+  nothing is written while it moves.
+- **Components are the selection**, faces and edges only while a mate is picked. `ui.selection` stays empty, so nothing
+  that works on the faces of a part can meet a pick of an assembly.
+- **The phone** opens and shows an assembly, and edits it only in the full editor.
+- **Undo** opens the assembly (or the part) it changes, as for parts (ADR-109).
+- **Not here yet:** other mates than fasten (6.4), mass and parts list (6.5), drawings of an assembly (6.6), export (6.7:
+  the export menu says that a part has to be open), folders in the tree and assembly configurations (6.8).

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  assemblyRadialIds,
   MAX_RADIAL_ITEMS,
   modelRadialIds,
   RADIAL_ADD_FOLDER,
@@ -25,6 +26,10 @@ describe('radial contents', () => {
       modelRadialIds([{ kind: 'region' }]),
       modelRadialIds([{ kind: 'edge' }, { kind: 'face' }]),
       sketchRadialIds(),
+      assemblyRadialIds('nothing'),
+      assemblyRadialIds('mate'),
+      assemblyRadialIds('component'),
+      assemblyRadialIds('components'),
     ];
     for (const s of sets) {
       expect(s.length).toBeLessThanOrEqual(MAX_RADIAL_ITEMS);

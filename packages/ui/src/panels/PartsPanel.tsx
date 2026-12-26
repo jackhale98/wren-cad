@@ -1,4 +1,4 @@
-import { Box, Eye, EyeOff } from 'lucide-react';
+import { Box, Boxes, Eye, EyeOff } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { cn } from '../components/primitives';
 import { EmptyState } from '../shells/shared';
@@ -17,6 +17,9 @@ export interface PartsPanelProps {
   selectedId?: string | null;
   onSelect?(id: string): void;
   onToggleVisible?(id: string, visible: boolean): void;
+  /** The project's assemblies (M6), after its parts. */
+  assemblies?: readonly { id: string; name: string }[];
+  onSelectAssembly?(id: string): void;
   /** Below the list (the phone's drawings section). */
   footer?: ReactNode;
   className?: string;
@@ -28,10 +31,12 @@ export function PartsPanel({
   selectedId,
   onSelect,
   onToggleVisible,
+  assemblies = [],
+  onSelectAssembly,
   footer,
   className,
 }: PartsPanelProps) {
-  if (parts.length === 0) {
+  if (parts.length + assemblies.length === 0) {
     return (
       <EmptyState icon={Box} title="No parts yet">
         Parts in this document will be listed here. Tap one to focus it.
@@ -94,6 +99,29 @@ export function PartsPanel({
             </li>
           );
         })}
+        {assemblies.map((a) => (
+          <li
+            key={a.id}
+            data-assembly-id={a.id}
+            className={cn(
+              'flex min-h-14 items-center rounded-control transition-colors duration-fast',
+              selectedId === a.id ? 'bg-accent-soft' : 'bg-surface-2',
+            )}
+          >
+            <button
+              type="button"
+              aria-label={`${a.name}, assembly`}
+              aria-pressed={selectedId === a.id}
+              onClick={() => onSelectAssembly?.(a.id)}
+              className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-control pl-3 text-left"
+            >
+              <span className="flex size-7 shrink-0 items-center justify-center text-fg-muted">
+                <Boxes className="size-5" aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{a.name}</span>
+            </button>
+          </li>
+        ))}
       </ul>
       {footer ? <div className="px-3 pb-4">{footer}</div> : null}
     </>

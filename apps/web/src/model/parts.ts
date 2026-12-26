@@ -41,3 +41,15 @@ export function partChanged(before: WrenDoc, after: WrenDoc, open: Id | undefine
   if (changed.length === 0 || changed.some((p) => p.id === open)) return null;
   return changed[0]?.id ?? null;
 }
+
+/**
+ * The assembly an undo or redo changed, unless it is the open one (`open`) or the step changed a
+ * part as well (a part was deleted with what used it: the part is what the step is about).
+ */
+export function assemblyChanged(before: WrenDoc, after: WrenDoc, open: Id | null): Id | null {
+  const was = new Set<unknown>([...before.assemblies, ...before.parts]);
+  const changed = after.assemblies.filter((a) => !was.has(a));
+  if (changed.length === 0 || changed.some((a) => a.id === open)) return null;
+  if (after.parts.some((p) => !was.has(p))) return null;
+  return changed[0]?.id ?? null;
+}

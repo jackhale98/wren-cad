@@ -347,7 +347,7 @@ export function DesktopShell(props: DesktopShellProps) {
                       className="flex gap-0.5 rounded-[10px] bg-surface-2 p-0.5"
                     >
                       <RTabs.Trigger value="features" className={tabTrigger(touch)}>
-                        Features
+                        {props.assembly?.label ?? 'Features'}
                       </RTabs.Trigger>
                       <RTabs.Trigger value="params" className={tabTrigger(touch)}>
                         Params
@@ -360,7 +360,9 @@ export function DesktopShell(props: DesktopShellProps) {
                     </div>
                   ) : null}
                   <RTabs.Content value="features" className="min-h-0 flex-1 overflow-y-auto">
-                    {featureTree ? (
+                    {props.assembly ? (
+                      props.assembly.tree
+                    ) : featureTree ? (
                       <TreePanel {...featureTree} />
                     ) : (
                       <EmptyState icon={ListTree} title="No features yet">
@@ -449,6 +451,7 @@ export function DesktopShell(props: DesktopShellProps) {
                     style={{ left: 'var(--cover-left, 0px)', right: 'var(--cover-right, 0px)' }}
                   >
                     <CommandBar
+                      toolSet={props.toolSet}
                       density={touch ? 'touch' : 'compact'}
                       onMore={core.openPalette}
                       enabledTools={props.enabledTools}

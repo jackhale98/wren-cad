@@ -62,6 +62,10 @@ const PmiNotice = lazy(() => import('../ui/PmiNotice').then((m) => ({ default: m
 const ConfigurationPanel = lazy(() => import('../ui/ConfigurationPanel'));
 // M4: the drawing route is a lazy chunk, fetched when the first drawing opens (or on idle after it was used).
 const DrawingRoute = lazy(() => import('../drawing/DrawingRoute'));
+// M6: an open assembly's tree and inspector.
+const assemblyPanes = () => import('../assembly/panes');
+const AssemblyTree = lazy(() => assemblyPanes().then((m) => ({ default: m.TreePane })));
+const AssemblyInspector = lazy(() => assemblyPanes().then((m) => ({ default: m.InspectorPane })));
 
 function isolationLabel(isolation: ReturnType<typeof getRuntimeState>['isolation']): string {
   if (isolation === 'pending') return 'checking isolation';
@@ -91,6 +95,14 @@ const joinNames = (names: string[]): string =>
 
 /** Every tool of the command bar and rail (M3: all of them work). */
 const ENABLED_TOOLS: readonly ToolId[] = shellTools.map((t) => t.id);
+const ASSEMBLY_TOOLS: readonly ToolId[] = ['insert', 'fasten', 'section'];
+const NO_ASSEMBLY_EXPORT = 'Not for assemblies yet. Open a part to export it.';
+const UNEXPORTED: Partial<Record<ExportTarget, string>> = {
+  step: NO_ASSEMBLY_EXPORT,
+  stl: NO_ASSEMBLY_EXPORT,
+  '3mf': NO_ASSEMBLY_EXPORT,
+  glb: NO_ASSEMBLY_EXPORT,
+};
 
 export function App({ wb }: { wb: Workbench }) {
   const runtime = useSyncExternalStore(subscribeRuntimeState, getRuntimeState);
@@ -108,6 +120,15 @@ export function App({ wb }: { wb: Workbench }) {
   const engine = useObservable(wb.engine);
   const exportFolder = useExportFolder(wb);
   const { part } = wb;
+  // M6: an assembly is open in the place of a part; its session follows once its chunk is here.
+  const assemblyId = useObservable(wb.openAssemblyId);
+  useObservable(wb.assemblyReady);
+  const { assembly } = wb;
+  const assemblyTool = useSyncExternalStore(
+    useCallback((cb) => assembly?.view.subscribe(cb) ?? (() => {}), [assembly]),
+    () => assembly?.view.get().tool?.kind ?? null,
+  );
+  const withAssemblies = useObservable(wb.previewAssemblies) || doc.assemblies.length > 0;
   const [updateReady, setUpdateReady] = useState(false);
   useEffect(() => onSwUpdateAvailable(() => setUpdateReady(true)), []);
   useEffect(() => installKernelMemoryHook(wb), [wb]);
@@ -230,6 +251,16 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.openDrawing(null),
       },
       { id: 'new-part', label: 'New part', hint: 'In this project', run: () => wb.addPart() },
+      ...(withAssemblies
+        ? [
+            {
+              id: 'new-assembly',
+              label: 'New assembly',
+              hint: 'In this project',
+              run: () => void wb.addAssembly(),
+            },
+          ]
+        : []),
       {
         id: 'duplicate-part',
         label: 'Duplicate part',
@@ -243,6 +274,14 @@ export function App({ wb }: { wb: Workbench }) {
           label: `Open ${p.name}`,
           hint: 'Part',
           run: () => wb.openPart(p.id),
+        })),
+      ...doc.assemblies
+        .filter((a) => a.id !== assemblyId)
+        .map((a) => ({
+          id: `open-assembly-${a.id}`,
+          label: `Open ${a.name}`,
+          hint: 'Assembly',
+          run: () => void wb.openAssembly(a.id),
         })),
       {
         id: 'origin-planes',
@@ -294,7 +333,10 @@ export function App({ wb }: { wb: Workbench }) {
       projection,
       fullEditor,
       doc.parts,
+      doc.assemblies,
       part,
+      assemblyId,
+      withAssemblies,
     ],
   );
 
@@ -329,8 +371,8 @@ export function App({ wb }: { wb: Workbench }) {
   });
   const featureValues = useFeatureValues(wb, doc, caps);
   const allCommands = useMemo(
-    () => allowedCommands([...commands, ...tree.commands], caps),
-    [commands, tree.commands, caps],
+    () => allowedCommands([...commands, ...tree.commands], caps, assemblyId !== null),
+    [commands, tree.commands, caps, assemblyId],
   );
   const canUndo = wb.store.canUndo();
   const canRedo = wb.store.canRedo();
@@ -342,7 +384,9 @@ export function App({ wb }: { wb: Workbench }) {
         ? 'measure'
         : ui.section.open
           ? 'section'
-          : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
+          : assemblyTool === 'insert' || assemblyTool === 'fasten'
+            ? assemblyTool
+            : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
   // A mode starting (section, measure) frames the model in the area the sheet leaves free.
   const modeOn = ui.section.enabled || ui.measure?.active === true;
   useEffect(() => {
@@ -427,6 +471,19 @@ export function App({ wb }: { wb: Workbench }) {
           onThemeChange={theme.setSetting}
           {...(canUndo ? { onUndo: () => wb.undo() } : {})}
           {...(canRedo ? { onRedo: () => wb.redo() } : {})}
+          {...(assemblyId !== null
+            ? {
+                toolSet: 'assembly' as const,
+                assembly: {
+                  label: 'Assembly',
+                  tree: (
+                    <Suspense fallback={null}>
+                      {assembly ? <AssemblyTree wb={wb} session={assembly} caps={caps} /> : null}
+                    </Suspense>
+                  ),
+                },
+              }
+            : {})}
           {...(tree.featureTree ? { featureTree: tree.featureTree } : {})}
           {...(featureValues ? { featureValues } : {})}
           paramsTable={{
@@ -467,7 +524,17 @@ export function App({ wb }: { wb: Workbench }) {
             mode: paramsModeFor(caps),
             density,
           }}
-          inspector={<Inspector wb={wb} density={density} measure={measure} section={section} />}
+          inspector={
+            assemblyId === null ? (
+              <Inspector wb={wb} density={density} measure={measure} section={section} />
+            ) : (
+              <Suspense fallback={null}>
+                {assembly ? (
+                  <AssemblyInspector wb={wb} session={assembly} caps={caps} section={section} />
+                ) : null}
+              </Suspense>
+            )
+          }
           {...(contextBubble ? { contextBubble } : {})}
           {...(valueChip ? { valueChip } : {})}
           inspectorOpen={ui.inspectorOpen}
@@ -482,11 +549,14 @@ export function App({ wb }: { wb: Workbench }) {
           measure={measure}
           section={section}
           tutorial={tutorial}
-          enabledTools={caps.editFeatures ? ENABLED_TOOLS : VIEW_TOOLS}
+          enabledTools={
+            !caps.editFeatures ? VIEW_TOOLS : assemblyId === null ? ENABLED_TOOLS : ASSEMBLY_TOOLS
+          }
           activeTool={activeTool}
           onTool={(tool) => {
             if (ui.sketch) return;
             if (activeTool === tool && tool !== 'section') wb.cancel();
+            else if (tool === 'insert' || tool === 'fasten') assembly?.startTool(tool);
             else if (tool === 'sketch') wb.sketchTool();
             else void wb.runTool(tool);
           }}
@@ -497,6 +567,7 @@ export function App({ wb }: { wb: Workbench }) {
           }))}
           exportUnavailable={{
             ...(engineFailed ? { step: engineFailed, stl: engineFailed } : {}),
+            ...(assemblyId === null ? {} : UNEXPORTED),
             ...exportFolder.unavailable,
           }}
           exportFolder={exportFolder.folder}

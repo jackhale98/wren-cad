@@ -172,8 +172,10 @@ export function PhoneShell(props: ShellProps) {
                 header={
                   <fieldset className="m-0 grid min-w-0 shrink-0 grid-cols-7 gap-1 border-0 px-2 pt-0 pb-1">
                     <legend className="sr-only">Viewer tools</legend>
-                    {sheetTabs.map(({ id, label, Icon }) => {
+                    {sheetTabs.map(({ id, label: tabLabel, Icon }) => {
                       const on = tab === id && open;
+                      const label =
+                        id === 'history' ? (props.assembly?.label ?? tabLabel) : tabLabel;
                       return (
                         <button
                           key={id}
@@ -214,7 +216,8 @@ export function PhoneShell(props: ShellProps) {
                 <div className="px-2 pb-4" data-testid="sheet-content">
                   <Suspense fallback={loading}>
                     {tab === 'parts' && props.parts ? <PartsPanel {...props.parts} /> : null}
-                    {tab === 'history' && props.featureTree && open ? (
+                    {tab === 'history' && props.assembly && open ? props.assembly.tree : null}
+                    {tab === 'history' && !props.assembly && props.featureTree && open ? (
                       <>
                         {props.featureValues}
                         <TreePanel {...props.featureTree} density="touch" />
@@ -249,7 +252,7 @@ export function PhoneShell(props: ShellProps) {
                   {sheetTabs.map(({ id, Icon, title, body }) =>
                     id === tab &&
                     !(id === 'parts' && props.parts) &&
-                    !(id === 'history' && props.featureTree) &&
+                    !(id === 'history' && (props.featureTree || props.assembly)) &&
                     !(id === 'params' && paramsTable) &&
                     !(id === 'measure' && props.measure) &&
                     !(id === 'section' && props.section) &&

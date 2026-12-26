@@ -13,6 +13,7 @@ import {
 import {
   acceptsFor,
   applyPick,
+  hitKey,
   orderStackedRegions,
   pickVertices,
   refForHit,
@@ -28,6 +29,13 @@ const hit = (p: Partial<PickHit>): PickHit => ({
   point: [0, 0, 0],
   distancePx: 0,
   ...p,
+});
+
+it('the same face of two instances is two picks', () => {
+  const [one, two] = [hit({ path: ['I1'] }), hit({ path: ['I2'] })];
+  expect(hitKey(one)).not.toBe(hitKey(two));
+  expect(hitKey(hit({ path: ['I1'] }))).toBe(hitKey(one));
+  expect(hitKey(hit({}))).not.toBe(hitKey(one));
 });
 
 describe('picking', () => {

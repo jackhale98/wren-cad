@@ -27,7 +27,9 @@ export default function ShortcutOverlayLayer({ wb }: { wb: Workbench }) {
       live = false;
     };
   }, []);
-  const contexts: KeymapContext[] = ui.sketch ? ['sketch', 'global'] : ['model', 'global'];
+  const inAssembly = useObservable(wb.openAssemblyId) !== null;
+  const mode: KeymapContext = ui.sketch ? 'sketch' : inAssembly ? 'assembly' : 'model';
+  const contexts: KeymapContext[] = [mode, 'global'];
   // M3.8: how to finish a line chain or spline without Esc (not keymap commands).
   const extras = ui.sketch
     ? [

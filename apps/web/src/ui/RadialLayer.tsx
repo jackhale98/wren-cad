@@ -8,7 +8,12 @@
 import { canFolder, RadialMenu, tools } from '@wren-cad/ui';
 import { selectedFaceOwner } from '../app/face-owner';
 import { useObservable } from '../app/observable';
-import { modelRadialIds, type RadialSelection, sketchRadialIds } from '../app/radial';
+import {
+  assemblyRadialIds,
+  modelRadialIds,
+  type RadialSelection,
+  sketchRadialIds,
+} from '../app/radial';
 import { contextOf, customRing, loadRadialConfig, ringToItems } from '../app/radial-config';
 import type { Workbench } from '../app/workbench';
 import { itemFor } from './radial-registry';
@@ -45,10 +50,23 @@ export default function RadialLayer({ wb }: { wb: Workbench }) {
     sketchSelected: (ui.sketch?.selected.length ?? 0) > 0,
     treePicked: picked.length,
   });
-  const ring = customRing(cfg, ctx);
+  const view = wb.assembly?.view.get();
+  const inAssembly = !view
+    ? null
+    : view.mateId !== null
+      ? 'mate'
+      : ((['nothing', 'component'] as const)[view.selected.length] ?? 'components');
+  const ring = inAssembly ? null : customRing(cfg, ctx);
   const items = ring
     ? ringToItems(ring, { sel, folderable, sketch: !!ui.sketch, owner }, itemFor)
-    : (ui.sketch ? sketchRadialIds() : modelRadialIds(sel, { folderable, owner })).map(itemFor);
+    : (inAssembly
+        ? assemblyRadialIds(inAssembly).filter(
+            (id) => caps.editFeatures || !id.startsWith('assembly:'),
+          )
+        : ui.sketch
+          ? sketchRadialIds()
+          : modelRadialIds(sel, { folderable, owner })
+      ).map(itemFor);
   const last = wb.lastCommandLabel();
   const label = last ? (tools.find((t) => t.id === last)?.label ?? last) : null;
   return (

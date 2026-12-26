@@ -5,8 +5,15 @@
  */
 
 import type { Id, Part, WrenDoc } from '@wren-cad/contracts';
-import { copyPartName, duplicatePart, newPart, nextPartName, ulid } from '@wren-cad/document';
-import { partChanged, partWithFeature } from '../model/parts';
+import {
+  copyPartName,
+  duplicatePart,
+  findAssembly,
+  newPart,
+  nextPartName,
+  ulid,
+} from '@wren-cad/document';
+import { assemblyChanged, openPartOf, partChanged, partWithFeature } from '../model/parts';
 import { finishOpenEdits } from './edit-layout';
 import { initialSection } from './state';
 import type { Workbench } from './workbench';
@@ -15,7 +22,7 @@ import type { Workbench } from './workbench';
 export const SPARE_PARTS = 2;
 
 /** Everything on screen that belongs to the part shown so far: the bodies, picks and tools. */
-function clearView(wb: Workbench): void {
+export function clearView(wb: Workbench): void {
   wb.pushPull.cancel();
   wb.measure.stop();
   wb.setSection(initialSection);
@@ -69,6 +76,7 @@ export function openPart(wb: Workbench, id: Id): boolean {
 
 /** Makes `part` the open one; what was being edited has already ended. */
 function show(wb: Workbench, part: Part): void {
+  wb.leaveAssembly();
   const drawing = wb.ui.get().drawing;
   const drawn = wb.doc.drawings.find((d) => d.id === drawing?.id);
   if (drawing && drawn?.subject.partId !== part.id) wb.closeDrawing();
@@ -85,21 +93,32 @@ function show(wb: Workbench, part: Part): void {
 
 /**
  * After every document change. The open part can go (undoing "New part", a merge that deleted
- * it): the one before it opens, else the first.
+ * it): the one before it opens, else the first. The part that was open opens when an assembly goes.
  */
 export function followDocument(wb: Workbench, doc: WrenDoc): void {
   const id = wb.openPartId.get();
+  const assembly = wb.openAssemblyId.get();
+  const lost = assembly !== null && !findAssembly(doc, assembly);
   if (id !== null && !doc.parts.some((p) => p.id === id)) {
     const next = doc.parts.find((p) => p.id === wb.partBefore) ?? doc.parts[0];
     wb.sketch?.exit(false);
-    if (next) show(wb, next);
-    else wb.openPartId.set(null);
+    if (next && (assembly === null || lost)) show(wb, next);
+    else wb.openPartId.set(next?.id ?? null);
   } else if (id === null && doc.parts[0]) wb.openPartId.set(doc.parts[0].id);
+  const back = openPartOf(doc, wb.openPartId.get());
+  if (lost && back && wb.openAssemblyId.get() !== null) show(wb, back);
   closeParts(wb, (p) => !doc.parts.some((x) => x.id === p));
 }
 
-/** Undo and redo: a step in another part opens that part, or nothing would seem to happen. */
+/**
+ * Undo and redo: a step in another part or assembly opens that one, or nothing would seem to
+ * happen. An open assembly shows what happens in its parts.
+ */
 export function followStep(wb: Workbench, before: WrenDoc): void {
+  const open = wb.openAssemblyId.get();
+  const assembly = assemblyChanged(before, wb.doc, open);
+  if (assembly) return void wb.openAssembly(assembly);
+  if (open !== null) return;
   const id = partChanged(before, wb.doc, wb.part?.id);
   if (id) openPart(wb, id);
 }
@@ -146,8 +165,7 @@ function add(wb: Workbench, part: Part, label: string): boolean {
 }
 
 /** "New part": an empty part, opened. */
-export function addPart(wb: Workbench): boolean {
-  const name = nextPartName(wb.doc);
+export function addPart(wb: Workbench, name = nextPartName(wb.doc)): boolean {
   return add(wb, newPart(name), `New part ${name}`);
 }
 

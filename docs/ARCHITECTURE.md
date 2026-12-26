@@ -170,7 +170,8 @@ relaxed on CI).
   `three-mesh-bvh` raycast. Edges and vertices are picked by screen-space distance
   (`src/pick.ts`).
 - **Assemblies.** Every copy of a part is drawn from one set of buffers, in one call for faces and one for
-  edges (`setShape`, `setInstances`); a pick returns the instance's path (ADR-111).
+  edges (`setShape`, `setInstances`); a pick returns the instance's path (ADR-111). In the app, an open assembly
+  is an `AssemblySession` (`apps/web/src/assembly`), which takes the place of the open part (ADR-112).
 - **Overlays.** Sketch geometry is coloured by DOF state. Ghosts and "needs attention" markers are
   drawn as translucent proxies (`setGhost`). A view cube in the top-right corner sets the standard
   views. It is on by default (`viewCube`).
@@ -282,7 +283,9 @@ These are in the plan but not wired in this build. The contract types may exist.
   fillet or chamfer refuses and names the edges it would pull in (ADR-040).
 - **Datum display.** Reference planes, axes and points regenerate and are pickable from the
   reference chips, but `RegenResult` carries no datum geometry for the viewport to draw (ADR-036).
-- **Drawings, MBD/PMI, assemblies.** Planned for M4 to M6.
+- **Assemblies.** A preview (Settings): components can be fastened, not hinged or slid, and an assembly has no
+  drawings, mass or export yet (`NEXT.md`, phase 3).
+- **MBD/PMI in 3D.** Planned (M5b).
 
 ## 13. Decisions
 

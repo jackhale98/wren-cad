@@ -87,6 +87,10 @@ export function testHooks(wb: Workbench) {
         while (wb.actions.size > 0) await Promise.allSettled([...wb.actions]);
         await wb.sketch?.whenSettled();
         await wb.loop?.whenIdle();
+        if (wb.assembly) {
+          await wb.assembly.whenSettled();
+          break; // no part is open: nothing regenerates
+        }
         const r = wb.regen.get();
         if (!wb.loop || (r?.source === 'live' && r.doc === wb.viewDoc())) break;
         if (wb.actions.size === 0 && !wb.ui.get().ready) break;
@@ -266,6 +270,23 @@ export function testHooks(wb: Workbench) {
           connectors: r.connectors?.map((c) => c.bodyId) ?? null,
         }
       );
+    },
+    /** M6 6.3: the open assembly as its session has it, or null. */
+    assembly: () => {
+      const s = wb.assembly;
+      if (!s) return null;
+      const { selected, mateId, tool, dragging } = s.view.get();
+      return {
+        id: s.id,
+        selected,
+        mateId,
+        tool,
+        dragging,
+        bounds: s.bounds(),
+        frames: Object.fromEntries(s.solved.frames),
+        mates: (s.assembly?.mates ?? []).map((m) => ({ id: m.id, ...s.mateResult(m.id) })),
+        shapes: s.shapes.all().map(({ partId, state }) => ({ partId, state })),
+      };
     },
     sentAttachments: () => [...(wb.loop?.sentAttachments ?? [])],
     /** Ghost markers at the old location of unresolved references. */

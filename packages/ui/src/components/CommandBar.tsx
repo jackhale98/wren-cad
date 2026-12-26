@@ -15,12 +15,14 @@ import {
   type ToolGroupDef,
   type ToolGroupId,
   type ToolId,
-  toolGroups,
+  type ToolSetId,
   toolHint,
-  tools,
+  toolSets,
 } from './tools';
 
 export interface CommandBarProps {
+  /** What is open: a part's tools (default) or an assembly's. */
+  toolSet?: ToolSetId;
   /** Highlights a tool. */
   activeTool?: ToolId | null;
   /** Tools that are wired up; every other tool stays disabled with its own hint. */
@@ -35,7 +37,7 @@ export interface CommandBarProps {
 
 type LastTools = Partial<Record<ToolGroupId, ToolId>>;
 
-const byId = new Map(tools.map((t) => [t.id, t]));
+const byId = new Map(Object.values(toolSets).flatMap((s) => s.tools.map((t) => [t.id, t])));
 
 export const LAST_TOOLS_KEY = 'whittle.lastTools';
 
@@ -51,7 +53,7 @@ const LABELLED_PX = 58;
 const ICON_PX = 44;
 
 /** Width of the whole bar with labels: the tools and More, the separator (9), gaps (2), padding. */
-const labelledWidth = () => (toolGroups.length + 1) * (LABELLED_PX + 2) + 9 + 12;
+const labelledWidth = (groups: number) => (groups + 1) * (LABELLED_PX + 2) + 9 + 12;
 
 /** The faded edges that show there is more to scroll to. */
 function edgeFade(left: boolean, right: boolean): string | undefined {
@@ -88,6 +90,7 @@ function faceOf(g: ToolGroupDef, active: ToolId | null, last: LastTools): ToolId
  * can be read. Keyboard shortcuts run tools directly (the app owns them).
  */
 export function CommandBar({
+  toolSet = 'part',
   activeTool = null,
   enabledTools,
   onTool,
@@ -95,6 +98,7 @@ export function CommandBar({
   density = 'compact',
   className,
 }: CommandBarProps) {
+  const { groups: toolGroups, label: barLabel } = toolSets[toolSet];
   const [open, setOpen] = useState<ToolGroupId | null>(null);
   const [left, setLeft] = useState(0);
   const [last, setLast] = useState(readLast);
@@ -108,16 +112,19 @@ export function CommandBar({
   const opened = useRef<'press' | 'drag' | null>(null);
   const enabled = (id: ToolId) => !!enabledTools?.includes(id);
 
-  const remember = useCallback((id: ToolId) => {
-    const g = toolGroups.find((x) => x.tools.includes(id));
-    if (!g || g.tools.length < 2) return;
-    setLast((prev) => {
-      if (prev[g.id] === id) return prev;
-      const next = { ...prev, [g.id]: id };
-      writeJson(LAST_TOOLS_KEY, next);
-      return next;
-    });
-  }, []);
+  const remember = useCallback(
+    (id: ToolId) => {
+      const g = toolGroups.find((x) => x.tools.includes(id));
+      if (!g || g.tools.length < 2) return;
+      setLast((prev) => {
+        if (prev[g.id] === id) return prev;
+        const next = { ...prev, [g.id]: id };
+        writeJson(LAST_TOOLS_KEY, next);
+        return next;
+      });
+    },
+    [toolGroups],
+  );
 
   // Shortcuts and the palette change the active tool without the flyout: remember those too.
   useEffect(() => {
@@ -266,11 +273,11 @@ export function CommandBar({
     const bar = strip.current;
     const room = wrap.current?.parentElement?.clientWidth ?? 0;
     if (!bar || room === 0) return;
-    setIcons(room < labelledWidth());
+    setIcons(room < labelledWidth(toolGroups.length));
     const left = bar.scrollLeft > 4;
     const right = bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4;
     setMore((m) => (m.left === left && m.right === right ? m : { left, right }));
-  }, []);
+  }, [toolGroups]);
   useLayoutEffect(() => {
     const parent = wrap.current?.parentElement;
     measure();
@@ -313,7 +320,7 @@ export function CommandBar({
     >
       <RToolbar.Root
         ref={strip}
-        aria-label="Modeling tools"
+        aria-label={barLabel}
         data-labels={icons ? 'hidden' : undefined}
         onScroll={measure}
         style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
