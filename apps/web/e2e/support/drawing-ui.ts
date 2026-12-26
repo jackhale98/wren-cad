@@ -206,8 +206,13 @@ export const drawing = (page: Page) => ({
 
 /** Waits until the route's build is current (no pending regen, nothing queued). */
 export async function built(page: Page): Promise<DrawingState> {
+  const ready = async () => {
+    const { pending, builds, error } = await drawing(page).state();
+    // Opened while the part still regenerates, the route has nothing to wait for and no build yet.
+    return !pending && (builds > 0 || error !== null);
+  };
   await drawing(page).settled();
-  await expect.poll(async () => (await drawing(page).state()).pending).toBe(false);
+  await expect.poll(ready).toBe(true);
   await drawing(page).settled();
   return drawing(page).state();
 }

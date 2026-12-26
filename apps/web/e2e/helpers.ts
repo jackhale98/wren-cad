@@ -426,11 +426,14 @@ export async function touch(page: Page) {
     },
     /** A one-finger drag in `steps` moves. */
     drag: async (from: { x: number; y: number }, to: { x: number; y: number }, steps = 12) => {
-      await send('touchStart', [from]);
-      for (let k = 1; k <= steps; k++)
-        await send('touchMove', [
-          { x: from.x + ((to.x - from.x) * k) / steps, y: from.y + ((to.y - from.y) * k) / steps },
-        ]);
+      const at = (k: number) => ({
+        x: from.x + ((to.x - from.x) * k) / steps,
+        y: from.y + ((to.y - from.y) * k) / steps,
+      });
+      // The first move is queued with the touch, as in `tap`: a renderer that takes 465 ms for the
+      // frame of the touch (seen on CI) would otherwise see a finger held still for a long press.
+      await Promise.all([send('touchStart', [from]), send('touchMove', [at(1)])]);
+      for (let k = 2; k <= steps; k++) await send('touchMove', [at(k)]);
       await send('touchEnd', []);
     },
     /** Apple Pencil: pen pointer events (CDP mouse events with pointerType `pen`). */
