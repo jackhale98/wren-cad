@@ -1,13 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type {
-  Assembly,
-  ConnectorGeometry,
-  Frame,
-  Id,
-  Mate,
-  Vec3,
-  WrenDoc,
-} from '@wren-cad/contracts';
+import type { Id, Mate, WrenDoc } from '@wren-cad/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   AssemblySolver,
@@ -17,74 +9,15 @@ import {
   type GeometryOf,
   IDENTITY_FRAME,
   mateTarget,
-  newDoc,
-  newPart,
   nextInstanceName,
   nextMateName,
 } from '../src';
-import { ASM, ref, req, sampleDoc } from './fixtures';
-
-/** A 10 mm cube with a corner at the origin; `top` is the face at z = 10. */
-const CUBE: Record<string, ConnectorGeometry> = {
-  top: { kind: 'plane', origin: [5, 5, 10], normal: [0, 0, 1] },
-  bottom: { kind: 'plane', origin: [5, 5, 0], normal: [0, 0, -1] },
-  right: { kind: 'plane', origin: [10, 5, 5], normal: [1, 0, 0] },
-  left: { kind: 'plane', origin: [0, 5, 5], normal: [-1, 0, 0] },
-  rim: { kind: 'circle', center: [5, 5, 10], normal: [0, 0, 1], radius: 2 },
-};
-const cubes: GeometryOf = () => (r) => CUBE[r.name] ?? null;
-
-const at = (origin: Vec3, z: Vec3 = [0, 0, 1], x: Vec3 = [1, 0, 0]): Frame => ({ origin, z, x });
-const on = (name: string, ...path: Id[]): Mate['a'] => ({
-  ref: { ...ref(name), ...(path.length ? { path } : {}) },
-});
-const fasten = (id: Id, a: Mate['a'], b: Mate['b'], more: Partial<Mate> = {}): Mate => ({
-  id,
-  name: id,
-  type: 'fasten',
-  a,
-  b,
-  flip: true,
-  ...more,
-});
-
-type Put = [id: Id, placement: Frame, more?: Partial<Assembly['instances'][number]>];
-
-/** An assembly ‘A’ of cubes. */
-function assembly(instances: Put[], mates: Mate[] = []): WrenDoc {
-  const doc = newDoc({ name: 'Doc', now: '2026-01-02T03:04:05.000Z', app: 'wren/test' });
-  const part = { ...newPart('Cube'), id: 'cube' };
-  return {
-    ...doc,
-    parts: [part],
-    assemblies: [
-      {
-        id: 'A',
-        name: 'A',
-        instances: instances.map(([id, placement, more]) => ({
-          id,
-          name: id,
-          of: { kind: 'part', partId: 'cube' },
-          placement,
-          ...more,
-        })),
-        mates,
-      },
-    ],
-  };
-}
+import { assembly, at, CUBE, cubes, expectFrame, fasten, on, type Put } from './cubes';
+import { ASM, req, sampleDoc } from './fixtures';
 
 const solved = (doc: WrenDoc, geometry = cubes) => new AssemblySolver(doc, geometry).solve('A');
 const states = (doc: WrenDoc, geometry = cubes) =>
   Object.fromEntries([...solved(doc, geometry).mates].map(([id, r]) => [id, r.state]));
-
-function expectFrame(f: Frame | undefined, want: Frame) {
-  for (const k of ['origin', 'z', 'x'] as const) {
-    want[k].forEach((v, i) => {
-      expect(f?.[k][i], `${k}[${i}]`).toBeCloseTo(v, 6);
-    });
-  }
-}
 
 describe('fastened instances', () => {
   it('stay where they are stored without mates', () => {
@@ -221,12 +154,6 @@ describe('mates that hold nothing say why', () => {
       'inactive',
       /Suppressed/,
     ],
-    [
-      'another type',
-      fasten('m', on('bottom', 'b'), on('top', 'a'), { type: 'ball' }),
-      'unsupported',
-      /does not solve/,
-    ],
   ])('%s', (_, mate, state, reason) => {
     const s = solved(assembly(pair, [mate]));
     expect(s.mates.get('m')?.state).toBe(state);
@@ -297,6 +224,12 @@ describe('easiestFit', () => {
     expect(easiestFit(lid, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 0 });
     const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
     expect(easiestFit(turned, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 1 });
+  });
+  it('turns nothing where the type leaves the turn free, and a ball has no side', () => {
+    const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
+    expect(easiestFit(turned, at([5, 5, 5]), true, 'revolute')).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(turned, at([5, 5, 5]), false, 'slider')).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), true, 'ball')).toEqual({ flip: false, turns: 0 });
   });
   it('keeps the side an axis is on', () => {
     const f = at([0, 0, 0]);

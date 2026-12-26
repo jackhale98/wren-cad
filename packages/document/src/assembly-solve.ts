@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /**
- * Where the instances of an assembly are (M6, ADR-108 and ADR-112): the stored placements, with
- * fastened instances brought together from the geometry their mates name. Pure and synchronous: the
- * geometry comes from the part cache, so no kernel is involved.
+ * Where the instances of an assembly are (M6, ADR-108, ADR-112 and ADR-115): the stored placements,
+ * brought together from the geometry the mates name. Pure and synchronous: the geometry comes from
+ * the part cache, so no kernel is involved.
  *
- * Only `fasten` holds anything yet. Mates are taken in the order they were made, so when two
- * disagree the newer one is the one that needs attention.
+ * What is fastened together is one body; the other mates are joints between those bodies
+ * (`mates/system.ts`). Mates are taken in the order they were made, so when they disagree the
+ * newest one is the one that needs attention.
  */
 
 import type {
@@ -18,6 +19,7 @@ import type {
   InstancePoses,
   Mate,
   MateConnector,
+  MateType,
   Vec3,
   WrenDoc,
 } from '@wren-cad/contracts';
@@ -25,7 +27,20 @@ import { assemblyContains, findAssembly, instanceSource } from './assemblies';
 import { connectorFrame } from './connector-frames';
 import { scopeOf } from './evaluate';
 import { expressionEngine } from './expressions';
-import { composeFrames, IDENTITY_FRAME, invertFrame } from './frames';
+import { composeFrames, IDENTITY_FRAME, invertFrame, tidyFrame } from './frames';
+import {
+  apart,
+  conditions,
+  cross,
+  dot,
+  HOLDS,
+  length,
+  mateLeaves,
+  mateUses,
+  minus,
+} from './mates/joint';
+import { drive, holdsAt, join, measure, moveAlong, type Placed, turnAbout } from './mates/move';
+import { type Joint, JointSystem } from './mates/system';
 
 /** What a mate can read from a part: null when the part has no such entity, or none a mate can use. */
 export type PartGeometry = (ref: EntityRef) => ConnectorGeometry | null;
@@ -42,14 +57,33 @@ export type MateState =
   /** The geometry of a part is not known yet. */
   | 'pending'
   /** Suppressed, or on a component that is. */
-  | 'inactive'
-  /** A type this version does not solve. */
-  | 'unsupported';
+  | 'inactive';
 
 export interface MateResult {
   state: MateState;
   /** Why it is not `ok`, for the user. */
   reason?: string;
+  /** Of a conflict: the mates that hold its sides elsewhere. */
+  with?: readonly Id[];
+  /** Of a conflict: how far its sides are from meeting, mm and rad. */
+  apart?: { distance: number; angle: number };
+}
+
+/** What a component can still do, each mate taken together with all others. */
+export interface InstanceFreedom {
+  /** Independent axes it can turn about, and directions it can slide in. */
+  turns: number;
+  slides: number;
+  /** Nothing it is mated to, at any remove, is fixed: it all moves about together. */
+  floating: boolean;
+}
+
+/** A component being dragged, from the press to the release. */
+export interface AssemblyMotion {
+  /** What may move with it, itself included. */
+  readonly moves: ReadonlySet<Id>;
+  /** Where all of that is when the point that is held goes to `target`, as far as the mates let it. */
+  to(target: Vec3): InstancePoses;
 }
 
 /** Instances that hold each other in place. */
@@ -66,8 +100,16 @@ export interface SolvedAssembly {
    */
   frames: ReadonlyMap<Id, Frame>;
   mates: ReadonlyMap<Id, MateResult>;
-  /** What moves together with this instance, itself included. */
+  /** What is fastened together with this instance, itself included. */
   groupOf(instanceId: Id): RigidGroup;
+  /** Independent ways to move of the whole assembly; null while a mate waits for geometry. */
+  readonly freedom: number | null;
+  /** Null for an instance that takes no part, and while a mate waits for geometry. */
+  freedomOf(instanceId: Id): InstanceFreedom | null;
+  /** The mates that already hold everything this one does; empty when it adds something. */
+  impliedBy(mateId: Id): readonly Id[];
+  /** Where a mate is on what its type leaves free: mm along its z axis, rad about it. */
+  measure(mateId: Id): { distance?: number; angle?: number };
 }
 
 /** A part to show: an instance of a part at any depth, with what the instances above it say. */
@@ -81,10 +123,6 @@ export interface AssemblyLeaf {
   visible: boolean;
   color?: string;
 }
-
-/** How far two frames of one mate may be apart, mm and per unit vector. */
-const LINEAR = 1e-4;
-const ANGULAR = 1e-6;
 
 const ORIGIN: Record<string, ConnectorGeometry> = {
   'origin:O': { kind: 'point', at: [0, 0, 0] },
@@ -142,19 +180,24 @@ export function mateTarget(b: Frame, at: { distance: number; angle: number; flip
 
 /**
  * How a new mate lies: two flat faces touch, anything else keeps the side it is on; about the axis
- * it takes the quarter turn that turns `a` least. Both frames are in the assembly's.
+ * it takes the quarter turn that turns `a` least, where the type holds that. Both frames are in the
+ * assembly's.
  */
 export function easiestFit(
   a: Frame,
   b: Frame,
   touching: boolean,
+  type: MateType = 'fasten',
 ): { flip: boolean; turns: number } {
+  const uses = mateUses(type);
+  if (!uses.flip) return { flip: false, turns: 0 };
   let best = { flip: true, turns: 0 };
   let most = Number.NEGATIVE_INFINITY;
   for (const flip of touching ? [true] : [false, true]) {
-    for (const turns of [0, 1, 2, 3]) {
+    for (const turns of uses.angle ? [0, 1, 2, 3] : [0]) {
       const t = mateTarget(b, { distance: 0, angle: (turns * Math.PI) / 2, flip });
-      const same = dot(a.z, t.z) + dot(a.x, t.x) + dot(cross(a.z, a.x), cross(t.z, t.x));
+      const turn = uses.angle ? dot(a.x, t.x) + dot(cross(a.z, a.x), cross(t.z, t.x)) : 0;
+      const same = dot(a.z, t.z) + turn;
       if (same <= most + 1e-9) continue;
       most = same;
       best = { flip, turns };
@@ -163,20 +206,15 @@ export function easiestFit(
   return best;
 }
 
-const cross = (a: Vec3, b: Vec3): Vec3 => [
-  a[1] * b[2] - a[2] * b[1],
-  a[2] * b[0] - a[0] * b[2],
-  a[0] * b[1] - a[1] * b[0],
-];
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const apart = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const sameFrame = (a: Frame, b: Frame): boolean =>
-  apart(a.origin, b.origin) <= LINEAR && apart(a.z, b.z) <= ANGULAR && apart(a.x, b.x) <= ANGULAR;
+/** This close to where it is stored an instance is exactly there: solving again moves nothing. */
+const STORED = { distance: 1e-6, angle: 1e-8 };
 
 interface Group {
   /** Each member in the group's own frame; for the fixed group that is the assembly's. */
   members: Map<Id, Frame>;
   fixed: boolean;
+  /** Its position in the solver's list. */
+  body: number;
 }
 
 /** One side of a mate: the instance of this assembly that carries it (null: its origin), and where. */
@@ -264,34 +302,83 @@ export class AssemblySolver {
   }
 
   /**
-   * The placements a new or changed fasten gives: `a`'s side goes to `b`, with everything that is
-   * fastened to it; `b`'s side comes instead when only `a`'s is fixed. Empty when both are where
-   * the mate wants them.
+   * The placements a new or changed mate gives: `a`'s side goes to `b`, with everything that hangs
+   * on it; `b`'s side comes instead when only `a`'s is held. Empty when both are where the mate
+   * wants them; not ok when the other mates do not let them meet.
    */
   poseMate(assemblyId: Id, mate: Mate): Found<InstancePoses> {
     const s = this.solution(assemblyId).without(mate);
     const r = s.fit(mate);
     if (!r.ok) return r;
-    const { a, b } = r.value;
-    const [ga, gb] = [s.groupFor(a.instance), s.groupFor(b.instance)];
-    if (ga === gb) return s.holds(a, b) ? { ok: true, value: {} } : { ok: false, why: s.clash(ga) };
-    const move = ga.fixed ? gb : ga;
-    const [wa, wb] = [s.world(a), s.world(b)];
-    const by = ga.fixed ? composeFrames(wa, invertFrame(wb)) : composeFrames(wb, invertFrame(wa));
-    const poses: InstancePoses = {};
-    for (const id of move.members.keys()) {
-      poses[id] = composeFrames(by, s.frames.get(id) as Frame);
-    }
-    return { ok: true, value: poses };
+    const joint = s.jointOf(mate, r.value);
+    const at = join(s.system, joint);
+    if (at) return { ok: true, value: s.poses(at) };
+    return { ok: false, why: { ...s.refused(joint), with: s.between(r.value) } };
   }
+
+  /** The placements that put an instance's own origin at `value` on one of the assembly's axes. */
+  moveTo(assemblyId: Id, instanceId: Id, axis: 0 | 1 | 2, value: number): Found<InstancePoses> {
+    const s = this.solution(assemblyId);
+    return s.moved(instanceId, (body, at) =>
+      moveAlong(s.system, body, at, axis, value - at.origin[axis]),
+    );
+  }
+
+  /** The placements that turn an instance about an axis of the assembly through its own origin. */
+  turn(assemblyId: Id, instanceId: Id, axis: 0 | 1 | 2, angle: number): Found<InstancePoses> {
+    const s = this.solution(assemblyId);
+    const u: Vec3 = [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0];
+    return s.moved(instanceId, (body, at) => turnAbout(s.system, body, at, u, angle));
+  }
+
+  /** The placements that bring what a mate leaves free to a value (`measure`). */
+  drive(
+    assemblyId: Id,
+    mateId: Id,
+    key: 'distance' | 'angle',
+    value: number,
+  ): Found<InstancePoses> {
+    const s = this.solution(assemblyId);
+    const joint = s.jointFor(mateId);
+    const at = joint && drive(s.system, joint, key, value);
+    return at ? { ok: true, value: s.poses(at) } : failed('conflict', OUT_OF_REACH);
+  }
+
+  /** Starts a drag of an instance by a point of the assembly's frame; null when it is held. */
+  motion(assemblyId: Id, instanceId: Id, grab: Vec3): AssemblyMotion | null {
+    return this.solution(assemblyId).motion(instanceId, grab);
+  }
+}
+
+const OUT_OF_REACH = 'The mates don’t let it go there';
+const HELD = 'Both sides are already held in place, and not where this mate would put them';
+const FASTENED = 'Both sides are already fastened together another way';
+const NO_MEETING = 'The other mates don’t let its two sides meet';
+
+interface Fit {
+  a: Side;
+  /** Where `a`'s frame has to lie. */
+  b: Side;
+}
+
+/** One way to divide an assembly into bodies and joints, solved. */
+interface Arrangement {
+  /** Body 0 is what does not move; the others are in tree order. */
+  bodies: Group[];
+  groups: ReadonlyMap<Id, Group>;
+  results: Map<Id, MateResult>;
+  /** The mates of the solver's joints. */
+  joints: Mate[];
+  system: JointSystem;
 }
 
 /** One assembly in one configuration, solved. */
 class Solution implements SolvedAssembly {
   readonly frames = new Map<Id, Frame>();
-  readonly mates = new Map<Id, MateResult>();
-  private readonly groups = new Map<Id, Group>();
-  private readonly ground: Group = { members: new Map(), fixed: true };
+  readonly mates: ReadonlyMap<Id, MateResult>;
+  readonly system: JointSystem;
+  private readonly fits: ReadonlyMap<Id, Found<Fit>>;
+  private readonly by: Arrangement;
 
   constructor(
     private readonly solver: AssemblySolver,
@@ -302,14 +389,17 @@ class Solution implements SolvedAssembly {
     const { doc } = solver;
     for (const i of instances) {
       const inside = i.of.kind === 'assembly' && assemblyContains(doc, i.of.assemblyId, assemblyId);
-      if (i.suppressed || inside || !instanceSource(doc, i.of)) continue;
-      if (i.fixed) this.ground.members.set(i.id, i.placement);
-      const own = { members: new Map([[i.id, IDENTITY_FRAME]]), fixed: false };
-      this.groups.set(i.id, i.fixed ? this.ground : own);
-      this.frames.set(i.id, i.placement);
+      if (!i.suppressed && !inside && instanceSource(doc, i.of)) this.frames.set(i.id, i.placement);
     }
-    for (const m of list) this.mates.set(m.id, this.hold(m));
-    this.place();
+    this.fits = new Map(
+      list.map((m) => [m.id, m.suppressed ? failed('inactive', 'Suppressed') : this.fit(m)]),
+    );
+    this.by = this.arrange();
+    this.mates = this.by.results;
+    this.system = this.by.system;
+    for (const [id, f] of this.framesAt(this.system.bodies.map((b) => b.frame))) {
+      this.frames.set(id, f);
+    }
   }
 
   /** The same assembly as it would be without this mate. */
@@ -318,82 +408,326 @@ class Solution implements SolvedAssembly {
     return new Solution(this.solver, this.assemblyId, this.instances, rest);
   }
 
+  // ------------------------------------------------------------------ solving
+
+  /**
+   * What is fastened is one body. Where a joint cannot hold because of a fasten that is newer, that
+   * one becomes a joint as well: it is then set aside in its turn.
+   */
+  private arrange(): Arrangement {
+    const loose = new Set<Id>();
+    const asked = new Set<Id>();
+    let now = this.divide(loose);
+    for (let round = 0; round < 8; round++) {
+      const suspect = now.joints.flatMap((m, j) => {
+        if (!now.system.aside.has(j)) return [];
+        const newer = this.path(now, m).filter(
+          (id) =>
+            this.orderOf(id) > this.orderOf(m.id) &&
+            !asked.has(id) &&
+            !loose.has(id) &&
+            this.typeOf(id) === 'fasten',
+        );
+        return newer.length > 0 ? [{ id: m.id, fasten: newer.at(-1) as Id }] : [];
+      })[0];
+      if (!suspect) break;
+      asked.add(suspect.fasten);
+      const next = this.divide(new Set([...loose, suspect.fasten]));
+      const j = next.joints.findIndex((m) => m.id === suspect.id);
+      if (next.system.aside.has(j)) continue;
+      loose.add(suspect.fasten);
+      now = next;
+    }
+    for (const [j, m] of now.joints.entries()) {
+      if (!now.system.aside.has(j)) continue;
+      const joint = now.system.joints[j] as Joint;
+      now.results.set(m.id, { ...this.refused(joint, now.system), with: this.path(now, m) });
+    }
+    return now;
+  }
+
+  private orderOf(mateId: Id): number {
+    return this.list.findIndex((m) => m.id === mateId);
+  }
+
+  private typeOf(mateId: Id) {
+    return this.list.find((m) => m.id === mateId)?.type;
+  }
+
+  private divide(loose: ReadonlySet<Id>): Arrangement {
+    const ground: Group = { members: new Map(), fixed: true, body: 0 };
+    const groups = new Map<Id, Group>();
+    const results = new Map<Id, MateResult>();
+    const joints: Mate[] = [];
+    for (const { id, fixed, placement } of this.instances) {
+      if (!this.frames.has(id)) continue;
+      if (fixed) ground.members.set(id, placement);
+      const own = { members: new Map([[id, IDENTITY_FRAME]]), fixed: false, body: 0 };
+      groups.set(id, fixed ? ground : own);
+    }
+    const of = (s: Side): Group =>
+      (s.instance === null ? undefined : groups.get(s.instance)) ?? ground;
+    for (const m of this.list) {
+      const fit = this.fits.get(m.id) as Found<Fit>;
+      results.set(m.id, fit.ok ? { state: 'ok' } : fit.why);
+      if (!fit.ok) continue;
+      if (m.type !== 'fasten' || loose.has(m.id)) {
+        joints.push(m);
+        continue;
+      }
+      const { a, b } = fit.value;
+      const [ga, gb] = [of(a), of(b)];
+      const [fa, fb] = [inGroup(ga, a), inGroup(gb, b)];
+      if (ga === gb) {
+        const off = apart(HOLDS.fasten, fa, fb);
+        if (holdsAt(off)) continue;
+        const reason = ga.fixed ? HELD : FASTENED;
+        results.set(m.id, { state: 'conflict', reason, apart: off });
+        continue;
+      }
+      // The fixed group keeps its frame, else the larger one does.
+      const keepA = ga.fixed || (!gb.fixed && ga.members.size > gb.members.size);
+      const by = keepA ? composeFrames(fa, invertFrame(fb)) : composeFrames(fb, invertFrame(fa));
+      const [into, from] = keepA ? [ga, gb] : [gb, ga];
+      for (const [id, frame] of from.members) {
+        into.members.set(id, composeFrames(by, frame));
+        groups.set(id, into);
+      }
+    }
+    // Every group is where its first instance in the tree is stored.
+    const bodies = [ground];
+    const frames = [IDENTITY_FRAME];
+    for (const { id, placement } of this.instances) {
+      const g = groups.get(id);
+      if (!g || g.fixed || g.body > 0) continue;
+      g.body = bodies.length;
+      bodies.push(g);
+      frames.push(composeFrames(placement, invertFrame(g.members.get(id) as Frame)));
+    }
+    const system = new JointSystem(
+      frames.map((frame, i) => ({ frame, fixed: i === 0 })),
+      joints.map((m) => {
+        const { a, b } = (this.fits.get(m.id) as { value: Fit }).value;
+        const [ga, gb] = [of(a), of(b)];
+        const [fa, fb] = [inGroup(ga, a), inGroup(gb, b)];
+        return { a: ga.body, b: gb.body, holds: HOLDS[m.type], fa, fb };
+      }),
+    ).solve();
+    const now = { bodies, groups, results, joints, system };
+    for (const [id, r] of results) {
+      const m = r.state === 'conflict' && this.list.find((x) => x.id === id);
+      if (m) results.set(id, { ...r, with: this.path(now, m) });
+    }
+    return now;
+  }
+
+  /** Why a joint cannot hold, and how far off it is. */
+  refused(j: Joint, system = this.system): Failure {
+    const off = apart(
+      j.holds,
+      composeFrames(system.frame(j.a), j.fa),
+      composeFrames(system.frame(j.b), j.fb),
+    );
+    const stiff = (i: number) => system.baseOf(i) < 0 && !system.freedom().loose[i];
+    const reason = stiff(j.a) && stiff(j.b) ? HELD : j.a === j.b ? FASTENED : NO_MEETING;
+    return { state: 'conflict', reason, apart: off };
+  }
+
+  /** The mates, of these, that hold two sides to each other the shortest way; what is fixed is one. */
+  between(fit: Fit, by = this.by, use: (m: Mate) => boolean = () => true): Id[] {
+    const at = (s: Side): Id | null => {
+      const i = this.instances.find((x) => x.id === s.instance);
+      return i && !i.fixed ? i.id : null;
+    };
+    const edges = this.list.flatMap((m) => {
+      const f = this.fits.get(m.id);
+      const aside = by.joints.findIndex((x) => x.id === m.id);
+      const holds =
+        by.results.get(m.id)?.state === 'ok' && !(aside >= 0 && by.system.aside.has(aside));
+      return holds && f?.ok && use(m)
+        ? [{ id: m.id, ends: [at(f.value.a), at(f.value.b)] as const }]
+        : [];
+    });
+    const [from, to] = [at(fit.a), at(fit.b)];
+    const before = new Map<Id | null, Id | null>([[from, from]]);
+    for (const x of before.keys()) {
+      for (const { ends } of edges) {
+        const next = ends[0] === x ? ends[1] : ends[1] === x ? ends[0] : undefined;
+        if (next !== undefined && !before.has(next)) before.set(next, x);
+      }
+      if (before.has(to)) break;
+    }
+    const out: Id[] = [];
+    let x = to;
+    while (x !== from && before.has(x)) {
+      const next = before.get(x) as Id | null;
+      for (const { id, ends } of edges) {
+        if (ends.includes(x) && ends.includes(next)) out.push(id);
+      }
+      x = next;
+    }
+    return out.sort((x, y) => this.orderOf(x) - this.orderOf(y));
+  }
+
+  /** What holds the two sides of a mate without it; of one body, what fastens them. */
+  private path(by: Arrangement, m: Mate): Id[] {
+    const f = this.fits.get(m.id);
+    if (!f?.ok) return [];
+    const at = ({ instance }: Side) =>
+      (instance === null ? undefined : by.groups.get(instance)) ?? by.bodies[0];
+    const one = at(f.value.a) === at(f.value.b);
+    return this.between(f.value, by, (x) => x.id !== m.id && (!one || x.type === 'fasten'));
+  }
+
+  // ------------------------------------------------------------------ what it is
+
   groupOf(instanceId: Id): RigidGroup {
-    const g = this.groups.get(instanceId);
+    const g = this.by.groups.get(instanceId);
     return { members: new Set(g?.members.keys() ?? [instanceId]), fixed: g?.fixed ?? false };
   }
 
-  groupFor(instance: Id | null): Group {
-    return (instance === null ? undefined : this.groups.get(instance)) ?? this.ground;
+  private get waiting(): boolean {
+    return [...this.mates.values()].some((r) => r.state === 'pending');
   }
 
-  /** A side in the assembly's frame. */
-  world({ instance, frame }: Side): Frame {
-    const at = instance === null ? undefined : this.frames.get(instance);
-    return at ? composeFrames(at, frame) : frame;
+  get freedom(): number | null {
+    return this.waiting ? null : this.system.freedom().total;
   }
 
-  /** A side in the frame of its group. */
-  private inGroup({ instance, frame }: Side): Frame {
-    const at = instance === null ? undefined : this.groupFor(instance).members.get(instance);
-    return at ? composeFrames(at, frame) : frame;
+  freedomOf(instanceId: Id): InstanceFreedom | null {
+    const g = this.by.groups.get(instanceId);
+    if (!g || this.waiting) return null;
+    const own = this.system.freedom().bodies[g.body];
+    return own ? { ...own, floating: this.system.baseOf(g.body) >= 0 } : null;
   }
 
-  /** Of two sides of one group: are they where the mate wants them? */
-  holds(a: Side, b: Side): boolean {
-    return sameFrame(this.inGroup(a), this.inGroup(b));
+  impliedBy(mateId: Id): readonly Id[] {
+    const j = this.by.joints.findIndex((m) => m.id === mateId);
+    const joint = this.system.joints[j];
+    const m = this.by.joints[j];
+    if (!joint || !m || this.system.aside.has(j)) return this.impliedFasten(mateId);
+    if (joint.a === joint.b) return this.path(this.by, m);
+    const said = this.system.freedom().implied.get(j);
+    if (!said || said.conditions < conditions(joint.holds)) return [];
+    return said.by.map((k) => (this.by.joints[k] as Mate).id);
   }
 
-  clash(group: Group): Failure {
-    const reason = group.fixed
-      ? 'Both sides are already held in place, and not where this mate would put them'
-      : 'Both sides are already fastened together another way';
-    return { state: 'conflict', reason };
+  /** A fasten between two that were already one body. */
+  private impliedFasten(mateId: Id): readonly Id[] {
+    const at = this.list.findIndex((m) => m.id === mateId);
+    const m = this.list[at];
+    const f = m && this.fits.get(m.id);
+    if (m?.type !== 'fasten' || !f?.ok || this.mates.get(mateId)?.state !== 'ok') return [];
+    return this.between(f.value, this.by, (x) => x.type === 'fasten' && this.orderOf(x.id) < at);
   }
 
-  /** Joins what the mate holds together; what became of it. */
-  private hold(m: Mate): MateResult {
-    if (m.suppressed) return { state: 'inactive', reason: 'Suppressed' };
-    if (m.type !== 'fasten') {
-      return { state: 'unsupported', reason: 'This version does not solve this type of mate' };
+  measure(mateId: Id): { distance?: number; angle?: number } {
+    const j = this.jointFor(mateId);
+    const type = this.typeOf(mateId);
+    if (!j || !type) return {};
+    const leaves = mateLeaves(type);
+    const now = measure(
+      composeFrames(this.system.frame(j.a), j.fa),
+      composeFrames(this.system.frame(j.b), j.fb),
+    );
+    return {
+      ...(leaves.distance ? { distance: now.distance } : {}),
+      ...(leaves.angle ? { angle: now.angle } : {}),
+    };
+  }
+
+  // ------------------------------------------------------------------ moving it
+
+  /** The solver's joint of a mate that holds and is one. */
+  jointFor(mateId: Id): Joint | null {
+    const j = this.by.joints.findIndex((m) => m.id === mateId);
+    return j < 0 || this.system.aside.has(j) ? null : (this.system.joints[j] ?? null);
+  }
+
+  /** The joint a mate that is not in this solution would be. */
+  jointOf(m: Mate, { a, b }: Fit): Joint {
+    const [ga, gb] = [this.groupFor(a), this.groupFor(b)];
+    const [fa, fb] = [inGroup(ga, a), inGroup(gb, b)];
+    return { a: ga.body, b: gb.body, holds: HOLDS[m.type], fa, fb };
+  }
+
+  private groupFor({ instance }: Side): Group {
+    const own = instance === null ? undefined : this.by.groups.get(instance);
+    return own ?? (this.by.bodies[0] as Group);
+  }
+
+  /** Every instance when the bodies are at these places; one that has not moved keeps its frame. */
+  private framesAt(at: Placed): Map<Id, Frame> {
+    const out = new Map<Id, Frame>();
+    for (const { id, placement } of this.instances) {
+      const g = this.by.groups.get(id);
+      const own = g?.members.get(id);
+      const body = g && at[g.body];
+      if (!own || !body) continue;
+      const f = composeFrames(body, own);
+      const off = apart(HOLDS.fasten, f, placement);
+      const same = off.distance <= STORED.distance && off.angle <= STORED.angle;
+      out.set(id, same ? placement : f);
     }
-    const r = this.fit(m);
-    if (!r.ok) return r.why;
-    const { a, b } = r.value;
-    const [ga, gb] = [this.groupFor(a.instance), this.groupFor(b.instance)];
-    if (ga === gb) return this.holds(a, b) ? { state: 'ok' } : this.clash(ga);
-    // The fixed group keeps its frame, else the larger one does.
-    const keepA = ga.fixed || (!gb.fixed && ga.members.size > gb.members.size);
-    const [fa, fb] = [this.inGroup(a), this.inGroup(b)];
-    const by = keepA ? composeFrames(fa, invertFrame(fb)) : composeFrames(fb, invertFrame(fa));
-    const [into, from] = keepA ? [ga, gb] : [gb, ga];
-    for (const [id, frame] of from.members) {
-      into.members.set(id, composeFrames(by, frame));
-      this.groups.set(id, into);
-    }
-    return { state: 'ok' };
+    return out;
   }
 
-  /** Puts every group where its first instance in the tree is stored. */
-  private place(): void {
-    const seen = new Set<Group>();
-    for (const i of this.instances) {
-      const g = this.groups.get(i.id);
-      if (!g || seen.has(g)) continue;
-      seen.add(g);
-      if (g.members.size === 1 && !g.fixed) continue;
-      const own = g.members.get(i.id) as Frame;
-      const at = g.fixed ? null : composeFrames(i.placement, invertFrame(own));
-      for (const [id, frame] of g.members) {
-        // The one that decides stays exactly where it is stored, free of rounding.
-        if (at && id !== i.id) this.frames.set(id, composeFrames(at, frame));
-        else if (!at) this.frames.set(id, frame);
-      }
+  /** The placements to store for the bodies that go somewhere, and all that hangs with them. */
+  poses(at: Placed): InstancePoses {
+    const moved = new Set<number>();
+    this.system.bodies.forEach(({ frame }, i) => {
+      const off = apart(HOLDS.fasten, at[i] as Frame, frame);
+      const base = this.system.baseOf(i);
+      if (off.distance > 1e-9 || off.angle > 1e-11) moved.add(base < 0 ? -1 : base);
+    });
+    const poses: InstancePoses = {};
+    for (const [id, f] of this.framesAt(at)) {
+      const { body } = this.by.groups.get(id) as Group;
+      const placement = this.instances.find((i) => i.id === id)?.placement;
+      if (moved.has(this.system.baseOf(body)) && f !== placement) poses[id] = tidyFrame(f) ?? f;
     }
+    return poses;
+  }
+
+  moved(instanceId: Id, how: (body: number, at: Frame) => Placed | null): Found<InstancePoses> {
+    const g = this.by.groups.get(instanceId);
+    const at = this.frames.get(instanceId);
+    const to = g && at && how(g.body, at);
+    return to ? { ok: true, value: this.poses(to) } : failed('conflict', OUT_OF_REACH);
+  }
+
+  motion(instanceId: Id, grab: Vec3): AssemblyMotion | null {
+    const g = this.by.groups.get(instanceId);
+    if (!g || g.fixed) return null;
+    const { joints, aside, bodies } = this.system;
+    const system = new JointSystem(
+      bodies,
+      joints.filter((_, j) => !aside.has(j)),
+    );
+    const reach = new Set(system.reach(g.body).bodies);
+    if (reach.size === 0) return null;
+    const held = composeFrames(invertFrame(system.frame(g.body)), {
+      ...IDENTITY_FRAME,
+      origin: grab,
+    }).origin;
+    const moves = new Set(
+      [...reach].flatMap((b) => [...(this.by.bodies[b] as Group).members.keys()]),
+    );
+    return {
+      moves,
+      to: (target) => {
+        system.drag(g.body, held, target);
+        const poses: InstancePoses = {};
+        for (const [id, f] of this.framesAt(system.bodies.map((b) => b.frame))) {
+          if (moves.has(id)) poses[id] = f;
+        }
+        return poses;
+      },
+    };
   }
 
   /** Both sides of a mate; `b`'s frame is where `a`'s has to lie. */
-  fit(m: Mate): Found<{ a: Side; b: Side }> {
+  fit(m: Mate): Found<Fit> {
     const a = this.find(m.a);
     if (!a.ok) return a;
     const b = this.find(m.b);
@@ -402,13 +736,14 @@ class Solution implements SolvedAssembly {
       return failed('unresolved', 'Both sides are on the same component');
     }
     const scope = scopeOf(this.solver.doc);
-    const at = { distance: 0, angle: 0, flip: m.flip === true };
+    const uses = mateUses(m.type);
+    const at = { distance: 0, angle: 0, flip: uses.flip && m.flip === true };
     for (const [key, dimension] of [
       ['distance', 'length'],
       ['angle', 'angle'],
     ] as const) {
       const expr = m.offset?.[key];
-      if (expr === undefined) continue;
+      if (expr === undefined || !uses[key]) continue;
       const v = expressionEngine.evaluate(expr, dimension, scope);
       if (!v.ok) return failed('unresolved', `The ${key} does not evaluate: ${v.error.message}`);
       at[key] = v.value;
@@ -460,4 +795,10 @@ class Solution implements SolvedAssembly {
     }
     return failed('unresolved', 'The component it was on is no longer there');
   }
+}
+
+/** A side in the frame of its group. */
+function inGroup(g: Group, { instance, frame }: Side): Frame {
+  const at = instance === null ? undefined : g.members.get(instance);
+  return at ? composeFrames(at, frame) : frame;
 }

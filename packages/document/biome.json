@@ -2,5 +2,11 @@
   "$schema": "../../node_modules/@biomejs/biome/configuration_schema.json",
   "root": false,
   "extends": "//",
-  "files": { "includes": ["**", "!**/*.md", "!schema"] }
+  "files": { "includes": ["**", "!**/*.md", "!schema"] },
+  "overrides": [
+    {
+      "includes": ["src/mates/**"],
+      "linter": { "rules": { "style": { "noNonNullAssertion": "off" } } }
+    }
+  ]
 }
