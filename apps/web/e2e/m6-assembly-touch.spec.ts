@@ -1,43 +1,19 @@
 import { devices, expect, type Page, test } from '@playwright/test';
-import type { Assembly, WrenDoc } from '@wren-cad/contracts';
-import { fid } from './fixtures';
 import { app, boot, cameraStill, panel, toPage, touch } from './helpers';
-import { assemblyPartsDoc, PIN, PLATE } from './support/assembly-parts';
+import { INSTANCE, STAND, standDoc } from './support/assembly-parts';
 
 /**
  * M6 6.3 acceptance by touch: on a tablet a finger moves the component that is selected and turns
  * the view on everything else; a phone opens and looks at an assembly without editing it.
  */
 
-const INSTANCE = { plate: fid('IPLATE'), pin: fid('IPIN') };
-const assembly: Assembly = {
-  id: fid('ASMTOUCH'),
-  name: 'Stand',
-  instances: [
-    {
-      id: INSTANCE.plate,
-      name: 'Plate 1',
-      of: { kind: 'part', partId: PLATE },
-      placement: { origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0] },
-      fixed: true,
-    },
-    {
-      id: INSTANCE.pin,
-      name: 'Pin 1',
-      of: { kind: 'part', partId: PIN },
-      placement: { origin: [60, 20, 0], z: [0, 0, 1], x: [1, 0, 0] },
-    },
-  ],
-  mates: [],
-};
-const project = (): WrenDoc => ({ ...assemblyPartsDoc(), assemblies: [assembly] });
 const origin = async (page: Page, id: string) =>
   (await app(page).assembly())?.frames[id]?.origin ?? null;
 
 async function start(page: Page) {
   await page.addInitScript(() => localStorage.setItem('wren.previewAssemblies', '1'));
   await boot(page);
-  await app(page).load(project());
+  await app(page).load(standDoc());
   await app(page).idle();
   const close = page.getByRole('button', { name: 'Close welcome' });
   if (await close.isVisible()) await close.tap();
@@ -99,7 +75,7 @@ test.describe('phone', () => {
     await tab('Parts').tap();
     await page.getByRole('button', { name: 'Stand, assembly' }).tap();
     await a.idle();
-    expect((await a.assembly())?.id).toBe(assembly.id);
+    expect((await a.assembly())?.id).toBe(STAND.id);
     await tab('Assembly').tap();
     const tree = page.getByTestId('assembly-tree');
     await expect(tree.getByRole('button', { name: /^Pin 1/ }).first()).toBeVisible();
@@ -107,6 +83,6 @@ test.describe('phone', () => {
     await expect.poll(async () => (await a.assembly())?.selected).toEqual([INSTANCE.pin]);
     // Review only: no tool of an assembly, and a drag on the selected component turns the view.
     await expect(page.locator('[data-tool="fasten"]')).toHaveCount(0);
-    expect((await a.doc()).assemblies).toEqual([assembly]);
+    expect((await a.doc()).assemblies).toEqual([STAND]);
   });
 });

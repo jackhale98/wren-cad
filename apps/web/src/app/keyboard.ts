@@ -13,9 +13,10 @@ import {
 import type { FeatureTool, ModelTool } from '../features/factories';
 import { hitKey } from '../selection/pick';
 import { selectedFaceOwner } from './face-owner';
+import { faceAt, faceUnderPointer, lookNormal, selectedFace } from './face-view';
 import type { BubbleActionId } from './gestures';
 import { commandFor, type InputSettings, withKeymap, withNavigation } from './input';
-import { RADIAL_EDIT_FEATURE, RADIAL_EDIT_SKETCH } from './radial';
+import { RADIAL_EDIT_FEATURE, RADIAL_EDIT_SKETCH, RADIAL_NORMAL } from './radial';
 import type { SettingsTab } from './state';
 import type { Workbench } from './workbench';
 
@@ -130,6 +131,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       }
       return;
   }
+  if (cmd.id === 'view:normal') {
+    e.preventDefault();
+    lookNormal(wb, selectedFace(wb) ?? faceUnderPointer(wb));
+    return;
+  }
   if (sketching) return; // the sketch toolbar owns the sketch tool keys
   if (cmd.id.startsWith('assembly:')) {
     e.preventDefault();
@@ -198,12 +204,14 @@ export function lastCommandLabel(wb: Workbench): string | null {
 }
 
 export function radialAction(wb: Workbench, id: string): void {
+  const at = wb.ui.get().radial?.hit;
   wb.patchUi({ radial: null });
   if (id === 'repeat') wb.repeatLast();
   else if (id === 'sketch:finish') wb.sketch?.finish();
   else if (id.startsWith('assembly:')) wb.assembly?.runAction(id.slice('assembly:'.length));
   else if (id.startsWith('sketch:')) wb.sketch?.setTool(id.slice(7) as SketchToolId);
   else if (id === 'iso') wb.viewport?.setView('iso', true);
+  else if (id === RADIAL_NORMAL) lookNormal(wb, at ?? selectedFace(wb));
   else if (id === 'folder:add') void wb.addFolder(wb.folderRunOf(wb.treeSelection.get()));
   else if (id === RADIAL_EDIT_FEATURE || id === RADIAL_EDIT_SKETCH) {
     const made = selectedFaceOwner(wb);
@@ -214,6 +222,13 @@ export function radialAction(wb: Workbench, id: string): void {
   } else wb.bubbleAction(id as BubbleActionId);
 }
 
+/** A tool waits for a pick in the model: right-click then only offers ways to look at it. */
+export function awaitsPick(wb: Workbench): boolean {
+  if (wb.assembly) return wb.assembly.picksGeometry;
+  const u = wb.ui.get();
+  return u.sketch === null && (u.prompt !== null || u.picking !== null || u.section.picking);
+}
+
 export async function openRadial(
   wb: Workbench,
   g: { x: number; y: number; pointerType: 'mouse' | 'pen' | 'touch'; pointerId?: number },
@@ -221,9 +236,14 @@ export async function openRadial(
   held: boolean,
 ): Promise<void> {
   const u = wb.ui.get();
+  const picking = awaitsPick(wb);
+  // What the ring was opened on: a tool that picks edges does not keep a face from being meant.
+  const on = picking ? faceAt(wb, g) : hit;
   // The selection is set synchronously (the menu's items follow it); its persistent reference
   // resolves in the kernel afterwards. The menu never waits for that round trip (ADR-076).
-  if (wb.assembly) {
+  if (picking) {
+    // The tool's own pick goes on: opening the menu neither picks nor selects.
+  } else if (wb.assembly) {
     if (hit) wb.assembly.selectForMenu(hit);
   } else if (!u.sketch && hit && !u.selection.some((s) => s.key === hitKey(hit)))
     void wb.track(wb.selectHit(hit, false));
@@ -237,6 +257,7 @@ export async function openRadial(
       source: g.pointerType,
       ...(held ? { held: true } : {}),
       ...(g.pointerId !== undefined ? { pointerId: g.pointerId } : {}),
+      ...(on ? { hit: on } : {}),
     },
   });
 }

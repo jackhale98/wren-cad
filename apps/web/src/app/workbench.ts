@@ -839,7 +839,7 @@ export class Workbench {
 
   /** Shows the open part's cached shape until the live regen replaces it, else boots the kernel. */
   showCached(): Promise<void> {
-    return regenView.showCached(this);
+    return this.track(regenView.showCached(this));
   }
 
   markCachedFrame(): void {
@@ -954,6 +954,11 @@ export class Workbench {
   /** The prompt chip text while an inspector field is picked (the tool's own wording first). */
   pickPrompt(): string | null {
     return pointer.pickPrompt(this);
+  }
+
+  /** What the list field being picked holds, and whether another pick follows it. */
+  pickProgress(): { count: number; more: boolean } | null {
+    return pointer.pickProgress(this);
   }
 
   pick(e: PointerEvent | MouseEvent, kinds: PickKind[], all = true): PickHit[] {

@@ -57,6 +57,7 @@ export const DEFAULT_COMMANDS: readonly KeymapCommand[] = [
   cmd('view:right', 'Right view', 'View', 'global', 'Digit4', 'Numpad4'),
   cmd('view:top', 'Top view', 'View', 'global', 'Digit5', 'Numpad5'),
   cmd('view:bottom', 'Bottom view', 'View', 'global', 'Digit6', 'Numpad6'),
+  cmd('view:normal', 'Normal to a face', 'View', 'global', 'Digit8', 'Numpad8'),
 
   cmd('sketch:line', 'Line', 'Sketch', 'sketch', K('L')),
   cmd('sketch:arc', 'Arc', 'Sketch', 'sketch', K('A')),

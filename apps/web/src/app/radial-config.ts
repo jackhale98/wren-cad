@@ -23,6 +23,7 @@ import {
   RADIAL_ADD_FOLDER,
   RADIAL_EDIT_FEATURE,
   RADIAL_EDIT_SKETCH,
+  RADIAL_NORMAL,
   type RadialOwner,
   type RadialSelection,
   sketchRadialIds,
@@ -149,7 +150,7 @@ export function customRing(cfg: RadialConfig, ctx: RadialContext | null): Ring |
 
 // -------------------------------------------------------------------------------- the registry
 
-const VIEW_IDS = ['fit', 'iso', 'undo', 'redo'] as const;
+const VIEW_IDS = ['fit', 'iso', RADIAL_NORMAL, 'undo', 'redo'] as const;
 
 /** Every command a ring may hold, by mode. Ids only (labels and icons are the layer's). */
 export function registryIds(sketch: boolean): string[] {
@@ -200,6 +201,7 @@ export function applies(id: string, st: ApplyState): boolean {
       return all('face');
     case 'pushPull':
       return all('face') && planar;
+    case RADIAL_NORMAL:
     case 'hole':
       return n === 1 && all('face') && planar;
     case 'thread':

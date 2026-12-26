@@ -641,8 +641,8 @@ export class ViewportImpl implements ViewportEngine {
     return worldToScreen(this, point);
   }
 
-  lookAtPlane(plane: PlaneFrame, animate = true): void {
-    lookAtPlane(this, plane, animate);
+  lookAtPlane(plane: PlaneFrame, animate = true, focus?: { center: Vec3; radius: number }): void {
+    lookAtPlane(this, plane, animate, focus);
   }
 
   whenPickReady(): Promise<void> {

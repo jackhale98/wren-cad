@@ -22,6 +22,7 @@ import type { ReactNode } from 'react';
 import { Field, fieldClass, Section, Segmented, Switch } from '../components/controls';
 import { cn } from '../components/primitives';
 import { type Ctx, type Edit, ExprField, Pick, ScopeFields, without } from './fieldKit';
+import { pickAdd, pickChip, pickChipIcon, pickChipRemove } from './PickField';
 
 /* ------------------------------------------------------------------------- shared bits */
 
@@ -175,7 +176,12 @@ function FeatureIds({
           const text = c.describeFeature?.(id) ?? id;
           return (
             <li key={id} className="list-none">
-              <span className="inline-flex h-7 items-center gap-1 rounded-full bg-accent-soft pr-1 pl-2.5 text-xs font-medium text-accent-text">
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-full bg-accent-soft text-xs font-medium text-accent-text',
+                  pickChip(c.size),
+                )}
+              >
                 <span className="max-w-[16ch] truncate" title={text}>
                   {text}
                 </span>
@@ -183,9 +189,9 @@ function FeatureIds({
                   type="button"
                   aria-label={`Remove ${text}`}
                   onClick={() => onRemove(i)}
-                  className="flex size-5 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+                  className={pickChipRemove(c.size)}
                 >
-                  <X className="size-3" aria-hidden />
+                  <X className={pickChipIcon(c.size)} aria-hidden />
                 </button>
               </span>
             </li>
@@ -196,12 +202,7 @@ function FeatureIds({
             type="button"
             aria-pressed={picking}
             onClick={() => c.onPick?.(path)}
-            className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-fast',
-              picking
-                ? 'bg-accent text-accent-fg'
-                : 'text-fg-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-surface-2 hover:text-fg',
-            )}
+            className={pickAdd(picking, c.size)}
           >
             {picking ? (
               <Crosshair className="w-pulse size-3.5" aria-hidden />

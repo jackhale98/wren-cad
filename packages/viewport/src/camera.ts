@@ -4,7 +4,7 @@ import { Vector3 } from 'three/webgpu';
 import { bodyBoundsList, sceneIsEmpty } from './bodies';
 import { compareBounds } from './compare';
 import { rayAt, syncCameraMatrices } from './picking';
-import { lookAtPlanePose, type PlaneFrame, rayToPlane } from './plane';
+import { lookAtPlanePose, type PlaneFrame, planeScreenAxes, rayToPlane } from './plane';
 import { fitDistanceFor, fitInsetFrameFor, inFrontOfEye, insetPanFor } from './projection';
 import { requestRender } from './renderLoop';
 import type { FitOptions } from './types';
@@ -16,6 +16,7 @@ import {
   boundsRadius,
   cameraPositionFor,
   type FrameInsets,
+  NO_FRAME_INSETS,
   unionBounds,
   VIEW_DIRECTIONS,
 } from './views';
@@ -81,14 +82,45 @@ export function landCamera(vp: ViewportImpl): void {
   vp.controls.update(0);
 }
 
-export function lookAtPlane(vp: ViewportImpl, plane: PlaneFrame, animate = true): void {
+/** Where `lookAtPlane` turns to and how far from it, with a face to centre in the free area. */
+function focusOn(
+  vp: ViewportImpl,
+  plane: PlaneFrame,
+  focus: { center: Vec3; radius: number },
+): { target: Vec3; distance: number } {
+  const [x, y, z] = focus.center;
+  const ins = vp.frameInsets;
+  const w = vp.canvas.clientWidth;
+  const h = vp.canvas.clientHeight;
+  const radius = Math.max(focus.radius, 1e-6);
+  const fits =
+    w > 0 && h > 0 ? fitInsetFrameFor(vp, radius, w, h, ins).distance : fitDistanceFor(vp, radius);
+  // As large on screen as it is now, unless not all of it would show. An orthographic view has one
+  // scale for everything, which follows the distance to its target.
+  const seen = vp.camera.orthographic ? vp.controls.getTarget(new Vector3()) : new Vector3(x, y, z);
+  const now = vp.controls.getPosition(new Vector3()).distanceTo(seen);
+  const distance = Math.max(now, fits);
+  const pan = insetPanFor(vp, NO_FRAME_INSETS, ins, h, distance);
+  const { right, up } = planeScreenAxes(plane);
+  const at = (k: 0 | 1 | 2) => focus.center[k] + right[k] * pan.right + up[k] * pan.up;
+  return { target: [at(0), at(1), at(2)], distance };
+}
+
+export function lookAtPlane(
+  vp: ViewportImpl,
+  plane: PlaneFrame,
+  animate = true,
+  focus?: { center: Vec3; radius: number },
+): void {
   const target = vp.controls.getTarget(new Vector3());
   const pos = vp.controls.getPosition(new Vector3());
-  const pose = lookAtPlanePose(
-    plane,
-    [target.x, target.y, target.z],
-    Math.max(pos.distanceTo(target), vp.sceneRadius * 0.2),
-  );
+  const to = focus
+    ? focusOn(vp, plane, focus)
+    : {
+        target: [target.x, target.y, target.z] as Vec3,
+        distance: Math.max(pos.distanceTo(target), vp.sceneRadius * 0.2),
+      };
+  const pose = lookAtPlanePose(plane, to.target, to.distance);
   const rolled = resetRoll(vp);
   const transition = animate && !vp.reducedMotion && !rolled;
   vp.cameraAwake = true;

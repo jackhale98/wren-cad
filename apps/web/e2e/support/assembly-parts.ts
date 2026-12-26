@@ -3,7 +3,7 @@
  * a 30 mm long pin that fits the hole. Both start at their own origin; the pin stands on it.
  */
 
-import type { Feature, WrenDoc } from '@wren-cad/contracts';
+import type { Assembly, Feature, WrenDoc } from '@wren-cad/contracts';
 import { SCHEMA_VERSION } from '@wren-cad/contracts';
 import { fid } from '../fixtures';
 
@@ -66,3 +66,27 @@ export function assemblyPartsDoc(): WrenDoc {
     },
   };
 }
+
+/** The two parts as an assembly: the plate fixed at the origin, the pin beside its hole. */
+export const INSTANCE = { plate: fid('IPLATE'), pin: fid('IPIN') };
+export const STAND: Assembly = {
+  id: fid('ASMTOUCH'),
+  name: 'Stand',
+  instances: [
+    {
+      id: INSTANCE.plate,
+      name: 'Plate 1',
+      of: { kind: 'part', partId: PLATE },
+      placement: { origin: [0, 0, 0], z: [0, 0, 1], x: [1, 0, 0] },
+      fixed: true,
+    },
+    {
+      id: INSTANCE.pin,
+      name: 'Pin 1',
+      of: { kind: 'part', partId: PIN },
+      placement: { origin: [60, 20, 0], z: [0, 0, 1], x: [1, 0, 0] },
+    },
+  ],
+  mates: [],
+};
+export const standDoc = (): WrenDoc => ({ ...assemblyPartsDoc(), assemblies: [STAND] });

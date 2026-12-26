@@ -10,6 +10,27 @@ export function withArticle(noun: string): string {
 export const defaultDescribeRef = (r: EntityRef): string =>
   `${r.kind[0]?.toUpperCase()}${r.kind.slice(1)} ${r.name}`;
 
+export type PickSize = 'md' | 'touch';
+
+/** The chip of one picked thing, the buttons inside it, and "Add": 44 px high for a finger. */
+export const pickChip = (size: PickSize = 'md') =>
+  size === 'touch' ? 'h-11 pr-1 pl-3.5' : 'h-7 pr-1 pl-2.5';
+export const pickChipRemove = (size: PickSize = 'md') =>
+  cn(
+    'flex shrink-0 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10',
+    size === 'touch' ? 'size-11' : 'size-5',
+  );
+export const pickChipIcon = (size: PickSize = 'md') => (size === 'touch' ? 'size-4' : 'size-3');
+const pickChipAction = (size: PickSize = 'md') => (size === 'touch' ? 'h-11 px-3' : 'h-5 px-1.5');
+export const pickAdd = (picking: boolean, size: PickSize = 'md') =>
+  cn(
+    'inline-flex items-center gap-1.5 rounded-full text-xs font-medium transition-colors duration-fast',
+    size === 'touch' ? 'h-11 px-4' : 'h-7 px-2.5',
+    picking
+      ? 'bg-accent text-accent-fg'
+      : 'text-fg-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-surface-2 hover:text-fg',
+  );
+
 export interface PickFieldProps {
   /** JSON pointer of the ref (or ref array) inside the feature, e.g. `/edges`. */
   path: string;
@@ -26,6 +47,8 @@ export interface PickFieldProps {
   onPick?(path: string): void;
   onRemove?(index: number): void;
   label: string;
+  /** `touch`: 44 px targets (ADR-012 item 6). */
+  size?: PickSize;
 }
 
 /**
@@ -43,6 +66,7 @@ export function PickField({
   onPick,
   onRemove,
   label,
+  size = 'md',
 }: PickFieldProps) {
   const showAdd = multi || refs.length === 0;
   return (
@@ -61,7 +85,8 @@ export function PickField({
             <span
               data-state={bad ? 'needs-attention' : 'ok'}
               className={cn(
-                'inline-flex h-7 max-w-full items-center gap-1 rounded-full pr-1 pl-2.5 text-xs font-medium',
+                'inline-flex max-w-full items-center gap-1 rounded-full text-xs font-medium',
+                pickChip(size),
                 bad
                   ? 'bg-warning-soft text-warning-text shadow-[inset_0_0_0_1px_var(--color-warning)]'
                   : 'bg-accent-soft text-accent-text',
@@ -75,7 +100,10 @@ export function PickField({
                   type="button"
                   onClick={() => onPick?.(`${path}${multi ? `/${i}` : ''}`)}
                   aria-label={`Re-pick ${text} (${bad.reason === 'ambiguous' ? 'ambiguous' : 'missing'})`}
-                  className="inline-flex h-5 items-center gap-1 rounded-full bg-warning/20 px-1.5 text-2xs font-semibold hover:bg-warning/30"
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full bg-warning/20 text-2xs font-semibold hover:bg-warning/30',
+                    pickChipAction(size),
+                  )}
                 >
                   <RefreshCw className="size-3" aria-hidden />
                   Re-pick
@@ -88,7 +116,8 @@ export function PickField({
                   onClick={() => onPick?.(path)}
                   aria-label={`Change ${text}`}
                   className={cn(
-                    'inline-flex h-5 items-center rounded-full px-1.5 text-2xs font-semibold hover:bg-black/10 dark:hover:bg-white/10',
+                    'inline-flex items-center rounded-full text-2xs font-semibold hover:bg-black/10 dark:hover:bg-white/10',
+                    pickChipAction(size),
                     picking && 'bg-accent text-accent-fg hover:bg-accent',
                   )}
                 >
@@ -100,9 +129,9 @@ export function PickField({
                   type="button"
                   onClick={() => onRemove(i)}
                   aria-label={`Remove ${text}`}
-                  className="flex size-5 items-center justify-center rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+                  className={pickChipRemove(size)}
                 >
-                  <X className="size-3" aria-hidden />
+                  <X className={pickChipIcon(size)} aria-hidden />
                 </button>
               ) : null}
             </span>
@@ -115,12 +144,7 @@ export function PickField({
             type="button"
             aria-pressed={picking}
             onClick={() => onPick?.(path)}
-            className={cn(
-              'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors duration-fast',
-              picking
-                ? 'bg-accent text-accent-fg'
-                : 'text-fg-muted shadow-[inset_0_0_0_1px_var(--color-border-strong)] hover:bg-surface-2 hover:text-fg',
-            )}
+            className={pickAdd(picking, size)}
           >
             {picking ? (
               <Crosshair className="w-pulse size-3.5" aria-hidden />

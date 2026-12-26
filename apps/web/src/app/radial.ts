@@ -31,8 +31,11 @@ export interface RadialOwner {
   sketch: boolean;
 }
 
-/** Dropped first, in this order, when the edit items need room in a full ring. */
-const YIELDS = ['section', 'draft'] as const;
+/** Turns the view until the face lies straight in front (owner, 2026-12-26; `face-view.ts`). */
+export const RADIAL_NORMAL = 'normal';
+
+/** Dropped first, in this order, when a ring is too full. */
+const YIELDS = ['section', 'draft', 'shell'] as const;
 
 function withEdit(base: string[], owner: RadialOwner | undefined): string[] {
   const extra = [
@@ -46,6 +49,14 @@ function withEdit(base: string[], owner: RadialOwner | undefined): string[] {
     if (i >= 0) out.splice(i, 1);
   }
   return [...out, ...extra].slice(0, MAX_RADIAL_ITEMS);
+}
+
+/**
+ * A tool is waiting for a pick (a prompt, a pick field): the ring only changes the view, so that
+ * opening it never disturbs the pick. `flat`: it was opened on a flat face.
+ */
+export function pickingRadialIds(flat: boolean): string[] {
+  return [...(flat ? [RADIAL_NORMAL] : []), 'fit', 'iso', 'undo', 'redo'];
 }
 
 /** The radial item that groups the features picked in the tree into a new folder (M3.6). */
@@ -74,7 +85,7 @@ export function modelRadialIds(
     if (sel.length === 1)
       return withEdit(
         planar
-          ? ['sketch', 'pushPull', 'hole', 'shell', 'draft', 'measure', 'section']
+          ? ['sketch', 'pushPull', 'hole', RADIAL_NORMAL, 'shell', 'draft', 'measure', 'section']
           : ['thread', 'shell', 'draft', 'measure'],
         opts.owner,
       );
@@ -83,8 +94,14 @@ export function modelRadialIds(
   return ['measure', 'fit', 'undo', 'redo'];
 }
 
-/** An open assembly (M6 6.3), by what is selected in it. `assembly:*` go to its session. */
-export function assemblyRadialIds(sel: 'nothing' | 'mate' | 'component' | 'components'): string[] {
+/**
+ * An open assembly (M6 6.3), by what is selected in it. `assembly:*` go to its session. `flat`: the
+ * ring was opened on a flat face.
+ */
+export function assemblyRadialIds(
+  sel: 'nothing' | 'mate' | 'component' | 'components',
+  flat = false,
+): string[] {
   if (sel === 'nothing')
     return ['assembly:insert', 'assembly:fasten', 'section', 'fit', 'iso', 'undo', 'redo'];
   if (sel === 'mate') return ['assembly:flip', 'assembly:delete', 'fit', 'undo'];
@@ -95,6 +112,7 @@ export function assemblyRadialIds(sel: 'nothing' | 'mate' | 'component' | 'compo
     ...(sel === 'component' ? ['assembly:open'] : []),
     'assembly:delete',
     'fit',
+    ...(flat ? [RADIAL_NORMAL] : []),
   ];
 }
 

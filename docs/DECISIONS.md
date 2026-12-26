@@ -4027,3 +4027,25 @@ typed positions and turns, fasten with flip, distance and angle, suppress, hide,
 - **Undo** opens the assembly (or the part) it changes, as for parts (ADR-109).
 - **Not here yet:** other mates than fasten (6.4), mass and parts list (6.5), drawings of an assembly (6.6), export (6.7:
   the export menu says that a part has to be open), folders in the tree and assembly configurations (6.8).
+
+## ADR-113: Accepting picks by touch, and "Normal to" (owner reports, 2026-12-26, lead)
+
+Two gaps the owner found while modeling: a phone had no way to accept the edges of a fillet, and no device had a way
+to look straight at a face.
+
+- **A list of picks ends with a button on touch.** `Workbench.advancePicking` was reachable with Enter only. At touch
+  density the prompt chip shows **Done**, or **Next** when the tool asks for something after it, as soon as there is a
+  pick. At mouse density it does not: Enter does it, and a second "Done" beside the inspector's own would leave open
+  which one closes the feature.
+- **An inspector that lies over the view steps aside while a pick is due** (`awaitingPick` of the shells). It covered
+  the model on phones and upright tablets. Opening it by hand during a pick is possible and not remembered.
+- **"Normal to" is a view command, not a mode**: the ring on a flat face, the 8 key, the palette. It uses the camera
+  move that opens a sketch (`lookAtPlane`, now with an optional face to centre). The scale stays, unless the face would
+  not fit. In a sketch it goes back to the sketch plane.
+- **The ring of a face had one place too few.** Section, Draft and Shell give way in that order. All three are in
+  the command bar or the inspector's actions for a face.
+- **While a tool waits for a pick, the ring only offers ways to look.** A right click used to select the face and clear
+  the open feature under a running pick. It now leaves both alone, and it recognises a face even when the tool takes
+  edges only.
+- **`idle()` of the test hook waits for the search for a stored shape.** A phone boots the kernel only when there is
+  none, so for a moment nothing was running and nothing was shown, and a test could go on without a model.

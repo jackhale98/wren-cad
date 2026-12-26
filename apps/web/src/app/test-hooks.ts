@@ -77,6 +77,8 @@ export function testHooks(wb: Workbench) {
     editFeature: (id: Id) => wb.editFeature(id),
     idle: async () => {
       await wb.sketch?.whenSettled();
+      // Opening a part looks for its stored shape first; only then does a phone boot the kernel.
+      while (wb.actions.size > 0) await Promise.allSettled([...wb.actions]);
       await wb.boot?.modeling;
       // (Phones may not have started the kernel at all: then there is nothing to wait for.)
       for (let i = 0; i < 50 && wb.boot && !wb.loop; i++)

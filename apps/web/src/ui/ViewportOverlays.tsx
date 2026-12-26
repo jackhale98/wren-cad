@@ -332,20 +332,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
     phoneTab === 'measure' && ui.measure?.active === true && !ui.section.picking && !ui.prompt;
   const shownPrompt = hideMeasurePrompt ? null : promptText;
   const refChoices = ui.picking ? wb.referenceChoices() : [];
-  const pickedCount =
-    ui.picking && editing
-      ? (() => {
-          const v = ui.picking.path
-            .split('/')
-            .slice(1)
-            .reduce<unknown>(
-              (o, k) =>
-                o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined,
-              editing,
-            );
-          return Array.isArray(v) ? v.length : 0;
-        })()
-      : 0;
+  const progress = editing ? wb.pickProgress() : null;
 
   return (
     <div
@@ -544,7 +531,18 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
               <ReferenceChooser choices={refChoices} touch={touch} onPick={(r) => wb.pickRef(r)} />
             ) : null}
             <PromptChip
-              {...(pickedCount ? { count: pickedCount } : {})}
+              {...(progress?.count
+                ? {
+                    count: progress.count,
+                    // A keyboard has Enter for it, and the inspector beside the view its own Done.
+                    ...(touch
+                      ? {
+                          onDone: () => wb.advancePicking(),
+                          doneLabel: progress.more ? 'Next' : 'Done',
+                        }
+                      : {}),
+                  }
+                : {})}
               size={touch ? 'touch' : 'md'}
               onCancel={() => wb.cancel()}
             >

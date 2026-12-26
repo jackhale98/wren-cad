@@ -7,10 +7,13 @@
 
 import { canFolder, RadialMenu, tools } from '@wren-cad/ui';
 import { selectedFaceOwner } from '../app/face-owner';
+import { flatFace } from '../app/face-view';
+import { awaitsPick } from '../app/keyboard';
 import { useObservable } from '../app/observable';
 import {
   assemblyRadialIds,
   modelRadialIds,
+  pickingRadialIds,
   type RadialSelection,
   sketchRadialIds,
 } from '../app/radial';
@@ -56,16 +59,20 @@ export default function RadialLayer({ wb }: { wb: Workbench }) {
     : view.mateId !== null
       ? 'mate'
       : ((['nothing', 'component'] as const)[view.selected.length] ?? 'components');
-  const ring = inAssembly ? null : customRing(cfg, ctx);
+  const flat = flatFace(wb, r.hit) !== null;
+  const picking = awaitsPick(wb);
+  const ring = inAssembly || picking ? null : customRing(cfg, ctx);
   const items = ring
     ? ringToItems(ring, { sel, folderable, sketch: !!ui.sketch, owner }, itemFor)
-    : (inAssembly
-        ? assemblyRadialIds(inAssembly).filter(
-            (id) => caps.editFeatures || !id.startsWith('assembly:'),
-          )
-        : ui.sketch
-          ? sketchRadialIds()
-          : modelRadialIds(sel, { folderable, owner })
+    : (picking
+        ? pickingRadialIds(flat)
+        : inAssembly
+          ? assemblyRadialIds(inAssembly, flat).filter(
+              (id) => caps.editFeatures || !id.startsWith('assembly:'),
+            )
+          : ui.sketch
+            ? sketchRadialIds()
+            : modelRadialIds(sel, { folderable, owner })
       ).map(itemFor);
   const last = wb.lastCommandLabel();
   const label = last ? (tools.find((t) => t.id === last)?.label ?? last) : null;

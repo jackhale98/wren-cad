@@ -15,6 +15,8 @@ This file is the single state file: update it at every merge; a new session star
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
   Next: 6.4, the other mates, from the prototype in `spikes/mates/`.
+- Owner requests of 2026-12-26 (ADR-113): accepting picks by touch and "Normal to" are done on the session
+  branch. In work: signing in to GitHub with a GitHub App instead of a pasted token.
 - Audit round (2026-12-22, branch `claude/elegant-euler-9z26fk`, ADR-104 to ADR-107): all findings of a
   whole-repo audit fixed with tests (import and export, kernel, sketch, drawings, sync and library, UI).
   Open:

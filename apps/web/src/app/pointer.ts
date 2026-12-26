@@ -528,15 +528,34 @@ export function pickRef(wb: Workbench, ref: EntityRef): void {
   if (!list || once) wb.advancePicking(next, root);
 }
 
+/** The tool's next field that still needs a pick after the one at `after`. */
+function nextPick(feature: Feature, after: string | undefined) {
+  const tool = toolOfFeature(feature);
+  const steps = tool ? FEATURE_PICKS[tool] : [];
+  const i = steps.findIndex((s) => s.path === after);
+  return i >= 0 ? steps.slice(i + 1).find((s) => emptyField(feature, s.path)) : undefined;
+}
+
+/**
+ * How many things the list field being picked holds, and whether another pick follows it: what the
+ * prompt counts, and whether its button says Next or Done. Null while no list is being picked (a
+ * single pick moves on by itself).
+ */
+export function pickProgress(wb: Workbench): { count: number; more: boolean } | null {
+  const p = wb.ui.get().picking;
+  const f = p ? wb.part?.features.find((x) => x.id === p.featureId) : undefined;
+  const list = p && f ? pointerValue(f, p.path) : undefined;
+  if (!p || !f || !Array.isArray(list)) return null;
+  return { count: list.length, more: nextPick(f, p.path) !== undefined };
+}
+
+/** Done with the field being picked (Enter, the prompt's button): on to the next one, if any. */
 export function advancePicking(wb: Workbench, f?: Feature, from?: string): void {
   const p = wb.ui.get().picking;
   const feature = f ?? (p ? wb.part?.features.find((x) => x.id === p.featureId) : undefined);
   const after = from ?? p?.path.replace(/\/\d+$/, '');
   if (!feature) return;
-  const tool = toolOfFeature(feature);
-  const steps = tool ? FEATURE_PICKS[tool] : [];
-  const i = steps.findIndex((s) => s.path === after);
-  const next = i >= 0 ? steps.slice(i + 1).find((s) => emptyField(feature, s.path)) : undefined;
+  const next = nextPick(feature, after);
   wb.patchUi({ picking: next ? { featureId: feature.id, path: next.path } : null });
   wb.loop?.request();
   wb.refreshSketchVisibility();

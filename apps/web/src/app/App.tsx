@@ -37,6 +37,7 @@ import {
 } from '../ui/touch-props';
 import { useTreeProps } from '../ui/tree-props';
 import { ViewportOverlays } from '../ui/ViewportOverlays';
+import { lookNormal, selectedFace } from './face-view';
 import { onOverlayInsets, onSheetHeight, reframeSoon, syncFrameInsets } from './framing';
 import { installKernelMemoryHook, readKernelMemory } from './kernel-memory';
 import { useObservable } from './observable';
@@ -150,6 +151,7 @@ export function App({ wb }: { wb: Workbench }) {
   const originPlanes = useObservable(wb.originPlanes);
   const projection = useObservable(wb.input).navigation.projection;
   const fullEditor = useObservable(wb.fullEditor);
+  const inSketch = ui.sketch !== null;
   const commands = useMemo<PaletteCommand[]>(
     () => [
       {
@@ -289,6 +291,13 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.setOriginPlanes(!originPlanes),
       },
       {
+        id: 'view-normal',
+        label: inSketch ? 'Normal to the sketch' : 'Normal to the selected face',
+        hint: 'Look straight at it',
+        shortcut: '8',
+        run: () => lookNormal(wb, selectedFace(wb)),
+      },
+      {
         id: 'view-orthographic',
         label: 'Orthographic view',
         hint: projection === 'orthographic' ? 'Current' : 'Parallel projection (default)',
@@ -332,6 +341,7 @@ export function App({ wb }: { wb: Workbench }) {
       originPlanes,
       projection,
       fullEditor,
+      inSketch,
       doc.parts,
       doc.assemblies,
       part,
@@ -387,6 +397,14 @@ export function App({ wb }: { wb: Workbench }) {
           : assemblyTool === 'insert' || assemblyTool === 'fasten'
             ? assemblyTool
             : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
+  // The next tap belongs in the view: a panel over it (phone, narrow tablet) steps aside.
+  const awaitingPick =
+    ui.prompt !== null ||
+    ui.picking !== null ||
+    ui.pushPull !== null ||
+    ui.section.picking ||
+    assemblyTool === 'fasten' ||
+    assemblyTool === 'repick';
   // A mode starting (section, measure) frames the model in the area the sheet leaves free.
   const modeOn = ui.section.enabled || ui.measure?.active === true;
   useEffect(() => {
@@ -539,6 +557,7 @@ export function App({ wb }: { wb: Workbench }) {
           {...(valueChip ? { valueChip } : {})}
           inspectorOpen={ui.inspectorOpen}
           onInspectorOpenChange={(open) => wb.setInspectorOpen(open)}
+          awaitingPick={awaitingPick}
           onOverlayInsets={(i) => onOverlayInsets(wb, i)}
           sheetSnap={ui.sheetSnap}
           onSheetHeight={(px) => onSheetHeight(wb, px)}

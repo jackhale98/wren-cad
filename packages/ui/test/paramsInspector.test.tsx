@@ -552,6 +552,26 @@ describe('SelectionInspector, PromptChip, WhichOneChooser', () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
+  it('prompt chip with picks: a button takes them, in place of the cross', async () => {
+    const onCancel = vi.fn();
+    const onDone = vi.fn();
+    const { rerender } = renderUI(
+      <PromptChip size="touch" count={2} onCancel={onCancel} onDone={onDone}>
+        Select edges
+      </PromptChip>,
+    );
+    expect(screen.queryByRole('button', { name: /cancel selection/i })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+    rerender(
+      <PromptChip size="touch" count={1} onDone={onDone} doneLabel="Next">
+        Select the faces to taper
+      </PromptChip>,
+    );
+    expect(screen.getByRole('button', { name: 'Next' })).toBeInTheDocument();
+  });
+
   it('chooser lists candidates, previews on focus, picks and dismisses with Esc', async () => {
     const onPick = vi.fn();
     const onHover = vi.fn();

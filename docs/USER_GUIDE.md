@@ -119,12 +119,13 @@ unselected face, edge or region it is selected first, so the ring fits it:
 | --- | --- |
 | Nothing | Sketch, Measure, Section, Fit view, Isometric, Undo, Redo |
 | Several features picked in the feature tree (nothing selected in the model) | Add to new folder, Measure, Section, Fit view, Isometric, Undo, Redo |
-| One flat face | Sketch, Push/pull, Hole, Shell, Draft, Measure, Section |
+| One flat face | Sketch, Push/pull, Hole, Normal to, Shell, Draft, Measure; when Wren knows what made the face, Edit feature and Edit sketch take the place of Draft and Shell |
 | A curved face | Thread, Shell, Draft, Measure |
 | Several flat faces | Push/pull, Shell, Draft, Measure |
 | Edges | Fillet, Chamfer, Measure |
 | A vertex | Measure, Plane, Axis, Point |
 | A sketch region | Extrude, Cut, Revolve, Sweep |
+| Anything, while a tool waits for a pick | Normal to (on a flat face), Fit view, Isometric, Undo, Redo. The pick goes on. |
 | In a sketch | Line, Circle, Arc, Rectangle, Dimension, Spline, Finish sketch |
 
 Inside a sketch the ring opens with a right click or a held Q; a finger long-press or a Pencil hold there selects or grabs geometry instead.
@@ -141,6 +142,17 @@ catches the next click. A press outside it closes it, and that press does not cl
   drag onto an item and lift. Lifting without a direction leaves it open for a tap.
 - **Hold Q**: the ring opens at the pointer; point and release to choose; releasing with no direction
   cancels. Q is a keymap entry (**Radial menu**) and can be moved.
+
+### Looking straight at a face
+
+**Normal to** turns the view until a flat face lies straight in front of you and centres it. The zoom stays
+as it is, unless the face would not fit. Three ways:
+
+- Right-click the face (or press and hold it with a finger) and choose **Normal to**. It is also there while a tool
+  is asking for edges or faces, and on a component of an assembly.
+- Press **8**: it takes the selected face, or else the one under the pointer. In a sketch, **8** turns back to the
+  sketch after you have looked around.
+- The command palette: **Normal to the selected face**, or **Normal to the sketch**.
 
 ### Customising the radial menu
 
@@ -394,7 +406,9 @@ The tools added in M3 (sweep, loft, shell, draft, hole, thread, mirror, patterns
 geometry) open their feature at once and then ask for each reference in turn. The prompt chip says
 what to pick next, such as "Select the path curves, in order". A field that takes several picks
 (the faces to taper, the sections of a loft) stays open until you press **Enter** or click the next
-field in the inspector. If you selected something that fits the first field before choosing the
+field in the inspector. On a phone or tablet, tap **Done** beside the prompt (**Next** when the tool
+needs another pick after it). Where the inspector would lie over the model, it steps aside while you
+pick and comes back with the values. If you selected something that fits the first field before choosing the
 tool, it is used.
 
 Some references have no shape you can click: the origin planes and axes, and reference planes, axes
@@ -1126,6 +1140,7 @@ toolbar reads plain letters and Shift.
 | 4 | Right view |
 | 5 | Top view |
 | 6 | Bottom view |
+| 8 | Normal to the selected face, or the one under the pointer; in a sketch, to the sketch |
 
 Shift with a letter gives the second tool of a pair (see above).
 

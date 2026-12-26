@@ -119,6 +119,12 @@ export interface ShellProps {
   inspectorOpen?: boolean;
   onInspectorOpenChange?(open: boolean): void;
   /**
+   * The app waits for a pick in the view. An inspector that lies over the view (phone, narrow
+   * tablet) steps aside until the pick is done, whatever `inspectorOpen` says; its button still
+   * shows it. A docked inspector covers nothing and stays.
+   */
+  awaitingPick?: boolean;
+  /**
    * Tablet: px of the view an overlaid side panel covers on each side (0 when docked or closed),
    * reported on every animation frame, so the camera can frame the model in the free area
    * (ADR-086, ADR-099).

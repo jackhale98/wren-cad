@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Look straight at a face** (owner, ADR-113). **Normal to** in the right-click ring of a flat face, the **8** key and the command palette turn the view to it. It also works while a tool is picking, in an assembly, and in a sketch, where it goes back to the sketch plane.
+- **Phones and tablets: accept your picks** (owner report, ADR-113). While you pick edges for a fillet, or anything else that takes several picks, the prompt has a **Done** button (**Next** when another pick follows). The inspector no longer covers the model during a pick on narrow screens.
+- **Right-clicking during a pick no longer interrupts it.** It used to select the face and close the feature being made.
 - **Drawings: datums and tolerance frames are drawn and moved correctly** (owner report, ADR-094 amendment 2026-11-18).
   - **A datum on a surface keeps its triangle outside the part.** The base sits on the surface's line (or its extension) and the triangle points away from the material, wherever the letter box is dragged. It used to flip into the part when the box was moved to that side.
   - **Leaders leave square.** A datum's leader leaves its triangle across the surface, or in line with the dimension line for a feature of size. A frame's arrow meets a surface at right angles. A box dragged off that line is reached through a corner instead of a slanted line. A box dropped close to the straight position snaps onto it.

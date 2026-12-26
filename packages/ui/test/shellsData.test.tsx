@@ -187,6 +187,39 @@ describe('shells with data', () => {
     expect(right).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('an overlaid inspector steps aside while a pick is due, and comes back after it', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const shell = (awaitingPick: boolean) => (
+      <AppShell
+        tier="phone"
+        layout="full"
+        density="touch"
+        {...base}
+        inspectorOpen={true}
+        onInspectorOpenChange={onChange}
+        awaitingPick={awaitingPick}
+      />
+    );
+    const { rerender } = render(shell(false));
+    const right = screen.getByRole('button', { name: 'Inspector' });
+    expect(right).toHaveAttribute('aria-pressed', 'true');
+    rerender(shell(true));
+    expect(right).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('panel-scrim')).toBeNull(); // the next tap reaches the model
+    // A look at it during the pick is not the app's business.
+    await user.click(right);
+    expect(right).toHaveAttribute('aria-pressed', 'true');
+    await user.click(right);
+    expect(right).toHaveAttribute('aria-pressed', 'false');
+    expect(onChange).not.toHaveBeenCalled();
+    rerender(shell(false));
+    expect(right).toHaveAttribute('aria-pressed', 'true');
+    // The next pick starts with it aside again, even after a look at it in the last one.
+    rerender(shell(true));
+    expect(right).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('tablet: the app controls the inspector panel', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

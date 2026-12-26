@@ -35,6 +35,26 @@ export function rayToPlane(
   return { local: [dot(d, plane.x), dot(d, plane.y)], point, t };
 }
 
+/** Is the plane (almost) level? World +Z cannot be up on screen there: the plane's own y is. */
+const isLevel = (plane: PlaneFrame) => Math.abs(plane.z[2]) > 0.9999;
+
+/** The directions that are right and up on screen in `lookAtPlanePose`'s view of the plane. */
+export function planeScreenAxes(plane: PlaneFrame): { right: Vec3; up: Vec3 } {
+  const { z } = plane;
+  const raw: Vec3 = isLevel(plane) ? plane.y : [0, 0, 1];
+  const h = dot(raw, z);
+  const u: Vec3 = [raw[0] - z[0] * h, raw[1] - z[1] * h, raw[2] - z[2] * h];
+  const len = Math.hypot(...u) || 1;
+  const up: Vec3 = [u[0] / len, u[1] / len, u[2] / len];
+  // The view direction is -z: right = (-z) x up.
+  const right: Vec3 = [
+    up[1] * z[2] - up[2] * z[1],
+    up[2] * z[0] - up[0] * z[2],
+    up[0] * z[1] - up[1] * z[0],
+  ];
+  return { right, up };
+}
+
 /**
  * Camera placement for looking straight at a plane from its +z side. `target` is the current
  * orbit target projected onto the plane so the thing being looked at stays centred. The camera
@@ -56,8 +76,7 @@ export function lookAtPlanePose(
     currentTarget[1] - plane.z[1] * h,
     currentTarget[2] - plane.z[2] * h,
   ];
-  const horizontal = Math.abs(plane.z[2]) > 0.9999;
-  const nudge = horizontal ? distance * 1e-3 : 0;
+  const nudge = isLevel(plane) ? distance * 1e-3 : 0;
   const position: Vec3 = [
     target[0] + plane.z[0] * distance - plane.y[0] * nudge,
     target[1] + plane.z[1] * distance - plane.y[1] * nudge,

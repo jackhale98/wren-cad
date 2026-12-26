@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { lookAtPlanePose, type PlaneFrame, rayToPlane } from '../src/plane';
+import { lookAtPlanePose, type PlaneFrame, planeScreenAxes, rayToPlane } from '../src/plane';
 
 const topPlane: PlaneFrame = {
   origin: [0, 0, 20],
@@ -77,5 +77,26 @@ describe('lookAtPlanePose', () => {
     const p = lookAtPlanePose(front, [3, 9, 4], 50);
     expect(p.target).toEqual([3, 0, 4]);
     expect(p.position).toEqual([3, -50, 4]);
+  });
+});
+
+describe('planeScreenAxes', () => {
+  const close = (a: readonly number[], b: readonly number[]) => {
+    for (const k of [0, 1, 2]) expect(a[k]).toBeCloseTo(b[k] as number, 9);
+  };
+
+  it('has world +Z up, except on a level plane, where it is the plane’s own y', () => {
+    const front: PlaneFrame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] };
+    close(planeScreenAxes(front).up, [0, 0, 1]);
+    close(planeScreenAxes(front).right, [1, 0, 0]);
+    close(planeScreenAxes(topPlane).up, topPlane.y);
+    close(planeScreenAxes(topPlane).right, topPlane.x);
+  });
+
+  it('stays in a slanted plane', () => {
+    const h = Math.SQRT1_2;
+    const slant: PlaneFrame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, h, h], z: [0, -h, h] };
+    close(planeScreenAxes(slant).up, [0, h, h]);
+    close(planeScreenAxes(slant).right, [1, 0, 0]);
   });
 });

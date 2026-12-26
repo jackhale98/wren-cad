@@ -109,7 +109,13 @@ export function DesktopShell(props: DesktopShellProps) {
   const [leftOpen, setLeftOpen] = useState(() => !touch || canDockBoth(bodyWidth));
   // The inspector is controlled when the app drives it (it opens while editing); local otherwise.
   const [rightLocal, setRightLocal] = useState(!touch);
-  const rightOpen = props.inspectorOpen ?? rightLocal;
+  // A pick is due in the view: an overlaid inspector would cover what is to be picked.
+  const aside = overlay && props.awaitingPick === true;
+  const [asideOpen, setAsideOpen] = useState(false);
+  const rightOpen = aside ? asideOpen : (props.inspectorOpen ?? rightLocal);
+  useEffect(() => {
+    if (!aside) setAsideOpen(false);
+  }, [aside]);
   const [dragging, setDragging] = useState(false);
   const [tab, setTab] = useState('features');
   const [runtimeOpen, setRuntimeOpen] = useState(false);
@@ -120,11 +126,15 @@ export function DesktopShell(props: DesktopShellProps) {
   const { onInspectorOpenChange } = props;
   const setRight = useCallback(
     (open: boolean) => {
-      setRightLocal(open);
-      onInspectorOpenChange?.(open);
+      // Shown for a look during a pick: the app's own state is for afterwards.
+      if (aside) setAsideOpen(open);
+      else {
+        setRightLocal(open);
+        onInspectorOpenChange?.(open);
+      }
       if (open && overlay) setLeftOpen(false); // one overlay at a time
     },
-    [onInspectorOpenChange, overlay],
+    [onInspectorOpenChange, overlay, aside],
   );
   const toggleLeft = () => {
     const next = !leftOpen;

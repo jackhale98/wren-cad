@@ -1,5 +1,5 @@
 import { Crosshair, X } from 'lucide-react';
-import { cn, Kbd } from './primitives';
+import { Button, cn, Kbd } from './primitives';
 
 export interface PromptChipProps {
   /** e.g. "Select a face or sketch region". */
@@ -7,6 +7,13 @@ export interface PromptChipProps {
   /** Number already picked, shown as a count badge. */
   count?: number;
   onCancel?(): void;
+  /**
+   * Accepts what is picked. Shown in place of the cancel button: with something picked, the way on
+   * is to take it, and a cross would look as if it threw the picks away.
+   */
+  onDone?(): void;
+  /** `Done`, or `Next` when another pick follows. */
+  doneLabel?: string;
   /** `touch`: 44 px targets (ADR-012 item 6); the chip grows to hold the Esc button. */
   size?: 'md' | 'touch';
   className?: string;
@@ -14,9 +21,18 @@ export interface PromptChipProps {
 
 /**
  * Act-first-select-second prompt (PLAN 9.2): shown over the viewport after choosing a tool,
- * telling the user what to click. Announced politely; Esc cancels (handled by the host).
+ * telling the user what to click. Announced politely; Esc cancels and Enter accepts (handled by the
+ * host), but neither key exists on a phone, so both have a button here.
  */
-export function PromptChip({ children, count, onCancel, size = 'md', className }: PromptChipProps) {
+export function PromptChip({
+  children,
+  count,
+  onCancel,
+  onDone,
+  doneLabel = 'Done',
+  size = 'md',
+  className,
+}: PromptChipProps) {
   const touch = size === 'touch';
   return (
     <div
@@ -37,7 +53,17 @@ export function PromptChip({ children, count, onCancel, size = 'md', className }
           {count}
         </span>
       ) : null}
-      {onCancel ? (
+      {onDone ? (
+        <Button
+          variant="primary"
+          size={size}
+          data-testid="prompt-done"
+          className="shrink-0 rounded-full"
+          onClick={onDone}
+        >
+          {doneLabel}
+        </Button>
+      ) : onCancel ? (
         <button
           type="button"
           onClick={onCancel}

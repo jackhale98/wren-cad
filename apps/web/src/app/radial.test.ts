@@ -3,9 +3,11 @@ import {
   assemblyRadialIds,
   MAX_RADIAL_ITEMS,
   modelRadialIds,
+  pickingRadialIds,
   RADIAL_ADD_FOLDER,
   RADIAL_EDIT_FEATURE,
   RADIAL_EDIT_SKETCH,
+  RADIAL_NORMAL,
   sketchRadialIds,
   sketchToolOf,
 } from './radial';
@@ -30,6 +32,9 @@ describe('radial contents', () => {
       assemblyRadialIds('mate'),
       assemblyRadialIds('component'),
       assemblyRadialIds('components'),
+      assemblyRadialIds('component', true),
+      pickingRadialIds(true),
+      pickingRadialIds(false),
     ];
     for (const s of sets) {
       expect(s.length).toBeLessThanOrEqual(MAX_RADIAL_ITEMS);
@@ -49,19 +54,19 @@ describe('radial contents', () => {
       'sketch',
       'pushPull',
       'hole',
-      'shell',
+      RADIAL_NORMAL,
       'measure',
       RADIAL_EDIT_FEATURE,
       RADIAL_EDIT_SKETCH,
     ]);
-    // Only a feature (a fillet face, a primitive): one item, so only Section gives way.
+    // Only a feature (a fillet face, a primitive): one item less has to give way.
     const one = modelRadialIds(flat, { owner: { feature: true, sketch: false } });
     expect(one).toEqual([
       'sketch',
       'pushPull',
       'hole',
+      RADIAL_NORMAL,
       'shell',
-      'draft',
       'measure',
       RADIAL_EDIT_FEATURE,
     ]);
@@ -79,6 +84,23 @@ describe('radial contents', () => {
     expect(modelRadialIds([...flat, ...flat], { owner })).not.toContain(RADIAL_EDIT_FEATURE);
     expect(modelRadialIds([{ kind: 'edge' }], { owner })).not.toContain(RADIAL_EDIT_FEATURE);
     expect(modelRadialIds([], { owner })).not.toContain(RADIAL_EDIT_SKETCH);
+  });
+
+  it('offers Normal to for one flat face only', () => {
+    expect(modelRadialIds([{ kind: 'face', planar: true }])).toContain(RADIAL_NORMAL);
+    expect(modelRadialIds([{ kind: 'face', planar: false }])).not.toContain(RADIAL_NORMAL);
+    const two = [
+      { kind: 'face' as const, planar: true },
+      { kind: 'face' as const, planar: true },
+    ];
+    expect(modelRadialIds(two)).not.toContain(RADIAL_NORMAL);
+    expect(assemblyRadialIds('component')).not.toContain(RADIAL_NORMAL);
+    expect(assemblyRadialIds('component', true)).toContain(RADIAL_NORMAL);
+  });
+
+  it('only changes the view while a tool waits for a pick', () => {
+    expect(pickingRadialIds(true)).toEqual([RADIAL_NORMAL, 'fit', 'iso', 'undo', 'redo']);
+    expect(pickingRadialIds(false)).toEqual(['fit', 'iso', 'undo', 'redo']);
   });
 
   it('is chosen by what is selected', () => {

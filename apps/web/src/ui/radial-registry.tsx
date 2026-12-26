@@ -22,6 +22,7 @@ import {
   PackagePlus,
   PenLine,
   Redo2,
+  ScanEye,
   Scissors,
   SlidersHorizontal,
   Trash2,
@@ -30,7 +31,12 @@ import {
   X as XIcon,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { RADIAL_ADD_FOLDER, RADIAL_EDIT_FEATURE, RADIAL_EDIT_SKETCH } from '../app/radial';
+import {
+  RADIAL_ADD_FOLDER,
+  RADIAL_EDIT_FEATURE,
+  RADIAL_EDIT_SKETCH,
+  RADIAL_NORMAL,
+} from '../app/radial';
 import { registryIds } from '../app/radial-config';
 
 const ic = 'size-[18px]';
@@ -49,6 +55,7 @@ const EXTRA: Record<string, { label: string; icon: ReactNode }> = {
   section: { label: 'Section', icon: <Scissors className={ic} aria-hidden /> },
   fit: { label: 'Fit view', icon: <Maximize className={ic} aria-hidden /> },
   iso: { label: 'Isometric', icon: <ViewIcon className={ic} aria-hidden /> },
+  [RADIAL_NORMAL]: { label: 'Normal to', icon: <ScanEye className={ic} aria-hidden /> },
   undo: { label: 'Undo', icon: <Undo2 className={ic} aria-hidden /> },
   redo: { label: 'Redo', icon: <Redo2 className={ic} aria-hidden /> },
   'assembly:insert': {
@@ -77,7 +84,7 @@ export function itemFor(id: string): RadialItem {
   return { id, label: id };
 }
 
-const GROUP_VIEW = new Set(['fit', 'iso', 'undo', 'redo']);
+const GROUP_VIEW = new Set(['fit', 'iso', RADIAL_NORMAL, 'undo', 'redo']);
 
 /** Everything a ring may hold in a mode, for the editor's list. */
 export function registryCommands(sketch: boolean): RadialEditorCommand[] {

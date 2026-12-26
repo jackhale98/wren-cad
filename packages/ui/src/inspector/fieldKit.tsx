@@ -171,6 +171,7 @@ export function Pick({
         describeRef={c.describeRef}
         onPick={c.onPick}
         onRemove={onRemove}
+        size={c.size}
       />
     </Field>
   );

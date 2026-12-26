@@ -67,7 +67,7 @@ export {
 } from './motion/report';
 export { closestOnPolyline, defaultTolerance, distPointSegment2D } from './pick';
 export type { PlaneFrame } from './plane';
-export { lookAtPlanePose, rayToPlane } from './plane';
+export { lookAtPlanePose, planeScreenAxes, rayToPlane } from './plane';
 export { boundaryEdges, buildPrism, buildRegionPrism } from './prism';
 export {
   axisEnds,

@@ -199,6 +199,8 @@ export interface RadialRequest {
   pointerId?: number;
   /** `KeyboardEvent.code` of a held opening key. */
   holdCode?: string;
+  /** What it was opened on ("Normal to" turns to it). */
+  hit?: PickHit;
 }
 
 /** The rubber band of a box selection (canvas px) and what it will select. */

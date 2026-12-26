@@ -160,8 +160,16 @@ export interface InteractiveViewport extends Viewport {
   ): Vec2 | null;
   /** Projects a world point to CSS px (HTML overlays: dimension labels, context bubble). */
   worldToScreen(point: Vec3): { x: number; y: number; visible: boolean };
-  /** Aligns the camera normal to a plane (enter sketch) with an animated transition. */
-  lookAtPlane(plane: { origin: Vec3; x: Vec3; y: Vec3; z: Vec3 }, animate?: boolean): void;
+  /**
+   * Aligns the camera normal to a plane (enter sketch) with an animated transition. What the camera
+   * turns around stays centred; with `focus` (a flat face) its centre does instead, at the present
+   * scale, or as far back as it takes to show all of `radius`.
+   */
+  lookAtPlane(
+    plane: { origin: Vec3; x: Vec3; y: Vec3; z: Vec3 },
+    animate?: boolean,
+    focus?: { center: Vec3; radius: number },
+  ): void;
 }
 
 // ---- M2: touch & tablet (PLAN §9.2, §9.3, §12 M2) ------------------------------------------
