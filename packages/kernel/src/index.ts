@@ -53,6 +53,7 @@ export {
   encodePmiExportItems,
   withAnnotationIds,
 } from './pmi';
+export { startThreads, ThreadsRefusedError } from './threads';
 
 /** Toolchain variant name (libcascade.config.ts) for a contracts `KernelVariant`. */
 export const TOOLCHAIN_VARIANT = { single: 'single', threaded: 'multi' } as const satisfies Record<

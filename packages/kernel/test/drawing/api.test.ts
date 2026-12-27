@@ -7,7 +7,7 @@
  */
 
 import type { ShapeForDrawing, ViewProjectionRequest } from '@wren-cad/contracts';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDrawingKernelApi, type DrawingKernelDeps } from '../../src/drawing/api';
 import type {
   DrawingKernelModule,
@@ -172,6 +172,92 @@ describe('createDrawingKernelApi', () => {
     expect(r.ok && r.value.variant).toBe('threaded');
     expect(options[0]?.threadCount).toBe(2);
     expect(instances[0]?.threadsConfigured).toEqual([2]);
+  });
+
+  describe('when the browser refuses the threads', () => {
+    const made: { stopped: boolean }[] = [];
+    class RefusedWorker extends EventTarget {
+      stopped = false;
+      constructor() {
+        super();
+        made.push(this);
+        queueMicrotask(() => this.dispatchEvent(new Event('error')));
+      }
+      terminate() {
+        this.stopped = true;
+      }
+    }
+    /** A threaded build that, like Emscripten's, waits for its thread workers without listening. */
+    const waiting = {
+      load: async () => ({
+        createInstance: () => {
+          new Worker('wren-drawing.js');
+          return new Promise<never>(() => {});
+        },
+      }),
+    };
+    const variants = {
+      single: {
+        load: async () => ({ createInstance: async () => new FakeDrawingKernel(false) }),
+      },
+      threaded: waiting,
+    };
+    beforeEach(() => {
+      made.length = 0;
+      vi.stubGlobal('Worker', RefusedWorker);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('draws with the single-threaded kernel instead of waiting for ever', async () => {
+      const { api } = setup({ canUseThreads: () => true, variants });
+      expect(await api.loadShape(shape('p1'))).toEqual({ ok: true });
+      expect(await api.stats()).toMatchObject({ shapes: 1, variant: 'single' });
+      expect(made.map((w) => w.stopped)).toEqual([true]);
+      expect(await api.init()).toMatchObject({ ok: true, value: { variant: 'single' } });
+    });
+
+    it('says so when the threaded kernel was asked for by name', async () => {
+      const { api } = setup({ canUseThreads: () => true, variants });
+      const r = await api.init({ variant: 'threaded' });
+      expect(r).toMatchObject({ ok: false, error: { code: 'INTERNAL' } });
+    });
+  });
+
+  it('a crash stops the threads of the dead instance', async () => {
+    const made: { stopped: boolean }[] = [];
+    class ThreadWorker extends EventTarget {
+      stopped = false;
+      constructor() {
+        super();
+        made.push(this);
+      }
+      terminate() {
+        this.stopped = true;
+      }
+    }
+    vi.stubGlobal('Worker', ThreadWorker);
+    try {
+      const kernels: FakeDrawingKernel[] = [];
+      const load = async () => ({
+        createInstance: async () => {
+          new Worker('wren-drawing.js');
+          const k = new FakeDrawingKernel(true);
+          kernels.push(k);
+          return k;
+        },
+      });
+      const { api } = setup({
+        canUseThreads: () => true,
+        variants: { single: { load }, threaded: { load } },
+      });
+      await api.loadShape(shape('p1'));
+      (kernels[0] as FakeDrawingKernel).trap = true;
+      expect((await api.project(front)).ok).toBe(false);
+      await api.loadShape(shape('p1'));
+      expect(made.map((w) => w.stopped)).toEqual([true, false]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('refuses a module that is not the drawing kernel', async () => {

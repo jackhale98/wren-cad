@@ -118,6 +118,26 @@ describe('parameter autocomplete (ARIA combobox)', () => {
     expect(onCommit).toHaveBeenCalledWith('wall');
   });
 
+  it('a list that opens under a resting pointer keeps the highlight where the keys put it', async () => {
+    await renderReady(<Harness />);
+    await userEvent.click(field());
+    await userEvent.keyboard('w');
+    await screen.findByRole('listbox');
+    // What browsers send for a row that appeared under the pointer (WebKit: the move as well).
+    const under = (clientX: number) => {
+      const row = options()[1] as HTMLElement;
+      fireEvent.mouseEnter(row, { clientX, clientY: 90 });
+      fireEvent.mouseMove(row, { clientX, clientY: 90 });
+    };
+    under(40);
+    expect(field()).not.toHaveAttribute('aria-activedescendant');
+    await userEvent.keyboard('{ArrowDown}');
+    under(40);
+    expect(options()[0]).toHaveAttribute('aria-selected', 'true');
+    under(41); // the pointer itself moved
+    expect(options()[1]).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('ArrowUp wraps to the last option; Tab accepts', async () => {
     await renderReady(<Harness />);
     await userEvent.click(field());

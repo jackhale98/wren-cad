@@ -4116,3 +4116,30 @@ Fasten is worked out in closed form (ADR-112). A hinge or a slider leaves someth
 **Measured** (this container, median, solve with freedom / a frame of a drag): 17 bodies with every type of mate 1.5 ms /
 0.5 ms; 500 separate levers 11 ms / 0.02 ms; a chain of 100 links 4 ms a frame. One chain of 500 links is over a frame: 18 to
 22 ms a frame, freedom 50 ms, once per edit.
+
+## ADR-116: Kernel threads the browser refuses, and lists under a resting pointer (2026-12-27, lead)
+
+Two faults the daily WebKit runs showed. Neither is WebKit's alone in effect; both are fixed at the cause.
+
+**A new drawing that never finished building**
+- WebKit now and then sends a worker's own requests past the service worker, straight to the server. On a host that
+  cannot set headers (GitHub Pages) the script of the kernel's thread workers then arrives without
+  `Cross-Origin-Embedder-Policy`, and an isolated page may not start it. wren-cad.app sets the headers itself and is not
+  affected by this cause.
+- Emscripten makes its thread workers first and listens to them only once the Wasm has compiled. The refusal comes
+  before that, so nobody heard it and the kernel waited for ever.
+- **Thread workers are listened to from the moment they are made** (`packages/kernel/src/threads.ts`, both kernels). One
+  that fails while the kernel starts ends the start at once, stops the others, and **the single-threaded build takes
+  over in the same worker**. It is slower on large parts and gives the same results. A build asked for by name is not
+  replaced: that is an error.
+- **The app no longer asks for the threaded build by name.** The worker picks it when it is isolated itself. After a crash
+  the choice is made again.
+- Not done: starting the threads from a `blob:` script, which would inherit the page's policy and keep the threads. It
+  could not be tried in WebKit here.
+- `e2e/kernel-threads.spec.ts` makes Chromium refuse the threads the same way.
+
+**Enter took the parameter below the one highlighted**
+- A list that opens under a resting pointer gets the same mouse events as one the pointer moves onto. The row under the
+  pointer took the highlight from the arrow keys, and Enter took that row.
+- **Only a pointer that was seen at two positions moves a highlight** (`usePointerMoved` in `packages/ui`), in the
+  parameter list and the command palette.

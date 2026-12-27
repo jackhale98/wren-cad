@@ -25,6 +25,7 @@ import type {
   ViewProjectionRequest,
 } from '@wren-cad/contracts';
 import type { KernelModuleOptions } from '../facade';
+import { startThreads, ThreadsRefusedError } from '../threads';
 import { decodeProjection } from './decode';
 import {
   type DrawingInitModule,
@@ -141,6 +142,8 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
   let kernel: DrawingKernelModule | null = null;
   let info: DrawingKernelInfo | null = null;
   let pending: Promise<Result<DrawingKernelInfo>> | null = null;
+  /** The running instance's thread workers: stopped with it, or they keep its heap alive. */
+  let pool: Worker[] = [];
   let memfs = 0;
 
   const releaseAll = (values: Loaded[]) => {
@@ -160,6 +163,8 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
     shapes.clear();
     kernel = null;
     info = null;
+    for (const w of pool) w.terminate();
+    pool = [];
     return fail(
       error(
         'INTERNAL',
@@ -170,10 +175,23 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
     );
   };
 
-  async function load(variantOption?: KernelVariant): Promise<Result<DrawingKernelInfo>> {
+  /**
+   * Loads the build asked for, else the threaded one where threads can run. A browser may still
+   * refuse the threads themselves; unless the build was forced, the single-threaded one takes over.
+   */
+  async function load(variant?: KernelVariant): Promise<Result<DrawingKernelInfo>> {
+    try {
+      const canThread = (deps.canUseThreads ?? defaultCanUseThreads)();
+      return await loadVariant(variant ?? (canThread ? 'threaded' : 'single'));
+    } catch (e) {
+      if (variant === undefined && e instanceof ThreadsRefusedError) return load('single');
+      return fail(error('INTERNAL', 'Failed to load the drawing kernel', undefined, describe(e)));
+    }
+  }
+
+  /** Throws `ThreadsRefusedError` when the browser refuses the threads. */
+  async function loadVariant(variant: KernelVariant): Promise<Result<DrawingKernelInfo>> {
     const started = now();
-    const canThread = (deps.canUseThreads ?? defaultCanUseThreads)();
-    const variant: KernelVariant = variantOption ?? (canThread ? 'threaded' : 'single');
     if (variant === 'threaded' && typeof SharedArrayBuffer === 'undefined') {
       return fail(
         error(
@@ -215,9 +233,12 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
         };
       }
     }
+    const workers: Worker[] = [];
     try {
       const init = await source.load();
-      const instance = await Promise.race([instantiateDrawingKernel(init, options), loadFailed]);
+      const instance = await startThreads(workers, () =>
+        Promise.race([instantiateDrawingKernel(init, options), loadFailed]),
+      );
       const raw = parseResult<RawDrawingInfo>(instance.drawingInfo(), 'drawingInfo');
       if (!raw.ok) return raw;
       if (raw.value.kind !== 'drawing' || raw.value.threads !== (variant === 'threaded')) {
@@ -231,6 +252,7 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
         if (!configured.ok) return configured;
       }
       kernel = instance;
+      pool = workers;
       info = {
         variant,
         occtVersion: raw.value.occtVersion,
@@ -239,6 +261,7 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
       };
       return { ok: true, value: info };
     } catch (e) {
+      if (e instanceof ThreadsRefusedError) throw e;
       return fail(
         error('INTERNAL', `Failed to load the ${variant} drawing kernel`, undefined, describe(e)),
       );

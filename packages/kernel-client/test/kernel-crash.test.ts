@@ -7,7 +7,7 @@
 
 import type { KernelStatus, KernelVariant } from '@wren-cad/contracts';
 import type { KernelInitModule } from '@wren-cad/kernel';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKernelApi, isTrap } from '../src/kernel-api';
 
 const names = [
@@ -54,6 +54,96 @@ function setup(variant: KernelVariant = 'single') {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('a browser that refuses the threads', () => {
+  const made: { stopped: boolean }[] = [];
+  class RefusedWorker extends EventTarget {
+    stopped = false;
+    constructor() {
+      super();
+      made.push(this);
+      queueMicrotask(() => this.dispatchEvent(new Event('error')));
+    }
+    terminate() {
+      this.stopped = true;
+    }
+  }
+  /** Like Emscripten's: the threaded build waits for its thread workers without listening. */
+  function refusing() {
+    const statuses: KernelStatus[] = [];
+    const wasmUrls: unknown[] = [];
+    const module = (threads: boolean) => {
+      const ok = (value: unknown) => () => JSON.stringify({ ok: true, value });
+      return {
+        ...Object.fromEntries(names.map((n) => [n, () => {}])),
+        fingerprints: () => {
+          throw new WebAssembly.RuntimeError('unreachable');
+        },
+        kernelInfo: ok({ occtVersion: 'x', buildId: 'x', threads }),
+        configureThreads: ok({ threads: 1, max: 1 }),
+      };
+    };
+    const api = createKernelApi({
+      variants: {
+        single: {
+          load: async () => ({
+            createInstance: async (o) => {
+              wasmUrls.push(o?.locateFile?.('x.wasm', ''));
+              return module(false);
+            },
+          }),
+        },
+        threaded: {
+          load: async () => ({
+            createInstance: () => {
+              for (let i = 0; i < 2; i++) new Worker('pthread.js');
+              return new Promise<never>(() => {});
+            },
+          }),
+        },
+      },
+      canUseThreads: () => true,
+      onStatus: (s) => statuses.push(s),
+    });
+    return { api, statuses, wasmUrls };
+  }
+  beforeEach(() => {
+    made.length = 0;
+    vi.stubGlobal('Worker', RefusedWorker);
+  });
+
+  it('models with the single-threaded kernel, and never shows an error', async () => {
+    const { api, statuses } = refusing();
+    expect(await api.init({ threads: 2 })).toMatchObject({
+      ok: true,
+      value: { variant: 'single' },
+    });
+    expect(statuses.map((s) => s.state)).not.toContain('error');
+    expect(statuses.at(-1)).toMatchObject({ state: 'ready', info: { variant: 'single' } });
+    expect(made.map((w) => w.stopped)).toEqual([true, true]);
+  });
+
+  it("does not load the single-threaded kernel from the threaded one's file", async () => {
+    vi.stubGlobal('fetch', undefined);
+    const { api, wasmUrls } = refusing();
+    await api.init({ wasmUrl: 'threaded.wasm' });
+    expect(wasmUrls).toEqual([undefined]);
+  });
+
+  it('comes back after a crash too', async () => {
+    const { api } = refusing();
+    await api.init();
+    await api.fingerprints(1);
+    expect(api.crashed()).not.toBeNull();
+    expect(await api.restart()).toMatchObject({ ok: true, value: { variant: 'single' } });
+  });
+
+  it('is an error when the threaded kernel was asked for by name', async () => {
+    const { api, statuses } = refusing();
+    expect((await api.init({ variant: 'threaded' })).ok).toBe(false);
+    expect(statuses.at(-1)?.state).toBe('error');
+  });
+});
 
 describe('a kernel that crashes', () => {
   it.each([
@@ -102,9 +192,10 @@ describe('a kernel that crashes', () => {
 
   it('stops the threads of the dead instance, not those of the new one', async () => {
     const started: { stopped: boolean }[] = [];
-    class FakeWorker {
+    class FakeWorker extends EventTarget {
       stopped = false;
       constructor() {
+        super();
         started.push(this);
       }
       terminate() {

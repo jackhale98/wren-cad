@@ -36,13 +36,13 @@ This file is the single state file: update it at every merge; a new session star
   keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
   Firefox, WebKit and stress jobs are `continue-on-error`, so a green run can hide failures: read
   the job summaries. Open: once a run has no failing test, drop that flag from `browsers`.
-  Run of 2026-12-26 (`8934c74`): Firefox clean in all three shards. WebKit has ten failing tests:
-  - Eight drawing tests hang in `newDrawing` (`__wrenDrawing.settled()` never answers) and pass when tried
-    again. It looks like one intermittent fault: a new drawing sometimes does not finish building in WebKit. Not
-    yet known whether Safari does the same. The waiting also ran shard 2 into its 40-minute limit.
-  - `params-discoverability.spec.ts:84`, twice in a row: Enter takes `dia2` from the parameter list where
-    `dia` is expected.
-  - `update.spec.ts:91`, twice in a row: the new service worker is still "activating" after 5 s.
+  Runs of 2026-12-26 (`8934c74`) and 2026-12-27 (`ca9b48d`): Firefox clean in all shards. WebKit had two real
+  faults, both fixed with tests that fail without the fix (ADR-116), but **not yet seen green in WebKit** (it runs only
+  in the Soak on main, so read the first run after the release):
+  - New drawings that never finished building: refused kernel threads.
+  - `params-discoverability.spec.ts:84`: Enter took `dia2` where `dia` was highlighted.
+  Still to watch: `update.spec.ts:91` (new service worker "activating" after 5 s; failed on the 26th, passed on the
+  27th), and `app.spec.ts:109` and a `boot` timeout in `m4-drawings.spec.ts:1678`, each once and green on the retry.
   CI runs
   `scripts/check-workflow-permissions.mjs` (a caller that does not grant what a reusable workflow
   asks for); `actionlint` was not added and is in the backlog (§6).

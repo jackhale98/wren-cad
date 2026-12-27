@@ -47,6 +47,8 @@ import {
   type RawExportResult,
   type RawKernelInfo,
   type SubShapeGeometry,
+  startThreads,
+  ThreadsRefusedError,
   type WhittleKernelModule,
 } from '@wren-cad/kernel';
 import { transfer } from 'comlink';
@@ -235,7 +237,7 @@ export interface KernelApiInternals {
    * every call fails with this error meanwhile.
    */
   crashed(): KernelError | null;
-  /** Loads a fresh instance of the same variant and options after a crash; else does nothing. */
+  /** Loads a fresh instance with the same options after a crash; else does nothing. */
   restart(): Promise<Result<KernelInfo>>;
 }
 
@@ -287,30 +289,6 @@ export function isTrap(e: unknown): boolean {
   if (e instanceof WebAssembly.RuntimeError || e instanceof RangeError) return true;
   const name = (e as { name?: unknown } | null | undefined)?.name;
   return name === 'RuntimeError' || name === 'RangeError' || name === 'InternalError';
-}
-
-/**
- * Runs `load` and collects the `Worker`s it starts (the threaded build's pthread pool, which the
- * glue does not expose), so that the pool of a crashed instance can be stopped: its threads would
- * otherwise keep the dead heap alive.
- */
-async function collectWorkers<T>(pool: Worker[], load: () => Promise<T>): Promise<T> {
-  const scope = globalThis as { Worker?: typeof Worker };
-  const Original = scope.Worker;
-  if (typeof Original !== 'function') return load();
-  const Collecting = new Proxy(Original, {
-    construct(target, args, newTarget) {
-      const w = Reflect.construct(target, args, newTarget) as Worker;
-      pool.push(w);
-      return w;
-    },
-  });
-  scope.Worker = Collecting;
-  try {
-    return await load();
-  } finally {
-    if (scope.Worker === Collecting) scope.Worker = Original;
-  }
 }
 
 /** `crossOriginIsolated` alone is not enough in odd hosts; require SharedArrayBuffer too. */
@@ -401,7 +379,7 @@ export function createKernelApi(
   let pending: Promise<Result<KernelInfo>> | null = null;
   /** Set after a trap: the instance is gone until `restart()` (or `init()`) loads another. */
   let poisoned: KernelError | null = null;
-  /** What the running instance was loaded with, for `restart()`. */
+  /** What the running instance was asked for with, for `restart()`. */
   let loadedWith: KernelInitOptions = {};
   /** The running instance's pthread workers (threaded build). */
   let pool: Worker[] = [];
@@ -503,10 +481,36 @@ export function createKernelApi(
     }
   }
 
+  /**
+   * Loads the build asked for, else the threaded one where threads can run. A browser may still
+   * refuse the threads themselves; unless the build was forced, the single-threaded one takes over.
+   */
   async function load(options: KernelInitOptions): Promise<Result<KernelInfo>> {
-    const started = now();
     const canThread = (deps.canUseThreads ?? defaultCanUseThreads)();
-    const variant: KernelVariant = options.variant ?? (canThread ? 'threaded' : 'single');
+    const variant = options.variant ?? (canThread ? 'threaded' : 'single');
+    try {
+      const loaded = await loadVariant(variant, options);
+      if (loaded.ok) loadedWith = options;
+      return loaded;
+    } catch (e) {
+      if (options.variant === undefined && e instanceof ThreadsRefusedError) {
+        // `wasmUrl` and `threads` were meant for the threaded build.
+        const loaded = await loadVariant('single', {});
+        if (loaded.ok) loadedWith = options;
+        return loaded;
+      }
+      const err = error('INTERNAL', `Failed to load the ${variant} geometry kernel`, describe(e));
+      emit({ state: 'error', error: err });
+      return fail(err);
+    }
+  }
+
+  /** Throws `ThreadsRefusedError`, without a status, when the browser refuses the threads. */
+  async function loadVariant(
+    variant: KernelVariant,
+    options: KernelInitOptions,
+  ): Promise<Result<KernelInfo>> {
+    const started = now();
     if (variant === 'threaded' && typeof SharedArrayBuffer === 'undefined') {
       const e = error(
         'INVALID_INPUT',
@@ -576,7 +580,7 @@ export function createKernelApi(
       const init = await source.load();
       if (!streaming) emit({ state: 'compiling' });
       const workers: Worker[] = [];
-      const instance = await collectWorkers(workers, () =>
+      const instance = await startThreads(workers, () =>
         Promise.race([instantiateKernel(init, moduleOptions), loadFailed]),
       );
       const raw = parseResult<RawKernelInfo>(instance.kernelInfo(), 'kernelInfo');
@@ -605,7 +609,6 @@ export function createKernelApi(
       }
       kernel = instance;
       pool = workers;
-      loadedWith = { ...options, variant };
       poisoned = null;
       info = {
         variant,
@@ -616,6 +619,7 @@ export function createKernelApi(
       emit({ state: 'ready', info });
       return { ok: true, value: info };
     } catch (e) {
+      if (e instanceof ThreadsRefusedError) throw e;
       const err = error('INTERNAL', `Failed to load the ${variant} geometry kernel`, describe(e));
       emit({ state: 'error', error: err });
       return fail(err);

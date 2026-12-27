@@ -63,7 +63,8 @@ export function bootEngine(onStatus: (status: KernelStatus) => void): EngineBoot
     // tier policy's budget goes to the worker before init (`configureRegen` under the hood).
     const spare = regenBudgetFor(getDiagnostics().tier);
     client = createKernelClient({
-      variant: mode === 'isolated' ? 'threaded' : 'single',
+      // Isolated: the worker picks the threaded build, and falls back if its threads are refused.
+      ...(mode === 'isolated' ? {} : { variant: 'single' as const }),
       ...(spare !== undefined ? { regen: { maxSpareResults: spare } } : {}),
     });
     client.status.subscribe(onStatus);

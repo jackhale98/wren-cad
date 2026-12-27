@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { optionId, type PickerEntry } from '../logic/paramLinks';
 import { validateNewParamName } from '../logic/paramName';
+import { usePointerMoved } from '../logic/pointerMoved';
 import { cn, keepFocus } from './primitives';
 
 interface Pos {
@@ -109,6 +110,7 @@ export function ParamList({
   onPick,
   size,
 }: ParamListProps) {
+  const { moved } = usePointerMoved();
   const count = entries.filter((e) => e.kind === 'param').length;
   useEffect(() => {
     document.getElementById(optionId(listId, active))?.scrollIntoView?.({ block: 'nearest' });
@@ -132,7 +134,9 @@ export function ParamList({
             aria-selected={i === active}
             data-active={i === active || undefined}
             data-testid={e.kind === 'param' ? 'param-option' : 'param-make-option'}
-            onMouseEnter={() => onActive(i)}
+            onMouseMove={(ev) => {
+              if (moved(ev)) onActive(i);
+            }}
             onClick={() => onPick(e)}
             className={cn(
               'flex cursor-pointer items-center gap-2 rounded-control px-2 text-ui',

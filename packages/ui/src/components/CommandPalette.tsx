@@ -2,6 +2,7 @@ import * as RDialog from '@radix-ui/react-dialog';
 import { Search } from 'lucide-react';
 import { m } from 'motion/react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { usePointerMoved } from '../logic/pointerMoved';
 import { useSpring } from '../motion';
 import { cn, Kbd } from './primitives';
 
@@ -33,6 +34,7 @@ export function CommandPalette({ open, onOpenChange, commands }: CommandPaletteP
   const listId = useId();
   const transition = useSpring('fast');
   const inputRef = useRef<HTMLInputElement>(null);
+  const { moved, reset } = usePointerMoved();
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -43,8 +45,9 @@ export function CommandPalette({ open, onOpenChange, commands }: CommandPaletteP
     if (!open) {
       setQuery('');
       setActive(0);
+      reset();
     }
-  }, [open]);
+  }, [open, reset]);
 
   const clamped = Math.min(active, Math.max(results.length - 1, 0));
   const activeCmd = results[clamped];
@@ -130,7 +133,9 @@ export function CommandPalette({ open, onOpenChange, commands }: CommandPaletteP
                       tabIndex={-1}
                       aria-selected={i === clamped}
                       aria-disabled={c.disabled || undefined}
-                      onMouseMove={() => setActive(i)}
+                      onMouseMove={(e) => {
+                        if (moved(e)) setActive(i);
+                      }}
                       onClick={() => run(c)}
                       className={cn(
                         'flex h-11 items-center gap-3 rounded-control px-3 text-ui select-none',
