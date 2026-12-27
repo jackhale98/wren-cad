@@ -1,8 +1,8 @@
-import type { Id, PartConnectors, RegenResult } from '@wren-cad/contracts';
+import type { Id, MassProperties, PartConnectors, RegenResult, Result } from '@wren-cad/contracts';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Bench, installBrowserGlobals } from '../app/testing/bench';
 import { AssemblyShapes, geometryIn, type PartUse } from './shapes';
-import { assemblyBench, CUBE, cubeRecord, LID } from './testing';
+import { assemblyBench, CUBE, cubeMass, cubeRecord, LID } from './testing';
 
 beforeAll(installBrowserGlobals);
 beforeAll(async () => {
@@ -41,6 +41,10 @@ const use = (partId: Id, configurationId: Id | null = null): PartUse => ({
   configurationId,
 });
 const settled = () => vi.waitFor(() => expect(shapes.settled).toBe(true));
+const weighed = () =>
+  vi.waitFor(() =>
+    expect(shapes.settled && !shapes.all().some((s) => shapes.lacksMass(s))).toBe(true),
+  );
 const states = () => shapes.all().map((s) => [s.partId, s.state]);
 
 /** An engine that answers with a cube; `during` runs while it builds. */
@@ -62,6 +66,12 @@ function engine(during?: (partId: Id) => void | Promise<void>) {
       }),
     ),
     closePart: vi.fn(async () => undefined),
+    massProperties: vi.fn(
+      async (_shape: number, density?: number): Promise<Result<MassProperties>> => ({
+        ok: true,
+        value: cubeMass(density && density * 1000),
+      }),
+    ),
   };
   wb.boot = { modeling: Promise.resolve({ port }), dispose() {} } as never;
   return port;
@@ -87,6 +97,61 @@ describe('the shapes of an assembly', () => {
     expect(changes).toBeGreaterThan(1);
     // The next one who asks (another assembly, the part itself) does not build it again.
     expect((await wb.records.read(wb.doc, CUBE, null))?.connectors).toHaveLength(1);
+  });
+
+  it('are weighed after they are shown, with the density of the part', async () => {
+    const port = engine();
+    const steel = { name: 'Steel', density: '8 g/cm^3' };
+    wb.apply({ kind: 'setMaterial', partId: CUBE, material: steel });
+    wb.commit();
+    const seen: unknown[] = [];
+    port.massProperties.mockImplementation(async (_shape, density) => {
+      seen.push([shapes.all().map((s) => s.state), density]);
+      expect(shapes.lacksMass(use(CUBE))).toBe(true);
+      return { ok: true, value: cubeMass(density && density * 1000) };
+    });
+    shapes.follow(wb.doc, [use(CUBE)]);
+    await weighed();
+    expect(seen).toEqual([[['ready'], expect.closeTo(8e-6, 12)]]);
+    expect(port.regenerate).toHaveBeenCalledTimes(1);
+    const record = await wb.records.read(wb.doc, CUBE, null);
+    expect(record?.bodies[0]?.massProperties?.mass).toBeCloseTo(8e-3);
+    // Who asks next knows it too.
+    const again = new AssemblyShapes(wb, () => {});
+    again.follow(wb.doc, [use(CUBE)]);
+    await vi.waitFor(() => expect(again.settled).toBe(true));
+    expect(again.lacksMass(use(CUBE))).toBe(false);
+    again.dispose();
+    expect(port.regenerate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a known shape without a mass is weighed too, and stays the one on screen', async () => {
+    const port = engine();
+    const known = cubeRecord(wb.doc, LID);
+    delete known.bodies[0]?.massProperties;
+    wb.records.add(wb.doc, LID, null, known);
+    shapes.follow(wb.doc, [use(LID), use(CUBE)]);
+    await weighed();
+    // What has no shape yet goes first.
+    expect(port.regenerate.mock.calls.map(([r]) => r.partId)).toEqual([CUBE, LID]);
+    expect(shapes.get(use(LID))?.record).toBe(known);
+    expect(known.bodies.map((b) => b.massProperties?.volume)).toEqual([1000]);
+    expect(port.connectors).toHaveBeenCalledTimes(1);
+  });
+
+  it('one that cannot be weighed is shown all the same, and not asked for again', async () => {
+    const port = engine();
+    port.massProperties.mockResolvedValue({ ok: false, error: { code: 'INVALID_INPUT' } } as never);
+    shapes.follow(wb.doc, [use(CUBE)]);
+    await weighed();
+    expect(states()).toEqual([[CUBE, 'ready']]);
+    expect(shapes.get(use(CUBE))?.record?.weighed).toBe(true);
+    // An engine that stopped answers nothing: that is not known for good.
+    port.massProperties.mockRejectedValue(new Error('gone'));
+    shapes.follow(wb.doc, [use(CUBE), use(LID)]);
+    await weighed();
+    expect(states()[1]).toEqual([LID, 'ready']);
+    expect(shapes.get(use(LID))?.record?.weighed).toBeUndefined();
   });
 
   it('another configuration has a slot of its own, given back at once', async () => {

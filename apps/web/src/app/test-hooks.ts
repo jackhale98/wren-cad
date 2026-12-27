@@ -2,8 +2,7 @@
  * Test hooks (`Workbench.testHooks()`, exposed as `__wrenApp` in E2E): document, regen summary, idle.
  */
 
-import type { Command, Id, MotionInputState, WrenDoc } from '@wren-cad/contracts';
-import type { MotionInputLike } from '@wren-cad/ui';
+import type { Command, Id, WrenDoc } from '@wren-cad/contracts';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 import { hitKey, resolvePick } from '../selection/pick';
 import { configStatusOf, isMissingActive, keyOf } from './config-model';
@@ -286,6 +285,7 @@ export function testHooks(wb: Workbench) {
         dragging,
         bounds: s.bounds(),
         frames: Object.fromEntries(s.solved.frames),
+        shown: Object.fromEntries(s.shownLeaves().map((l) => [l.path.join('/'), l.frame.origin])),
         mates: (s.assembly?.mates ?? []).map((m) => ({ id: m.id, ...s.mateResult(m.id) })),
         shapes: s.shapes.all().map(({ partId, state }) => ({ partId, state })),
       };

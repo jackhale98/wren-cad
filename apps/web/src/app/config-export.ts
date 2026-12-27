@@ -10,6 +10,7 @@ import { exportFileNames, resolveConfiguration } from '@wren-cad/document';
 import type { ExportRequest } from '@wren-cad/ui';
 import type { Modeling } from '../model/modeling';
 import { activeIdOf, isMissingActive } from './config-model';
+import { downloadFile } from './download';
 import type { Workbench } from './workbench';
 import { fileBase } from './workbench-util';
 
@@ -48,22 +49,6 @@ export function refuseIssues(wb: Workbench): boolean {
 }
 
 const EXT: Record<string, string> = { step: 'step', stl: 'stl', '3mf': '3mf', glb: 'glb' };
-
-/** A plain download (several files in a row cannot each open a save dialog). */
-function download(bytes: Uint8Array, name: string, mime: string): void {
-  const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: mime }));
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    a.style.display = 'none';
-    document.body.append(a);
-    a.click();
-    a.remove();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
-}
 
 /** A 3MF or GLB file of the latest regen's bodies, meshed at the quality that was chosen. */
 export async function exportMeshes(
@@ -212,7 +197,11 @@ export async function exportAll(wb: Workbench, request: ExportRequest): Promise<
             }
             bytes = r.value;
           }
-          download(bytes, f.fileName, lib.MIME[target as keyof typeof lib.MIME]);
+          downloadFile({
+            bytes,
+            name: f.fileName,
+            mime: lib.MIME[target as keyof typeof lib.MIME],
+          });
           saved.push(f.fileName);
           written++;
         } catch (e) {

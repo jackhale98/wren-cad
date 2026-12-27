@@ -26,6 +26,7 @@ import {
 } from './assemblies';
 import {
   type Compiled,
+  compileProperties,
   err,
   firstProblem,
   newIdChecker,
@@ -35,6 +36,7 @@ import {
   SortedSet,
   usedIds,
 } from './command-support';
+import { compileExplodedView } from './exploded-views';
 import { tidyFrame } from './frames';
 import { diff } from './patch';
 
@@ -154,6 +156,12 @@ export function compileAssemblyCommand(doc: WrenDoc, cmd: AssemblyCommand): Comp
       return compileMate(doc, a, base, cmd);
     case 'removeMates':
       return compileRemoveMates(a, base, cmd);
+    case 'setAssemblyProperties':
+      return compileProperties(base, 'assembly', a.properties, cmd.properties);
+    case 'addExplodedView':
+    case 'updateExplodedView':
+    case 'removeExplodedView':
+      return compileExplodedView(doc, a, base, cmd);
     default:
       return compileFolder(doc, a, base, cmd);
   }

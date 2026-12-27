@@ -50,6 +50,13 @@ export function tidyFrame(f: Frame): Frame | null {
   };
 }
 
+/** The same direction as a unit vector, rounded for storage; null when it has none. */
+export function tidyDirection(v: Vec3): Vec3 | null {
+  const l = length(v);
+  if (!v.every(Number.isFinite) || l < TOLERANCE) return null;
+  return round(v.map((n) => n / l) as Vec3, 12);
+}
+
 /** A direction given in `f`, in the coordinates `f` is given in. */
 export function frameDirection(f: Frame, v: Vec3): Vec3 {
   const y = cross(f.z, f.x);

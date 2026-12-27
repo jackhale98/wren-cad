@@ -16,7 +16,9 @@ This file is the single state file: update it at every merge; a new session star
   **6.2** (ADR-111): the viewport draws instances together and picks them one by one; and **6.3** (ADR-112):
   assemblies in the app behind "Preview: assemblies" in Settings: insert, drag, fasten, the assembly tree.
   **6.4** (ADR-115): all six mates, freedom, dragging through it, and the merge of placements that mates
-  determine. Next: 6.5, mass, parts list and exploded views.
+  determine.
+  **6.5** (ADR-117, on the session branch): mass and centre of mass, the parts list with CSV, exploded views, and
+  the phone's Assembly tab with all of it. Next: 6.6, drawings of assemblies.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
@@ -31,6 +33,11 @@ This file is the single state file: update it at every merge; a new session star
     kernel files only.
   - View scale and rotation expressions, and import and sector picking, still use the drawing's
     configuration and not the view's.
+
+- Found 2026-12-27: 15 phone screenshots in `packages/ui/e2e/__screenshots__` (inspectors, m3 features, holes,
+  patterns and reference, m35 errors, m37 wiring, material picker) no longer match since an earlier change. CI runs
+  that suite with `--ignore-snapshots`, so it does not say so. Look at each, then refresh them; desktop and tablet
+  were not compared.
 
 - Phase 0: done. The Soak run of 2026-12-23 was read and its failures fixed (keyboard undo and the
   keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
@@ -324,7 +331,9 @@ first failure (`fail-fast: true`), so a local run is the quickest way to see eve
   and Firefox and WebKit have only the Soak run.
 - 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF. **Done**
   (ADR-115). Left out: limits of a motion (P2), arrows that show the free directions in the view.
-- 6.5 Mass and centre of mass, BOM, exploded views.
+- 6.5 Mass and centre of mass, BOM, exploded views. **Done** (ADR-117). Left out: an automatic explosion, and
+  inertia of an assembly. `ViewSource.explodedViewId` is in the contract; drawings use it in 6.6. Not measured with
+  hundreds of components (6.8).
 - 6.6 Assembly drawings (balloons, BOM table).
 - 6.7 Assembly STEP export and import with per-part PMI (the façade's XCAF builder takes a
   product tree).

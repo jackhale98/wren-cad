@@ -20,6 +20,7 @@ import type {
   WrenDoc,
 } from '@wren-cad/contracts';
 import { annotationExprFields, annotationOptionAt, describeAnnotation } from './annotation-fields';
+import { compileProperties, isPropertyKey, propertyLabel } from './command-support';
 import type { Compiled } from './commands';
 import {
   configurableFields,
@@ -48,8 +49,6 @@ export type ConfigCommand = Extract<
 const err = (error: string): Compiled => ({ ok: false, error });
 
 const COLOR = /^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-const PROPERTY_KEYS = ['partNumber', 'description'] as const;
-
 type Edit = Extract<Command, { kind: 'setConfigurationOverrides' }>['edits'][number];
 
 export function compileConfigCommand(
@@ -169,38 +168,8 @@ export function compileConfigCommand(
         ],
       };
     }
-    case 'setPartProperties': {
-      if (!isPlain(cmd.properties)) return err('The properties must be an object');
-      const next: PartProperties = {};
-      for (const [k, v] of Object.entries(cmd.properties)) {
-        if (v === undefined) continue;
-        if (!(PROPERTY_KEYS as readonly string[]).includes(k)) {
-          return err(`‘${k}’ is not a part property`);
-        }
-        if (typeof v !== 'string') return err(`The ${propertyLabel(k)} must be text`);
-        if (v.trim() !== '') next[k as keyof PartProperties] = v;
-      }
-      const old = part.properties ?? {};
-      const empty = Object.keys(next).length === 0;
-      const changedKeys = PROPERTY_KEYS.filter((k) => old[k] !== next[k]);
-      const label =
-        changedKeys.length === 1
-          ? `Set ${propertyLabel(changedKeys[0] as string)}`
-          : 'Set part properties';
-      let ops: JsonPatchOp[] = [];
-      if (changedKeys.length > 0) {
-        ops = empty
-          ? [{ op: 'remove', path: `${base}/properties` }]
-          : [
-              {
-                op: part.properties === undefined ? 'add' : 'replace',
-                path: `${base}/properties`,
-                value: next,
-              },
-            ];
-      }
-      return { ok: true, label, ops };
-    }
+    case 'setPartProperties':
+      return compileProperties(base, 'part', part.properties, cmd.properties);
     case 'setConfigurationOverrides': {
       if (!Array.isArray(cmd.edits)) return err('The edits must be a list');
       const working = new Map<string, Configuration>();
@@ -225,10 +194,6 @@ export function compileConfigCommand(
 
 function isPlain(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-function propertyLabel(key: string): string {
-  return key === 'partNumber' ? 'part number' : key;
 }
 
 /** A configuration's own overrides as an edit list (for `addConfiguration` without `from`). */
@@ -445,7 +410,7 @@ function applyEdit(
       else return 'The colour must be text';
       return;
     case 'property': {
-      if (!(PROPERTY_KEYS as readonly string[]).includes(target.key)) {
+      if (!isPropertyKey(target.key)) {
         return `‘${String(target.key)}’ is not a part property`;
       }
       if (remove) {

@@ -3,6 +3,7 @@
 import {
   type ConnectorGeometry,
   type Id,
+  type MassProperties,
   type MeshBuffers,
   type PickHit,
   type PrimitiveFeature,
@@ -48,9 +49,21 @@ function cubeMesh(): MeshBuffers {
   };
 }
 
-export const cubeRecord = (doc: WrenDoc, partId: Id): PartRecord => ({
+/** What a 10 mm cube weighs; `kg` when its part has a material. */
+export const cubeMass = (kg?: number): MassProperties => ({
+  volume: 1000,
+  area: 600,
+  centroid: [5, 5, 5],
+  ...(kg === undefined ? {} : { mass: kg }),
+  bbox: { min: [0, 0, 0], max: [10, 10, 10] },
+  faceCount: 6,
+  edgeCount: 12,
+  vertexCount: 8,
+});
+
+export const cubeRecord = (doc: WrenDoc, partId: Id, kg?: number): PartRecord => ({
   key: partKey(doc, partId) ?? '',
-  bodies: [{ id: 'cube', mesh: cubeMesh() }],
+  bodies: [{ id: 'cube', mesh: cubeMesh(), massProperties: cubeMass(kg) }],
   sketches: [],
   references: [],
   connectors: [

@@ -126,10 +126,14 @@ export interface MateOverride {
   offset?: MateOffset;
 }
 
+/**
+ * Where components are drawn apart (ADR-117). It moves nothing: the placements, mates and masses
+ * are those of the assembly. A component is moved by the sum of its steps.
+ */
 export interface ExplodedView {
   id: Id;
   name: string;
-  /** Applied in order. */
+  /** The order they happen in while the view opens. */
   steps: ExplodeStep[];
 }
 

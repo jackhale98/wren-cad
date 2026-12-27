@@ -36,3 +36,9 @@ export const PICKS: Record<MateType, readonly [string, string]> = {
     'Pick the point it swivels on',
   ],
 };
+
+/** "A", "A and B", "A, B and 3 more". */
+export function names(list: readonly string[]): string {
+  if (list.length < 3) return list.join(' and ');
+  return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`;
+}

@@ -11,11 +11,17 @@ import {
   mateUses,
 } from '@wren-cad/document';
 import type {
+  AssemblyMassProps,
   AssemblyTreeInstance,
   AssemblyTreeMate,
+  ExplodePanelProps,
   InsertSource,
   MateLink,
+  PartsListItem,
 } from '@wren-cad/ui/assembly';
+import { directionOf } from './explode';
+import type { AssemblyWeight } from './mass';
+import { names } from './mate-words';
 import type { AssemblySession } from './session';
 
 /** What a position field shows: a bare number, which means `unit` in this document. */
@@ -38,12 +44,6 @@ export function freedomText({ turns, slides, floating }: InstanceFreedom): strin
 }
 const axes = (n: number) => (n === 1 ? '1 axis' : `${n} axes`);
 const directions = (n: number) => (n === 1 ? '1 direction' : `${n} directions`);
-
-/** "A", "A and B", "A, B and 3 more". */
-function names(list: readonly string[]): string {
-  if (list.length < 3) return list.join(' and ');
-  return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`;
-}
 
 /** "Bracket 1 · Pin 1"; a side on the assembly itself is "Origin". */
 export function between(assembly: Assembly, mate: Mate): string {
@@ -183,4 +183,47 @@ export function insertSources(doc: WrenDoc, assembly: Assembly): InsertSource[] 
           : {}),
       })),
   ];
+}
+
+/** For the panels; nothing for what has no solid at all. */
+export function massProps(w: AssemblyWeight): { mass?: AssemblyMassProps } {
+  if (!w.mass && !w.pending && w.unknown.length === 0) return {};
+  const { pending, noMaterial, unknown, mass } = w;
+  return { mass: { pending, noMaterial, unknown, ...(mass ? { total: mass } : {}) } };
+}
+
+export function partsListItems(session: AssemblySession): PartsListItem[] {
+  return session.partsRows().map((r) => {
+    const mass = session.massOfRow(r);
+    return {
+      id: r.id,
+      item: r.item,
+      quantity: r.quantity,
+      name: r.configuration ? `${r.name} (${r.configuration})` : r.name,
+      // A number made from the names says nothing new; the file has it.
+      details: [r.generated ? undefined : r.partNumber, r.description, r.material].filter(
+        (x) => x !== undefined,
+      ),
+      ...(mass === undefined ? {} : { mass }),
+      ...(r.missing ? { missing: true } : {}),
+    };
+  });
+}
+
+export function explodeSteps(session: AssemblySession): ExplodePanelProps['steps'] {
+  const { exploded } = session;
+  const { selected } = session.view.get();
+  const { failed } = exploded;
+  return (exploded.view?.steps ?? []).map((s) => {
+    const error = failed.get(s.id);
+    return {
+      id: s.id,
+      label: session.namesOf(s.instances),
+      direction: directionOf(s.direction),
+      distance: s.distance,
+      ...(error ? { error } : {}),
+      selected:
+        selected.length === s.instances.length && s.instances.every((id) => selected.includes(id)),
+    };
+  });
 }

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  type AssemblyMassProps,
   AssemblyOverview,
   AssemblyTree,
   type AssemblyTreeEdit,
@@ -188,6 +189,61 @@ describe('InsertPanel', () => {
     expect(onInsert).toHaveBeenCalledTimes(2);
     await user.click(screen.getByRole('button', { name: 'Done' }));
     expect(onDone).toHaveBeenCalledOnce();
+  });
+});
+
+const total = {
+  volume: 2000,
+  area: 1200,
+  mass: 0.25,
+  centroid: [1, 2, 3] as [number, number, number],
+};
+const weight = { total, pending: false, noMaterial: [], unknown: [] };
+
+describe('the mass of an assembly', () => {
+  const overview = (mass?: AssemblyMassProps) => (
+    <AssemblyOverview
+      name="Hinge"
+      components={2}
+      mates={0}
+      attention={0}
+      {...(mass ? { mass } : {})}
+    />
+  );
+  it('is there with its centre, and says what it is without', () => {
+    const { rerender } = renderUI(overview(weight));
+    expect(screen.getByTestId('mass-readout')).toHaveTextContent('250 g');
+    expect(screen.getByTestId('mass-readout')).toHaveTextContent('1, 2, 3 mm');
+    expect(screen.queryByTestId('mass-missing')).toBeNull();
+    rerender(overview({ ...weight, noMaterial: ['Lid'], unknown: ['A', 'B', 'C'] }));
+    expect(screen.getByTestId('mass-missing')).toHaveTextContent(
+      'Not in the mass: Lid has no material; A, B and 1 more could not be weighed.',
+    );
+    const { mass: _none, ...volume } = total;
+    rerender(overview({ ...weight, total: volume, noMaterial: ['Lid', 'Base'] }));
+    expect(screen.getByTestId('mass-missing')).toHaveTextContent(
+      'No mass: Lid and Base have no material.',
+    );
+  });
+
+  it('shows no number while parts are weighed, and nothing without a solid', () => {
+    const { rerender } = renderUI(overview({ ...weight, pending: true, noMaterial: ['Lid'] }));
+    expect(screen.getByTestId('mass-pending')).toBeInTheDocument();
+    expect(screen.queryByText(/250 g|no material/)).toBeNull();
+    rerender(overview());
+    expect(screen.queryByText('Mass')).toBeNull();
+  });
+
+  it('of one component, or of several together, is a line under the name', () => {
+    const { rerender } = renderUI(<InstancesInspector count={2} allFixed={false} mass={weight} />);
+    expect(screen.getByTestId('instance-mass')).toHaveTextContent('250 g');
+    rerender(
+      <InstancesInspector count={2} allFixed={false} mass={{ ...weight, noMaterial: ['Lid'] }} />,
+    );
+    expect(screen.getByTestId('instance-mass')).toHaveTextContent('250 g, without Lid');
+    const { mass: _none, ...volume } = total;
+    rerender(<InstancesInspector count={2} allFixed={false} mass={{ ...weight, total: volume }} />);
+    expect(screen.getByTestId('instance-mass')).toHaveTextContent('2 cm³, no material');
   });
 });
 

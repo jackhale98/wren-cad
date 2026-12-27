@@ -1,63 +1,62 @@
 import type { MateType } from '@wren-cad/contracts';
 import {
   Anchor,
+  Expand,
   FlipVertical2,
-  Info,
   Link2,
-  LoaderCircle,
+  ListOrdered,
   PackageOpen,
   Plus,
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { Field, fieldClass, Section, Switch } from '../components/controls';
-import { ExpressionInput, type ExpressionInputProps } from '../components/ExpressionInput';
+import { ExpressionInput } from '../components/ExpressionInput';
 import { Button, cn } from '../components/primitives';
 import { mateTools } from '../components/tools';
+import { MassReadout, PropertyInput } from '../inspector/PartInspector';
 import { mateLook } from './mateLook';
+import {
+  type AssemblyMassProps,
+  type Evaluate,
+  Header,
+  massLine,
+  missingMass,
+  Note,
+  type Size,
+} from './parts';
 
-type Size = 'md' | 'touch';
-type Evaluate = (
-  expr: string,
-  dimension: 'length' | 'angle',
-) => ReturnType<NonNullable<ExpressionInputProps['evaluate']>>;
 export type Axis = 0 | 1 | 2;
 const AXES = ['X', 'Y', 'Z'] as const;
 
-function Header({ title, children }: { title: string; children?: ReactNode }) {
+/* ------------------------------------------------------------------------- mass */
+
+function AssemblyMass({ mass }: { mass: AssemblyMassProps }) {
+  const missing = mass.pending ? null : missingMass(mass);
   return (
-    <header className="px-4 pt-3.5 pb-3">
-      <h2 className="truncate text-sm leading-5 font-semibold" title={title}>
-        {title}
-      </h2>
-      {children}
-    </header>
+    <Section title="Mass">
+      {mass.total || mass.pending ? (
+        <MassReadout
+          {...(mass.total ? { mass: mass.total } : {})}
+          hasMaterial
+          pending={mass.pending}
+        />
+      ) : null}
+      {missing ? (
+        <p className="text-2xs leading-4 text-fg-muted" data-testid="mass-missing">
+          {missing}
+        </p>
+      ) : null}
+    </Section>
   );
 }
 
-/** `muted`: something is being built; `info`: worth knowing, nothing to do. */
-function Note({ tone, children }: { tone: 'warning' | 'muted' | 'info'; children: ReactNode }) {
-  return (
-    <p
-      role={tone === 'warning' ? 'alert' : 'status'}
-      data-testid="assembly-note"
-      className={cn(
-        'mx-4 mb-3 flex items-start gap-2 rounded-control px-2.5 py-2 text-ui leading-5',
-        tone === 'warning' ? 'bg-warning-soft text-warning-text' : 'bg-surface-2 text-fg-muted',
-      )}
-    >
-      {tone === 'warning' ? (
-        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
-      ) : tone === 'info' ? (
-        <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
-      ) : (
-        <LoaderCircle
-          className="mt-0.5 size-4 shrink-0 animate-spin motion-reduce:animate-none"
-          aria-hidden
-        />
-      )}
-      <span className="min-w-0">{children}</span>
+function MassLine({ mass }: { mass: AssemblyMassProps | undefined }) {
+  const text = massLine(mass);
+  return text === null ? null : (
+    <p className="tnum text-2xs text-fg-muted" data-testid="instance-mass">
+      {text}
     </p>
   );
 }
@@ -78,6 +77,19 @@ export interface AssemblyOverviewProps {
   onFasten?(): void;
   /** Builds the parts that failed again. */
   onRetry?(): void;
+  /** Absent while the assembly is empty. */
+  mass?: AssemblyMassProps;
+  /** What a parts list says about it as a sub-assembly. `onChange` absent: read only. */
+  properties?: {
+    partNumber: string;
+    description: string;
+    generatedPartNumber: string;
+    onChange?(patch: { partNumber?: string; description?: string }): void;
+  };
+  onPartsList?(): void;
+  explodedViews?: readonly { id: string; name: string }[];
+  onOpenView?(id: string): void;
+  onNewView?(): void;
   size?: Size;
 }
 
@@ -135,7 +147,100 @@ export function AssemblyOverview(props: AssemblyOverviewProps) {
           ) : null}
         </div>
       ) : null}
+      {props.properties ? <Properties {...props.properties} size={size} /> : null}
+      {props.mass ? <AssemblyMass mass={props.mass} /> : null}
+      {components > 0 && props.onPartsList ? (
+        <Section title="Parts list">
+          <div>
+            <Button
+              variant="secondary"
+              size={size}
+              icon={<ListOrdered className="size-4" />}
+              onClick={props.onPartsList}
+            >
+              Show parts list
+            </Button>
+          </div>
+        </Section>
+      ) : null}
+      <ExplodedViews {...props} />
     </div>
+  );
+}
+
+function Properties({
+  partNumber,
+  description,
+  generatedPartNumber,
+  onChange,
+  size,
+}: NonNullable<AssemblyOverviewProps['properties']> & { size: Size }) {
+  const touch = size === 'touch';
+  if (!onChange && partNumber === '' && description === '') return null;
+  return (
+    <Section title="Properties">
+      {onChange ? (
+        <>
+          <PropertyInput
+            label="Part number"
+            value={partNumber}
+            placeholder={generatedPartNumber}
+            touch={touch}
+            testId="prop-part-number"
+            onCommit={(v) => onChange({ partNumber: v })}
+          />
+          <PropertyInput
+            label="Description"
+            value={description}
+            touch={touch}
+            testId="prop-description"
+            onCommit={(v) => onChange({ description: v })}
+          />
+        </>
+      ) : (
+        <p className="text-ui">{[partNumber, description].filter(Boolean).join(' · ')}</p>
+      )}
+    </Section>
+  );
+}
+
+function ExplodedViews(props: AssemblyOverviewProps) {
+  const { explodedViews = [], onOpenView, onNewView, size = 'md' } = props;
+  if (props.components < 2 || (explodedViews.length === 0 && !onNewView)) return null;
+  return (
+    <Section title="Exploded views">
+      {explodedViews.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {explodedViews.map((v) => (
+            <li key={v.id}>
+              <button
+                type="button"
+                onClick={() => onOpenView?.(v.id)}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-control bg-surface-2 px-2.5 text-left text-ui hover:bg-surface-3',
+                  size === 'touch' ? 'min-h-11' : 'min-h-8',
+                )}
+              >
+                <Expand className="size-4 shrink-0 text-fg-muted" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{v.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {onNewView ? (
+        <div>
+          <Button
+            variant="secondary"
+            size={size}
+            icon={<Plus className="size-4" />}
+            onClick={onNewView}
+          >
+            New exploded view
+          </Button>
+        </div>
+      ) : null}
+    </Section>
   );
 }
 
@@ -164,6 +269,7 @@ export interface InstanceInspectorProps {
   /** The configurations of what it shows; absent when it has none. */
   configurations?: { options: readonly { id: string; name: string }[]; value: string | null };
   mates: readonly MateLink[];
+  mass?: AssemblyMassProps;
   onOpen(): void;
   onSelectMate(id: string): void;
   evaluate: Evaluate;
@@ -190,6 +296,7 @@ export function InstanceInspector(props: InstanceInspectorProps) {
         <p className="truncate text-2xs text-fg-muted">
           {props.kind === 'part' ? 'Part' : 'Assembly'}: {props.source}
         </p>
+        <MassLine mass={props.mass} />
       </Header>
       {props.state === 'attention' && props.message ? (
         <Note tone="warning">{props.message}</Note>
@@ -369,17 +476,22 @@ function Turn({
 export function InstancesInspector({
   count,
   allFixed,
+  mass,
   edit,
   size = 'md',
 }: {
   count: number;
   allFixed: boolean;
+  /** Of all of them together. */
+  mass?: AssemblyMassProps;
   edit?: { onFixed(on: boolean): void; onHide(): void; onDelete(): void };
   size?: Size;
 }) {
   return (
     <div data-testid="instances-inspector">
-      <Header title={`${count} components`} />
+      <Header title={`${count} components`}>
+        <MassLine mass={mass} />
+      </Header>
       {edit ? (
         <div className="flex flex-col items-start gap-2 px-4 pb-4">
           <Switch

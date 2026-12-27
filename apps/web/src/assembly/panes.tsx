@@ -4,31 +4,37 @@
  */
 
 import type { DeviceCapabilities, Id, MateType, NamedDimension } from '@wren-cad/contracts';
-import { instanceSource } from '@wren-cad/document';
+import { generatedAssemblyNumber, instanceSource } from '@wren-cad/document';
 import { Button, cn, PromptChip, type SectionPanelProps } from '@wren-cad/ui';
 import {
   AssemblyOverview,
   AssemblyTree,
+  type ExplodeDirection,
+  ExplodePanel,
   type FreeValue,
   InsertPanel,
   InstanceInspector,
   InstancesInspector,
   MateInspector,
+  PartsListPanel,
 } from '@wren-cad/ui/assembly';
-import { lazy, Suspense } from 'react';
+import { lazy, type ReactNode, Suspense } from 'react';
 import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { DocumentSection, DrawingsSection, useDoc } from '../ui/Inspector';
 import { ASSEMBLY_ORIGIN, type AssemblySession } from './session';
 import {
   attentionCount,
+  explodeSteps,
   freedomText,
   insertSources,
   lengthText,
+  massProps,
   mateNote,
   mateState,
   matesOf,
   mateValues,
+  partsListItems,
   treeInstances,
   treeMates,
 } from './view-model';
@@ -47,7 +53,25 @@ const evaluator =
   (wb: Workbench) => (expr: string, dimension: Extract<NamedDimension, 'length' | 'angle'>) =>
     wb.evaluate(expr, dimension);
 
-export function TreePane({ wb, session, caps }: PaneProps) {
+/**
+ * The components and mates. A phone has no inspector: what it would say about the assembly comes
+ * below them, about what is selected above them, and a list or a view that is open instead of them.
+ */
+export function TreePane(props: PaneProps) {
+  const { tool, selected, mateId } = useObservable(props.session.view);
+  if (props.caps.layout !== 'review') return <Tree {...props} />;
+  if (tool?.kind === 'partsList' || tool?.kind === 'explode') return <Details {...props} />;
+  const picked = selected.length > 0 || mateId !== null;
+  return (
+    <>
+      {picked ? <Details {...props} /> : null}
+      <Tree {...props} />
+      {picked ? null : <Details {...props} />}
+    </>
+  );
+}
+
+function Tree({ wb, session, caps }: PaneProps) {
   const doc = useDoc(wb);
   const view = useObservable(session.view);
   const s = session;
@@ -83,15 +107,37 @@ export function TreePane({ wb, session, caps }: PaneProps) {
   );
 }
 
-/** Right panel: the tool in progress, then the selection, then the assembly itself. */
-export function InspectorPane({
-  wb,
-  session: s,
-  caps,
-  section,
-}: PaneProps & { section?: SectionPanelProps }) {
+/** Right panel: the section view, or else the assembly with the drawings and the document. */
+export function InspectorPane({ section, ...props }: PaneProps & { section?: SectionPanelProps }) {
+  const { wb, caps } = props;
   const doc = useDoc(wb);
   const ui = useObservable(wb.ui);
+  const touch = caps.density === 'touch';
+  if (ui.section.open && section) {
+    return (
+      <Suspense fallback={null}>
+        <SectionView section={section} onDone={() => wb.closeSection()} touch={touch} />
+      </Suspense>
+    );
+  }
+  return (
+    <Details {...props}>
+      {doc.drawings.length > 0 ? (
+        <Suspense fallback={null}>
+          <DrawingsSection wb={wb} touch={touch} reviewOnly={!caps.editDrawings} />
+        </Suspense>
+      ) : null}
+      <DocumentSection wb={wb} />
+    </Details>
+  );
+}
+
+/**
+ * The tool in progress, or else what is selected, or else the assembly itself with `children`
+ * after it.
+ */
+function Details({ wb, session: s, caps, children }: PaneProps & { children?: ReactNode }) {
+  const doc = useDoc(wb);
   const { tool, selected, mateId } = useObservable(s.view);
   const { assembly } = s;
   if (!assembly) return null;
@@ -99,13 +145,6 @@ export function InspectorPane({
   const can = caps.editFeatures;
   const evaluate = evaluator(wb);
 
-  if (ui.section.open && section) {
-    return (
-      <Suspense fallback={null}>
-        <SectionView section={section} onDone={() => wb.closeSection()} touch={size === 'touch'} />
-      </Suspense>
-    );
-  }
   if (tool?.kind === 'insert') {
     return (
       <InsertPanel
@@ -115,6 +154,54 @@ export function InspectorPane({
         }
         onDone={() => s.cancel()}
         size={size}
+      />
+    );
+  }
+  if (tool?.kind === 'partsList') {
+    const nested = assembly.instances.some((i) => i.of.kind === 'assembly');
+    return (
+      <PartsListPanel
+        rows={partsListItems(s)}
+        selected={tool.row}
+        onSelect={(row) => s.pickRow(row)}
+        onHover={(row) => s.hoverRow(row)}
+        {...(nested
+          ? { level: { value: tool.level, onChange: (level) => s.setPartsLevel(level) } }
+          : {})}
+        {...massProps(s.weight())}
+        onExport={() => s.savePartsList()}
+        onDone={() => s.leaveTool()}
+        size={size}
+      />
+    );
+  }
+  if (tool?.kind === 'explode') {
+    const { exploded } = s;
+    return (
+      <ExplodePanel
+        key={tool.viewId}
+        name={exploded.view?.name ?? 'New exploded view'}
+        amount={tool.amount}
+        onAmount={(amount) => exploded.setAmount(amount)}
+        steps={explodeSteps(s)}
+        onSelect={(id) => {
+          const step = exploded.view?.steps.find((x) => x.id === id);
+          if (step) s.select(step.instances);
+        }}
+        onDone={() => s.leaveTool()}
+        evaluate={evaluate}
+        size={size}
+        {...(can
+          ? {
+              edit: {
+                onRename: (name: string) => exploded.rename(name),
+                onDirection: (id: Id, d: ExplodeDirection) => exploded.setDirection(id, d),
+                onDistance: (id: Id, expr: string) => exploded.setDistance(id, expr),
+                onRemove: (id: Id) => exploded.removeStep(id),
+                onDelete: () => exploded.remove(),
+              },
+            }
+          : {})}
       />
     );
   }
@@ -166,6 +253,7 @@ export function InspectorPane({
       <InstancesInspector
         count={selected.length}
         allFixed={selected.every((id) => s.instance(id)?.fixed === true)}
+        {...massProps(s.weight(selected))}
         size={size}
         {...(can
           ? {
@@ -207,6 +295,7 @@ export function InspectorPane({
           ? { configurations: { options: configs, value: one.configurationId ?? null } }
           : {})}
         mates={matesOf(s, one.id)}
+        {...massProps(s.weight([one.id]))}
         onOpen={() => s.openSource(one.id)}
         onSelectMate={(id) => s.selectMate(id)}
         evaluate={evaluate}
@@ -242,6 +331,26 @@ export function InspectorPane({
         {...(s.solved.freedom === null ? {} : { freedom: s.solved.freedom })}
         attention={attentionCount(s, doc)}
         building={s.building()}
+        {...massProps(s.weight())}
+        {...(assembly.instances.length > 0
+          ? {
+              properties: {
+                partNumber: assembly.properties?.partNumber ?? '',
+                description: assembly.properties?.description ?? '',
+                generatedPartNumber: generatedAssemblyNumber(doc, assembly.id),
+                ...(can
+                  ? {
+                      onChange: (p: { partNumber?: string; description?: string }) =>
+                        s.setProperties(p),
+                    }
+                  : {}),
+              },
+            }
+          : {})}
+        onPartsList={() => s.startTool('partsList')}
+        explodedViews={assembly.explodedViews ?? []}
+        onOpenView={(id) => s.openView(id)}
+        {...(can ? { onNewView: () => s.openView() } : {})}
         size={size}
         {...(s.shapes.all().some((x) => x.state === 'failed')
           ? { onRetry: () => s.shapes.retry() }
@@ -250,12 +359,7 @@ export function InspectorPane({
           ? { onInsert: () => s.startTool('insert'), onFasten: () => s.startTool('fasten') }
           : {})}
       />
-      {doc.drawings.length > 0 ? (
-        <Suspense fallback={null}>
-          <DrawingsSection wb={wb} touch={size === 'touch'} reviewOnly={!caps.editDrawings} />
-        </Suspense>
-      ) : null}
-      <DocumentSection wb={wb} />
+      {children}
     </>
   );
 }
@@ -263,7 +367,8 @@ export function InspectorPane({
 /** Over the view: what the tool wants next, and which part is being built. */
 export function OverlayPane({ wb, session, touch }: Omit<PaneProps, 'caps'> & { touch: boolean }) {
   const { tool } = useObservable(session.view);
-  const prompt = session.prompt();
+  const pulling = useObservable(session.exploded.pulling);
+  const prompt = pulling ?? session.prompt();
   const building = session.building();
   // A second side can be the assembly itself, which nothing in the view stands for.
   const origin = tool?.kind === 'repick' || (tool?.kind === 'mate' && tool.first !== null);

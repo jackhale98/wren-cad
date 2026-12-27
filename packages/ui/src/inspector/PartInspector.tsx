@@ -167,7 +167,7 @@ export function MassReadout({
 }
 
 /** Right-panel content for a part: material (assign / change / custom density) and mass. */
-function PropertyInput({
+export function PropertyInput({
   label,
   value,
   placeholder,

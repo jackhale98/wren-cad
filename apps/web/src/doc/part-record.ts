@@ -34,7 +34,13 @@ export interface PartRecord {
   references: ReferenceResult[];
   /** Absent until the engine had time to read them. */
   connectors?: BodyConnectors[];
+  /** The engine was asked for every mass: a body without one has none (an open shell, a mesh). */
+  weighed?: true;
 }
+
+/** Nothing about the mass of the part is still to come. */
+export const isWeighed = (r: PartRecord): boolean =>
+  r.weighed === true || r.bodies.every((b) => b.massProperties);
 
 /**
  * Key of the shape of a part: everything its regen reads (`partInputs`). `doc` has the
@@ -62,6 +68,7 @@ export function recordOf(key: string, result: RegenResult, mass: boolean): PartR
       frame,
     })),
     references: result.references ?? [],
+    ...(mass ? { weighed: true as const } : {}),
   };
 }
 

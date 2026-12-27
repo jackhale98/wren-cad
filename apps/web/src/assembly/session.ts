@@ -11,7 +11,6 @@ import type {
   Command,
   EntityRef,
   Expr,
-  Frame,
   Id,
   Instance,
   InstancePoses,
@@ -20,6 +19,7 @@ import type {
   Mate,
   MateConnector,
   MateType,
+  PartProperties,
   PickHit,
   PickKind,
   Vec3,
@@ -41,29 +41,45 @@ import {
   mateUses,
   nextInstanceName,
   nextMateName,
+  type PartsListLevel,
+  type PartsListRow,
+  partsList,
+  partsListCsv,
   type SolvedAssembly,
+  safeFileName,
   ulid,
 } from '@wren-cad/document';
+import type { AssemblyToolId } from '@wren-cad/ui';
+import { downloadFile } from '../app/download';
 import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import type { PartRecord } from '../doc/part-record';
 import { type Bounds, type FaceInfo, faceInfo, unionBounds } from '../model/faces';
 import { resolvePick, toleranceFor } from '../selection/pick';
+import { Exploded, type PointerRay } from './explode';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
-import { mateLabel, PICKS } from './mate-words';
+import { type AssemblyWeight, weigh } from './mass';
+import { mateLabel, names, PICKS } from './mate-words';
 import { AssemblyShapes, meshIn, type PartShape, shapeId } from './shapes';
 
 export type MateSide = 'a' | 'b';
 
 /** What `startTool` starts: a mate by its type. */
-export type AssemblyStart = 'insert' | MateType;
+export type AssemblyStart = AssemblyToolId;
 
 export type AssemblyTool =
   | { kind: 'insert' }
   /** Two picks: what moves, then where it goes. */
   | { kind: 'mate'; type: MateType; first: MateConnector | null }
   /** Another entity for one side of a mate. */
-  | { kind: 'repick'; mateId: Id; side: MateSide };
+  | { kind: 'repick'; mateId: Id; side: MateSide }
+  /**
+   * An exploded view is shown. `viewId`: the document has it from its first step on. `amount`:
+   * 0 = together, 1 = apart.
+   */
+  | { kind: 'explode'; viewId: Id; amount: number }
+  /** The parts list is open. `row`, `over`: whose components are marked in the view. */
+  | { kind: 'partsList'; level: PartsListLevel; row: string | null; over: string | null };
 
 export interface AssemblyView {
   /** Selected components, in the order they were picked. */
@@ -96,6 +112,7 @@ const IDLE: AssemblyView = {
 };
 
 const MARKERS = 'assembly:connector';
+const TRAILS = 'assembly:explode';
 /** Past this many px a press on a component is a drag, not a click. */
 const DRAG_PX = 5;
 
@@ -146,7 +163,10 @@ export class AssemblySession {
   readonly view: Observable<AssemblyView> = observable(IDLE);
   readonly shapes: AssemblyShapes;
   private solver: AssemblySolver;
+  /** The parts where they are solved, and where they are shown: elsewhere in an exploded view. */
+  private placed: readonly AssemblyLeaf[] = [];
   private leaves: readonly AssemblyLeaf[] = [];
+  readonly exploded = new Exploded(this);
   private problems: readonly AssemblyProblem[] = [];
   /** Shapes the viewport has, by id: what they were made of. */
   private readonly drawn = new Map<string, { record: PartRecord; color: string | undefined }>();
@@ -169,6 +189,10 @@ export class AssemblySession {
 
   get assembly(): Assembly | null {
     return findAssembly(this.wb.doc, this.id) ?? null;
+  }
+
+  get doc(): WrenDoc {
+    return this.wb.doc;
   }
 
   /** What a bare length means in this document. */
@@ -206,6 +230,17 @@ export class AssemblySession {
     return { state: shapes.some((s) => s?.state === 'building') ? 'building' : 'ok' };
   }
 
+  /** What it weighs, where its parts are solved; of these components only when given. */
+  weight(of?: readonly Id[]): AssemblyWeight {
+    const leaves = of ? this.placed.filter((l) => of.includes(l.path[0] as Id)) : this.placed;
+    return weigh(this.wb.doc, leaves, (l) => this.shapes.get(l));
+  }
+
+  /** "Pin 1", "Pin 1 and Pin 2", "Pin 1, Pin 2 and 3 more". */
+  namesOf(ids: readonly Id[]): string {
+    return names(ids.map((id) => this.instance(id)?.name ?? 'a deleted component'));
+  }
+
   /** The part being built now, for the status line. */
   building(): string | null {
     const s = this.shapes.all().find((x) => x.state === 'building');
@@ -241,7 +276,9 @@ export class AssemblySession {
   }
 
   onDocChange(): void {
-    if (this.drag) this.endDrag(false); // whatever changed, the drag started from something else
+    // Whatever changed, a drag started from something else.
+    if (this.drag) this.endDrag(false);
+    this.exploded.release(false);
     const has = (id: Id) => this.instance(id) !== null;
     const { selected, mateId, tool, hover } = this.view.get();
     this.patch({
@@ -276,6 +313,7 @@ export class AssemblySession {
     v.setInstanceHighlights({ selected: [], preselected: [] });
     v.setHighlights({ selected: [], preselected: [] });
     v.setMarkers(MARKERS, null);
+    v.setMarkers(TRAILS, null);
   }
 
   private get viewport(): AssemblyViewport | null {
@@ -283,21 +321,57 @@ export class AssemblySession {
   }
 
   private patch(patch: Partial<AssemblyView>): void {
+    const before = this.exploded.open;
     this.view.set((v) => ({ ...v, ...patch }));
+    if (this.exploded.open !== before) this.refreshShown();
+  }
+
+  /** @internal */
+  setTool(tool: AssemblyTool): void {
+    this.patch({ tool });
+    this.wb.syncSection();
+  }
+
+  /** Puts the parts where the exploded view has them now, with no rebuild. */
+  refreshShown(): void {
+    this.leaves = this.exploded.place(this.placed);
+    const v = this.viewport;
+    v?.placeInstances(this.leaves.map((l) => ({ path: l.path, placement: l.frame })));
+    this.markTrails();
+  }
+
+  /** Of each component where it is solved, for as long as `placed` holds. */
+  private middles = new Map<Id, Vec3 | null>();
+
+  private middleOf(id: Id): Vec3 | null {
+    const known = this.middles.get(id);
+    if (known !== undefined) return known;
+    const b = this.bounds(new Set([id]), this.placed);
+    const middle = b && (b.min.map((n, k) => (n + (b.max[k] as number)) / 2) as Vec3);
+    this.middles.set(id, middle);
+    return middle;
+  }
+
+  private markTrails(): void {
+    const lines = this.exploded.trails((id) => this.middleOf(id));
+    this.viewport?.setMarkers(TRAILS, lines.length > 0 ? lines : null);
   }
 
   /** The document or the known shapes changed: solves again and shows it. */
   private sync(): void {
     const { doc } = this.wb;
     this.solver = new AssemblySolver(doc, this.shapes.geometryOf);
-    this.leaves = this.solver.leaves(this.id);
+    this.placed = this.solver.leaves(this.id);
     this.problems = assemblyProblems(doc, this.id);
-    if (this.shapes.follow(doc, this.leaves)) {
+    if (this.shapes.follow(doc, this.placed)) {
       // Solved with the shape of a part as it was before this change: again, without it.
       this.solver = new AssemblySolver(doc, this.shapes.geometryOf);
-      this.leaves = this.solver.leaves(this.id);
+      this.placed = this.solver.leaves(this.id);
     }
+    this.leaves = this.exploded.place(this.placed);
+    this.middles.clear();
     this.draw();
+    this.markTrails();
     this.patch({ revision: this.view.get().revision + 1 });
     this.pushHighlights();
     this.wb.syncSection();
@@ -364,9 +438,9 @@ export class AssemblySession {
   }
 
   /** The box of what is shown; of these components only when given. */
-  bounds(of?: ReadonlySet<Id>): Bounds | null {
+  bounds(of?: ReadonlySet<Id>, leaves = this.leaves): Bounds | null {
     const boxes: Bounds[] = [];
-    for (const l of this.leaves) {
+    for (const l of leaves) {
       if (!l.visible || (of && !of.has(l.path[0] as Id))) continue;
       const shape = this.shapes.get(l);
       if (shape?.state === 'failed') continue;
@@ -400,6 +474,11 @@ export class AssemblySession {
     this.viewport?.zoomTo(middle, Math.max(size / 4, 0.5), true);
   }
 
+  /** The parts where they are drawn (tests). */
+  shownLeaves(): readonly AssemblyLeaf[] {
+    return this.leaves;
+  }
+
   /** Something is on screen (the library's picture of the project). */
   get shown(): boolean {
     return this.bounds() !== null;
@@ -408,12 +487,17 @@ export class AssemblySession {
   // ------------------------------------------------------------------ selection
 
   select(ids: readonly Id[]): void {
-    this.patch({ selected: [...new Set(ids)], mateId: null });
+    const { tool } = this.view.get();
+    const list = tool?.kind === 'partsList' ? { tool: { ...tool, row: null } } : {};
+    this.patch({ selected: [...new Set(ids)], mateId: null, ...list });
     this.pushHighlights();
   }
 
   selectMate(id: Id | null): void {
-    this.patch({ mateId: id, selected: [] });
+    // Its panel would be behind that of an exploded view or the parts list.
+    const { tool } = this.view.get();
+    const ends = id !== null && (tool?.kind === 'explode' || tool?.kind === 'partsList');
+    this.patch({ mateId: id, selected: [], ...(ends ? { tool: null } : {}) });
     this.pushHighlights();
     if (id !== null) this.wb.revealInspector(true);
   }
@@ -440,9 +524,15 @@ export class AssemblySession {
     const v = this.viewport;
     if (!v) return;
     const { selected, hover, mateId, tool } = this.view.get();
+    const list = tool?.kind === 'partsList' ? tool : null;
+    const pathsOf = (row: string | null | undefined) =>
+      row ? (this.partsRows().find((r) => r.id === row)?.paths ?? []) : [];
     v.setInstanceHighlights({
-      selected: selected.map((id) => [id]),
-      preselected: hover === null || selected.includes(hover) ? [] : [[hover]],
+      selected: [...selected.map((id) => [id]), ...pathsOf(list?.row)],
+      preselected: [
+        ...(hover === null || selected.includes(hover) ? [] : [[hover]]),
+        ...(list?.over === list?.row ? [] : pathsOf(list?.over)),
+      ],
     });
     const mate = this.mate(tool?.kind === 'repick' ? tool.mateId : mateId);
     const picked: MateConnector[] = [];
@@ -531,7 +621,8 @@ export class AssemblySession {
     }
     if (this.picksGeometry) return void (hit && this.pickSide(hit));
     const id = hit?.path?.[0];
-    const { selected } = this.view.get();
+    const { selected, tool } = this.view.get();
+    if (tool?.kind === 'partsList') return void this.pickRow(this.rowAt(hit?.path));
     if (id === undefined) {
       if (!additive) this.select([]);
       return;
@@ -582,7 +673,7 @@ export class AssemblySession {
   // ------------------------------------------------------------------ dragging
 
   get dragging(): boolean {
-    return this.drag?.motion != null;
+    return this.drag?.motion != null || this.exploded.dragging;
   }
 
   private get editable(): boolean {
@@ -611,6 +702,11 @@ export class AssemblySession {
     const plane = dragPlane(hit.point, camera.position, camera.target);
     const from = v.screenToPlane(x, y, plane);
     if (!from) return false;
+    if (this.view.get().tool?.kind === 'explode') {
+      const ray = this.rayOf(e, plane);
+      if (!ray) return false;
+      this.exploded.press(id, hit.point, ray);
+    }
     this.drag = {
       pointerId: e.pointerId,
       x: e.clientX,
@@ -631,6 +727,7 @@ export class AssemblySession {
   move(e: PointerEvent): boolean {
     const d = this.drag;
     if (!d || d.pointerId !== e.pointerId) return false;
+    if (this.view.get().tool?.kind === 'explode') return this.pull(d, e);
     if (!d.motion) {
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= DRAG_PX) return true;
       this.wb.endPenHold();
@@ -643,19 +740,50 @@ export class AssemblySession {
       this.hoverPick(null);
       this.patch({ dragging: true });
     }
+    const ray = this.rayOf(e, d.plane);
+    if (!ray) return true;
+    // The point that was pressed goes with the pointer, also where they were not quite the same.
+    const [u, w] = d.from;
+    const { origin, x: ax, y: ay } = d.plane;
+    const pressed = plus(plus(origin, ax, u), ay, w);
+    d.poses = d.motion.to(plus(d.grab, plus(ray.at, pressed, -1), 1), ray.to);
+    this.show(d.poses);
+    return true;
+  }
+
+  /** What the pointer is on in a plane, and the way it looks from there. */
+  private rayOf(e: PointerEvent, plane: Drag['plane']): PointerRay | null {
     const v = this.viewport;
     const { x, y } = this.wb.local(e);
-    const { origin, x: ax, y: ay, z } = d.plane;
-    const at = v?.screenToPlane(x, y, d.plane);
+    const at = v?.screenToPlane(x, y, plane);
     // The same pointer on a plane nearer to the eye: the two give the line it points along.
-    const near = v?.screenToPlane(x, y, { ...d.plane, origin: plus(origin, z, 1) });
-    if (!at || !near) return true;
-    const on = (p: Vec3, u: number, w: number) => plus(plus(p, ax, u), ay, w);
-    const to = on(d.grab, at[0] - d.from[0], at[1] - d.from[1]);
-    const line = on(z, near[0] - at[0], near[1] - at[1]);
+    const near = v?.screenToPlane(x, y, { ...plane, origin: plus(plane.origin, plane.z, 1) });
+    if (!at || !near) return null;
+    const on = (p: Vec3, u: number, w: number) => plus(plus(p, plane.x, u), plane.y, w);
+    const line = on(plane.z, near[0] - at[0], near[1] - at[1]);
     const l = Math.hypot(...line);
-    d.poses = d.motion.to(to, [line[0] / l, line[1] / l, line[2] / l]);
-    this.show(d.poses);
+    return { at: on(plane.origin, at[0], at[1]), to: [line[0] / l, line[1] / l, line[2] / l] };
+  }
+
+  /** A drag in an exploded view: takes the component out along an axis. */
+  private pull(d: Drag, e: PointerEvent): true {
+    const went = { x: e.clientX - d.x, y: e.clientY - d.y };
+    if (!this.exploded.dragging && Math.hypot(went.x, went.y) <= DRAG_PX) return true;
+    const v = this.viewport;
+    const ray = this.rayOf(e, d.plane);
+    if (!v || !ray) return true;
+    if (!this.exploded.dragging) {
+      this.wb.endPenHold();
+      this.hoverPick(null);
+    }
+    const onScreen = (from: Vec3, to: Vec3) => {
+      const [p, q] = [v.worldToScreen(from), v.worldToScreen(to)];
+      return { x: q.x - p.x, y: q.y - p.y };
+    };
+    const b = this.bounds();
+    const size = b ? Math.hypot(...plus(b.max, b.min, -1)) : 100;
+    this.exploded.move(ray, went, onScreen, size);
+    if (this.exploded.dragging !== this.view.get().dragging) this.patch({ dragging: true });
     return true;
   }
 
@@ -715,6 +843,11 @@ export class AssemblySession {
   private endDrag(keep: boolean): boolean {
     const d = this.drag;
     this.drag = null;
+    if (this.exploded.release(keep)) {
+      this.patch({ dragging: false });
+      this.wb.syncSection();
+      return true;
+    }
     if (!d?.motion) return false;
     this.patch({ dragging: false });
     const { poses } = d;
@@ -728,7 +861,7 @@ export class AssemblySession {
   // ------------------------------------------------------------------ edits
 
   /** One undo step. */
-  private edit(commands: readonly Command[], label?: string): boolean {
+  edit(commands: readonly Command[], label?: string): boolean {
     const { wb } = this;
     const key = `assembly:${ulid()}`;
     wb.commit();
@@ -883,17 +1016,49 @@ export class AssemblySession {
   // ------------------------------------------------------------------ mates
 
   startTool(kind: AssemblyStart): void {
-    if (!this.editable) return;
+    const looks = kind === 'explode' || kind === 'partsList';
+    if (!this.editable && !looks) return;
     if (kind !== 'insert' && (this.assembly?.instances.length ?? 0) === 0) {
       this.wb.toast('Insert a component first', 'info');
       return;
     }
     this.lastTool = kind;
+    if (kind === 'explode') {
+      const first = this.assembly?.explodedViews?.[0];
+      if (first || this.editable) this.openView(first?.id);
+      else this.wb.toast('This assembly has no exploded view', 'info');
+      return;
+    }
     const tool: AssemblyTool =
-      kind === 'insert' ? { kind } : { kind: 'mate', type: kind, first: null };
+      kind === 'insert'
+        ? { kind }
+        : kind === 'partsList'
+          ? { kind, level: this.partsLevel, row: null, over: null }
+          : { kind: 'mate', type: kind, first: null };
     this.patch({ tool, selected: [], mateId: null, hover: null });
     this.pushHighlights();
-    if (kind === 'insert') this.wb.revealInspector(true);
+    if (kind === 'insert' || kind === 'partsList') this.reveal();
+  }
+
+  /** Shows the panel of a tool: the inspector, or the Assembly tab of a phone. */
+  private reveal(): void {
+    if (this.wb.review) this.wb.openSheet('history', true);
+    else this.wb.revealInspector(true);
+  }
+
+  /** Shows an exploded view, all the way open; without an id a new one, which starts together. */
+  openView(viewId: Id = ulid()): void {
+    this.patch({
+      tool: { kind: 'explode', viewId, amount: 1 },
+      selected: [],
+      mateId: null,
+      hover: null,
+    });
+    this.pushHighlights();
+    this.wb.syncSection();
+    this.reveal();
+    const [b, v] = [this.bounds(), this.viewport];
+    if (b && v && corners(b).some((p) => !v.worldToScreen(p).visible)) v.fitAll(true);
   }
 
   repick(mateId: Id, side: MateSide): void {
@@ -906,18 +1071,100 @@ export class AssemblySession {
   }
 
   lastToolLabel(): string {
-    return this.lastTool === 'insert' ? 'Insert' : mateLabel({ type: this.lastTool });
+    const label = { insert: 'Insert', explode: 'Explode', partsList: 'Parts list' };
+    const { lastTool } = this;
+    return lastTool in label
+      ? label[lastTool as keyof typeof label]
+      : mateLabel({ type: lastTool as MateType });
   }
 
   endTool(): void {
     this.hoverHit = null;
+    const was = this.exploded.open;
     this.patch({ tool: null });
     this.pushHighlights();
+    if (was) this.wb.syncSection();
+  }
+
+  /** The Done button of a tool's panel. */
+  leaveTool(): void {
+    this.endTool();
+    this.wb.restoreSheet();
+  }
+
+  // ------------------------------------------------------------------ parts list
+
+  /** The level that was chosen last; it stays for as long as the assembly is open. */
+  private partsLevel: PartsListLevel = 'top';
+
+  partsRows(): PartsListRow[] {
+    const { tool } = this.view.get();
+    const level = tool?.kind === 'partsList' ? tool.level : this.partsLevel;
+    return partsList(this.wb.doc, this.id, { level });
+  }
+
+  /** kg of one of a row; undefined while it is not known, or when some of it has no mass. */
+  massOfRow(row: PartsListRow): number | undefined {
+    const one = row.paths[0] ?? [];
+    const leaves = this.placed.filter((l) => one.every((id, k) => l.path[k] === id));
+    const w = weigh(this.wb.doc, leaves, (l) => this.shapes.get(l));
+    const whole = !w.pending && w.noMaterial.length + w.unknown.length === 0;
+    return whole ? w.mass?.mass : undefined;
+  }
+
+  setPartsLevel(level: PartsListLevel): void {
+    this.partsLevel = level;
+    this.setTool({ kind: 'partsList', level, row: null, over: null });
+    this.pushHighlights();
+  }
+
+  /** The row a component is in. */
+  private rowAt(path: readonly Id[] | undefined): string | null {
+    if (!path) return null;
+    const holds = (p: readonly Id[]) => p.every((id, k) => path[k] === id);
+    return this.partsRows().find((r) => r.paths.some(holds))?.id ?? null;
+  }
+
+  /** Marks the components of a row in the view. */
+  pickRow(row: string | null): void {
+    const { tool } = this.view.get();
+    if (tool?.kind !== 'partsList') return;
+    this.patch({ tool: { ...tool, row, over: null }, selected: [], mateId: null });
+    this.pushHighlights();
+  }
+
+  hoverRow(over: string | null): void {
+    const { tool } = this.view.get();
+    if (tool?.kind !== 'partsList' || tool.over === over) return;
+    this.patch({ tool: { ...tool, over } });
+    this.pushHighlights();
+  }
+
+  savePartsList(): void {
+    const name = `${this.assembly?.name ?? 'Assembly'} parts list`;
+    downloadFile({
+      name: `${safeFileName(name)}.csv`,
+      mime: 'text/csv',
+      bytes: partsListCsv(this.partsRows(), (r) => this.massOfRow(r)),
+    });
+  }
+
+  /** What a parts list says about this assembly when it is in another one. */
+  setProperties(patch: PartProperties): void {
+    const { assembly } = this;
+    if (!assembly) return;
+    const properties = { ...assembly.properties, ...patch };
+    this.edit([{ kind: 'setAssemblyProperties', assemblyId: assembly.id, properties }]);
   }
 
   /** What the tool wants next. */
   prompt(): string | null {
     const { tool } = this.view.get();
+    if (tool?.kind === 'explode') {
+      if (!this.editable || this.exploded.view?.steps.length) return null;
+      const touch = this.wb.capabilities.get().density === 'touch';
+      return touch ? 'Tap a component, then drag it out' : 'Drag a component out of its place';
+    }
     if (tool?.kind === 'mate') return PICKS[tool.type][tool.first ? 1 : 0];
     if (tool?.kind !== 'repick') return null;
     return `Pick a face, edge or vertex for ${this.mate(tool.mateId)?.name ?? 'the mate'}`;
@@ -1061,9 +1308,10 @@ export class AssemblySession {
 
   // ------------------------------------------------------------------ keys
 
-  /** Delete or Backspace. */
+  /** Delete or Backspace. In an exploded view it is about the view: the components go back. */
   deleteSelected(): void {
     const { selected, mateId } = this.view.get();
+    if (this.exploded.open) return void (this.editable && this.exploded.putBack(selected));
     if (mateId !== null) this.removeMates([mateId]);
     else this.remove(selected);
   }
@@ -1073,7 +1321,7 @@ export class AssemblySession {
     const { selected, mateId } = this.view.get();
     const one = this.instance(selected[0]);
     if (id === 'insert' || id === 'fasten' || id === 'revolute') this.startTool(id);
-    else if (id === 'delete') this.deleteSelected();
+    else if (id === 'delete') mateId ? this.removeMates([mateId]) : this.remove(selected);
     else if (id === 'flip' && mateId) this.flipMate(mateId);
     else if (id === 'fix' && one) this.updateInstance(selected, { fixed: !one.fixed });
     else if (id === 'hide') this.updateInstance(selected, { hidden: true });
@@ -1083,11 +1331,13 @@ export class AssemblySession {
   /** Esc: the innermost thing in progress; false when there is none. */
   cancel(): boolean {
     const { tool, selected, mateId } = this.view.get();
+    const marked = selected.length > 0 || (tool?.kind === 'partsList' && tool.row !== null);
     if (this.dragging) this.endDrag(false);
     else if (tool?.kind === 'mate' && tool.first) this.startTool(tool.type);
+    else if (marked && (tool?.kind === 'explode' || tool?.kind === 'partsList')) this.select([]);
     else if (tool) {
-      this.endTool();
-      if (tool.kind === 'insert') this.wb.restoreSheet();
+      if (tool.kind === 'mate' || tool.kind === 'repick') this.endTool();
+      else this.leaveTool();
     } else if (selected.length > 0 || mateId !== null) {
       this.select([]);
       this.wb.restoreSheet();
@@ -1095,10 +1345,12 @@ export class AssemblySession {
     return true;
   }
 
-  /** Nothing is being read, built or inserted (tests). */
+  /** Nothing is being read, built, weighed or inserted (tests). */
   async whenSettled(): Promise<void> {
     await this.inserting.catch(() => undefined);
-    while (!this.shapes.settled) await new Promise((r) => setTimeout(r, 20));
+    const busy = () =>
+      !this.shapes.settled || this.shapes.all().some((s) => this.shapes.lacksMass(s));
+    while (busy()) await new Promise((r) => setTimeout(r, 20));
   }
 }
 

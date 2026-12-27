@@ -22,4 +22,7 @@ export {
   type AssemblyTreeMate,
   type AssemblyTreeProps,
 } from './AssemblyTree';
+export { type ExplodeDirection, ExplodePanel, type ExplodePanelProps } from './ExplodePanel';
 export { InsertPanel, type InsertSource } from './InsertPanel';
+export { type PartsListItem, PartsListPanel, type PartsListPanelProps } from './PartsListPanel';
+export type { AssemblyMassProps } from './parts';

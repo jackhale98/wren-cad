@@ -99,6 +99,7 @@ const joinNames = (names: string[]): string =>
 /** Every tool of the command bar and rail (M3: all of them work). */
 const ENABLED_TOOLS: readonly ToolId[] = shellTools.map((t) => t.id);
 const ASSEMBLY_TOOLS: readonly ToolId[] = assemblyTools.map((t) => t.id);
+const ASSEMBLY_VIEW_TOOLS: readonly ToolId[] = [...VIEW_TOOLS, 'explode', 'partsList'];
 const NO_ASSEMBLY_EXPORT = 'Not for assemblies yet. Open a part to export it.';
 const UNEXPORTED: Partial<Record<ExportTarget, string>> = {
   step: NO_ASSEMBLY_EXPORT,
@@ -573,7 +574,13 @@ export function App({ wb }: { wb: Workbench }) {
           section={section}
           tutorial={tutorial}
           enabledTools={
-            !caps.editFeatures ? VIEW_TOOLS : assemblyId === null ? ENABLED_TOOLS : ASSEMBLY_TOOLS
+            assemblyId === null
+              ? caps.editFeatures
+                ? ENABLED_TOOLS
+                : VIEW_TOOLS
+              : caps.editFeatures
+                ? ASSEMBLY_TOOLS
+                : ASSEMBLY_VIEW_TOOLS
           }
           activeTool={activeTool}
           onTool={(tool) => {

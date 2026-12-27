@@ -4143,3 +4143,45 @@ Two faults the daily WebKit runs showed. Neither is WebKit's alone in effect; bo
   pointer took the highlight from the arrow keys, and Enter took that row.
 - **Only a pointer that was seen at two positions moves a highlight** (`usePointerMoved` in `packages/ui`), in the
   parameter list and the command palette.
+
+## ADR-117: Mass, parts list and exploded views of an assembly (M6 6.5, 2026-12-27, lead)
+
+All three work on the cached shapes; no part is loaded into the kernel for them.
+
+**Mass**
+- **Added up from the parts**, each at its solved place: masses, volumes, areas, and the centre weighted by mass. The
+  figures of a part are those its own panel shows. A record made before now has none; the kernel weighs it once, after
+  everything on screen is there.
+- **What is not in the total is said by name**: parts without a material, and parts whose mass is not known. The total
+  is of the others. When no part has a mass, the centre is weighted by volume.
+- An exploded view does not change the mass or the centre.
+
+**Parts list** (`packages/document/src/parts-list.ts`)
+- **One row for each part or sub-assembly in one configuration**, numbered in the order of the tree. **Parts only**
+  goes through the sub-assemblies and counts their parts. Suppressed components are not counted; hidden ones are.
+- **It is worked out, never stored**, so it cannot go stale. The numbers change when the tree does; a row has an `id`
+  that does not. The balloons of 6.6 use that.
+- **A component whose part is gone has a row of its own that says so.** It is not left out and not guessed.
+- **A row has a mass only when all of it is known.** Half a mass would look like a whole one.
+- The CSV follows RFC 4180. A cell that a spreadsheet would run as a formula gets a leading apostrophe.
+- **An assembly has a part number and a description** for the lists it is in, with the same generated number as a part.
+
+**Exploded views**
+- **A view is a list of steps**: components, a direction, a distance (an expression). It moves the picture and never a
+  placement, so mates, mass and the parts list do not know of it. Offsets add up; a component that is gone is skipped.
+- **The steps open one after the other**, in their order, as the slider goes from 0 to 100 %. That is how the thing is
+  put together, and it keeps parts from passing through each other. How far a view is open is not stored.
+- **Drag a component; it goes along the axis that looks most like the way the pointer went**: X, Y or Z of the assembly
+  first, then the component's own. An axis that points at the eye is not offered. The same components dragged along
+  the same axis again change their step instead of adding one; dragged back, it goes.
+- **A view exists from its first step on.** Opening the tool and leaving it stores nothing, and undoing the first step
+  leaves the tool open.
+- **Delete puts the selected components back** while a view is open. It does not delete them from the assembly.
+- Rejected: an automatic explosion. It guesses the order and the directions, and correcting a guess for 25 parts takes
+  longer than dragging them. It can come later as a start to edit.
+
+**In the app**
+- Explode (E) and Parts list (T) are tools like the others: one at a time, Esc leaves them. They only look, so
+  they are there on a device that may not edit.
+- **The phone's Assembly tab has what the inspector has elsewhere**: the assembly below its tree, what is selected above
+  it, and the parts list or a view in its place.

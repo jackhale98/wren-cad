@@ -28,17 +28,7 @@ import { connectorFrame } from './connector-frames';
 import { scopeOf } from './evaluate';
 import { expressionEngine } from './expressions';
 import { composeFrames, IDENTITY_FRAME, invertFrame, tidyFrame } from './frames';
-import {
-  apart,
-  conditions,
-  cross,
-  dot,
-  HOLDS,
-  length,
-  mateLeaves,
-  mateUses,
-  minus,
-} from './mates/joint';
+import { apart, conditions, cross, dot, HOLDS, mateLeaves, mateUses } from './mates/joint';
 import { drive, holdsAt, join, measure, moveAlong, type Placed, turnAbout } from './mates/move';
 import { type Joint, JointSystem } from './mates/system';
 

@@ -7,7 +7,7 @@
  */
 
 import type { Annotation, RefPoint } from './annotation';
-import type { Assembly, AssemblyFolder, Instance, Mate } from './assembly';
+import type { Assembly, AssemblyFolder, ExplodedView, Instance, Mate } from './assembly';
 import type {
   Configuration,
   ConfiguredValue,
@@ -177,7 +177,16 @@ export type AssemblyCommand =
   /** Ungroup: the members stay. */
   | { kind: 'removeAssemblyFolder'; assemblyId: Id; folderId: Id }
   /** `folderId: null` takes them out of their folder. */
-  | { kind: 'fileInAssemblyFolder'; assemblyId: Id; members: Id[]; folderId: Id | null };
+  | { kind: 'fileInAssemblyFolder'; assemblyId: Id; members: Id[]; folderId: Id | null }
+  /** All of them: one that is absent or blank is cleared. */
+  | { kind: 'setAssemblyProperties'; assemblyId: Id; properties: PartProperties }
+  /**
+   * Exploded views (ADR-117). A step names instances of this assembly itself, in a direction that
+   * is not zero (it is stored as a unit vector). `updateExplodedView` is a whole replacement.
+   */
+  | { kind: 'addExplodedView'; assemblyId: Id; view: ExplodedView }
+  | { kind: 'updateExplodedView'; assemblyId: Id; view: ExplodedView }
+  | { kind: 'removeExplodedView'; assemblyId: Id; viewId: Id };
 
 /** Fields `updateDrawing` may set; absent = unchanged. `configurationId: null` = Default. */
 export interface DrawingChanges {

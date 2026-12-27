@@ -88,6 +88,10 @@ const ASSEMBLY_COMMANDS: Record<AssemblyCommand['kind'], true> = {
   renameAssemblyFolder: true,
   removeAssemblyFolder: true,
   fileInAssemblyFolder: true,
+  setAssemblyProperties: true,
+  addExplodedView: true,
+  updateExplodedView: true,
+  removeExplodedView: true,
 };
 
 const isAssemblyCommand = (cmd: M4Command | AssemblyCommand): cmd is AssemblyCommand =>

@@ -533,7 +533,7 @@ project's parameters, so one value can drive two parts.
 ### Assemblies (preview)
 
 An assembly shows several parts together, each as often as you need it. Turn on **Preview: assemblies** in
-Settings first. This is an early version: an assembly has no drawings, mass, parts list or export yet.
+Settings first. This is an early version: an assembly has no drawings or export yet.
 
 - **New assembly** is in the list above the feature tree, below the parts. The assembly takes the place of
   the open part on screen. The same list leads back to a part.
@@ -569,7 +569,21 @@ Settings first. This is an early version: an assembly has no drawings, mass, par
   suppress, fix or delete it, or to open the part it shows.
 - **Edit a part** and its assemblies follow. When a mate loses the face or edge it was on, its row says so:
   open the mate and choose **Pick again**.
-- On the phone, the **Parts** tab opens an assembly to look at.
+- **Mass and centre of mass** are in the inspector, for the whole assembly when nothing is selected, or for the
+  components you select. A part needs a material for that. Parts without one are named, and the mass is that of
+  the others.
+- **Parts list** (T) shows what the assembly is made of: every part and sub-assembly once, with its quantity,
+  part number, description, material and mass. Press a row to mark its components in the view, or a component
+  in the view to find its row. If there are sub-assemblies, **Parts only** counts the parts inside them.
+  **Save as CSV** writes the list for a spreadsheet.
+- **Exploded view** (E) shows the components apart. Drag one, and it goes along the axis nearest to the way you
+  drag: X, Y or Z, or its own. Select several to drag them together. On a touch screen, tap first, then drag.
+  - The slider **Apart** opens and closes the view, one step after the other.
+  - Every step has a direction and a distance in the inspector. The distance takes expressions and parameters.
+  - **Delete** puts the selected components back. An assembly can have several views; the inspector lists them.
+  - It is only a view. No component moves, and mates and mass stay as they are.
+- On the phone, the **Parts** tab opens an assembly to look at. The **Assembly** tab has its components, mass,
+  parts list and exploded views.
 
 ### Bodies
 

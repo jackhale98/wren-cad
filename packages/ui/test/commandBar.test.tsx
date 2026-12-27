@@ -47,7 +47,14 @@ describe('CommandBar (grouped)', () => {
     const names = within(assembly)
       .getAllByRole('button')
       .map((b) => b.dataset.toolGroup);
-    expect(names.slice(0, 4)).toEqual(['insert', 'fasten', 'motion', 'section']);
+    expect(names.slice(0, 6)).toEqual([
+      'insert',
+      'fasten',
+      'motion',
+      'explode',
+      'partsList',
+      'section',
+    ]);
     await userEvent.click(within(assembly).getByRole('button', { name: /Fasten/ }));
     expect(onTool).toHaveBeenCalledWith('fasten');
     await userEvent.click(within(assembly).getByRole('button', { name: 'Revolute, Motion tools' }));

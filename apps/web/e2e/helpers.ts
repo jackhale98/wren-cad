@@ -164,6 +164,8 @@ export interface AppHooks {
     bounds: { min: Vec3; max: Vec3 } | null;
     /** By component. */
     frames: Record<string, Frame>;
+    /** Where each part is drawn, by path: elsewhere in an exploded view. */
+    shown: Record<string, Vec3>;
     mates: { id: string; state: string; reason?: string }[];
     shapes: { partId: string; state: string }[];
   } | null;

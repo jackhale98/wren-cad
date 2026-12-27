@@ -6,12 +6,14 @@ import {
   Box,
   CircleDot,
   Crosshair,
+  Expand,
   FlipHorizontal2,
   Grid2x2,
   Grid3x3,
   Hammer,
   Layers,
   Link2,
+  ListOrdered,
   MoveDiagonal,
   MoveVertical,
   PackagePlus,
@@ -64,8 +66,10 @@ export type ToolId =
   | 'section'
   | AssemblyToolId;
 
-/** Tools of an open assembly (M6 6.3, 6.4); a mate's tool has the name of its type. */
-export type AssemblyToolId = 'insert' | MateType;
+/** Tools of an open assembly (M6 6.3 to 6.5); a mate's tool has the name of its type. */
+export type AssemblyToolId = 'insert' | MateType | AssemblyViewToolId;
+/** They show the assembly and need no right to change it. */
+export type AssemblyViewToolId = 'explode' | 'partsList';
 
 export interface ToolDef {
   id: ToolId;
@@ -194,6 +198,8 @@ export const mateTools: readonly (ToolDef & { id: MateType })[] = [
 export const assemblyTools: readonly ToolDef[] = [
   { id: 'insert', label: 'Insert', shortcut: 'I', Icon: PackagePlus },
   ...mateTools,
+  { id: 'explode', label: 'Explode', shortcut: 'E', Icon: Expand },
+  { id: 'partsList', label: 'Parts list', shortcut: 'T', Icon: ListOrdered },
   section,
 ];
 
@@ -213,7 +219,7 @@ const assemblyGroups: readonly ToolGroupDef[] = [
     Icon: RevoluteIcon,
     tools: mateTools.slice(1).map((t) => t.id),
   },
-  single(section),
+  ...assemblyTools.slice(-3).map(single),
 ];
 
 /** What is open decides which tools the bar and the palette show. */

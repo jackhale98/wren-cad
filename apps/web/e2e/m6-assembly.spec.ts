@@ -32,10 +32,10 @@ const at = async (page: Page, name: string) => {
 };
 
 /** The project with both parts, assemblies switched on in Settings. */
-async function start(page: Page) {
+async function start(page: Page, doc = assemblyPartsDoc()) {
   await page.addInitScript(() => localStorage.setItem('wren.previewAssemblies', '1'));
   await boot(page);
-  await app(page).load(assemblyPartsDoc());
+  await app(page).load(doc);
   await app(page).idle();
   const close = page.getByRole('button', { name: 'Close welcome' });
   if (await close.isVisible()) await close.click();
@@ -290,4 +290,114 @@ test('is there again after a reload, shown from the stored shapes', async ({ pag
   await pressMod(page, 'z');
   await expect(row(page, 'Fasten 1')).toBeVisible();
   expect(await at(page, 'Pin 1')).toEqual(where);
+});
+
+test('an exploded view: dragged apart, opened and closed, and nothing has moved', async ({
+  page,
+}) => {
+  await start(page);
+  await insertBoth(page);
+  const a = app(page);
+  await fasten(page);
+  await page.keyboard.press('Escape');
+  const home = await at(page, 'Pin 1');
+  const mates = (await a.assembly())?.mates;
+  const shown = async () => {
+    const { instances, open } = await assembly(page);
+    return open.shown[instances.find((i) => i.name === 'Pin 1')?.id ?? ''] ?? [];
+  };
+
+  await tool(page, 'explode');
+  await expect(page.getByText('Drag a component out of its place').first()).toBeVisible();
+  await cameraStill(page);
+  const from = await onPin(page);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 4, from.y - 90, { steps: 8 });
+  await expect(page.getByText(/^Pin 1: \d+(\.\d)? mm along Z$/)).toBeVisible();
+  await page.mouse.up();
+  const [x, y, z = 0] = await shown();
+  expect([x, y].map((v) => Math.round((v ?? 0) * 1e4) / 1e4)).toEqual([20, 20]);
+  expect(z).toBeGreaterThan((home?.[2] ?? 0) + 10);
+  // It went as far as the pointer did, and only in this view.
+  const there = await toPage(page, [20, 15, z + 25]);
+  expect(Math.abs(there.y - from.y + 90)).toBeLessThan(4);
+  expect(await at(page, 'Pin 1')).toEqual(home);
+  expect((await a.assembly())?.mates).toEqual(mates);
+
+  // A value of its own, in any unit; the slider goes between together and apart.
+  const explode = page.getByTestId('explode-panel');
+  const distance = explode.getByLabel('Distance of Pin 1', { exact: true });
+  await distance.fill('4 cm');
+  await distance.press('Enter');
+  await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 40, 6);
+  const slider = explode.getByRole('slider', { name: 'Apart' });
+  await slider.fill('0.5');
+  await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 20, 6);
+  await explode.getByTestId('explode-done').click();
+  await expect(explode).toBeHidden();
+  expect((await shown())[2]).toBeCloseTo(home?.[2] ?? 0, 6);
+
+  // It is there again from the overview, also after a reload.
+  await a.flushSave();
+  await expect.poll(async () => (await a.library()).length).toBeGreaterThan(0);
+  await page.reload();
+  await page.waitForFunction(() => '__wrenApp' in window && '__wren' in window);
+  await expect(page.getByTestId('part-switcher')).toContainText('Plate');
+  await a.idle();
+  await page.getByTestId('part-switcher').click();
+  await page
+    .getByTestId('part-list')
+    .getByRole('button', { name: 'Assembly 1', exact: true })
+    .click();
+  await a.idle();
+  await page.getByRole('button', { name: 'Exploded 1' }).click();
+  await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 40, 6);
+});
+
+test('the parts list: counted, weighed, found in the view, and saved as CSV', async ({ page }) => {
+  const doc = assemblyPartsDoc();
+  const steel = { name: 'Steel', density: '7.85 g/cm^3' };
+  await start(page, {
+    ...doc,
+    parts: doc.parts.map((p) =>
+      p.id === PIN ? { ...p, material: steel, properties: { partNumber: 'P-5' } } : p,
+    ),
+  });
+  await insertBoth(page);
+  await tool(page, 'insert');
+  await page.getByTestId('insert-panel').getByRole('button', { name: 'Pin' }).click();
+  await app(page).idle();
+  await page.getByTestId('insert-done').click();
+
+  await tool(page, 'partsList');
+  const list = page.getByTestId('parts-list');
+  const [plate, pin] = [list.locator('[data-item="1"]'), list.locator('[data-item="2"]')];
+  await expect(plate).toContainText('Plate');
+  await expect(pin).toContainText('P-5 · Steel');
+  await expect(pin).toContainText(/×\s*2/);
+  await expect(pin).toContainText('36.9923 g'); // 2 × π·5²·30 mm³ of steel
+  await expect(list.getByTestId('mass-missing')).toContainText('Plate');
+
+  // A component in the view finds its row.
+  await cameraStill(page);
+  const on = await onPin(page);
+  await page.mouse.click(on.x, on.y);
+  await expect(pin).toHaveAttribute('aria-pressed', 'true');
+
+  const saved = page.waitForEvent('download');
+  await list.getByRole('button', { name: 'Save as CSV' }).click();
+  const file = await saved;
+  expect(file.suggestedFilename()).toBe('Assembly 1 parts list.csv');
+  const stream = await file.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const c of stream) chunks.push(c as Buffer);
+  const lines = Buffer.concat(chunks).toString('utf8').split('\r\n');
+  expect(lines[1]).toMatch(/^1,1,/);
+  expect(lines[2]).toMatch(/^2,2,P-5,Pin,.*Steel/);
+
+  await page.keyboard.press('Escape');
+  await expect(pin).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
 });

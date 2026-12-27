@@ -5,12 +5,25 @@
  * another version of its part is never shown.
  */
 
-import type { ConnectorGeometry, Id, MeshBuffers, Vec3, WrenDoc } from '@wren-cad/contracts';
+import type {
+  ConnectorGeometry,
+  Id,
+  MeshBuffers,
+  RegenResult,
+  Vec3,
+  WrenDoc,
+} from '@wren-cad/contracts';
 import { connectorAt } from '@wren-cad/contracts';
-import { type PartGeometry, resolveConfiguration } from '@wren-cad/document';
+import {
+  type PartGeometry,
+  resolveConfiguration,
+  scopeOf,
+  tryResolveDensity,
+} from '@wren-cad/document';
 import { slotOf } from '../app/config-model';
 import type { Workbench } from '../app/workbench';
-import { type PartRecord, partKey, recordOf } from '../doc/part-record';
+import { isWeighed, type PartRecord, partKey, recordOf } from '../doc/part-record';
+import type { ModelingPort } from '../model/modeling';
 
 export interface PartUse {
   partId: Id;
@@ -27,6 +40,8 @@ export interface PartShape extends PartUse {
   state: ShapeState;
   /** Known before `ready` when only the mate geometry is missing. */
   record: PartRecord | null;
+  /** Its masses are in the record, or cannot be had: they are not asked for (again). */
+  weighed?: true;
   /** Why it `failed`, for the user. */
   message?: string;
 }
@@ -77,6 +92,12 @@ export class AssemblyShapes {
   /** Nothing is being read or built. */
   get settled(): boolean {
     return this.all().every((s) => s.state === 'ready' || s.state === 'failed');
+  }
+
+  /** The mass of a shape that is there is still to come. */
+  lacksMass(u: PartUse): boolean {
+    const s = this.get(u);
+    return s?.state === 'ready' && s.record !== null && !s.weighed && !isWeighed(s.record);
   }
 
   /** What the mates read; undefined until it is known. */
@@ -176,13 +197,18 @@ export class AssemblyShapes {
     this.building = true;
     try {
       for (;;) {
-        const next = this.all().find((s) => s.state === 'building');
+        // The masses come last, when all is on screen (`load` comes back here).
+        const next =
+          this.all().find((s) => s.state === 'building') ??
+          (this.settled ? this.all().find((s) => this.lacksMass(s)) : undefined);
         if (!next || this.disposed) return;
+        const shown = next.state === 'ready';
         const failed = await this.buildOne(next).catch((e: unknown) => String(e));
         if (!this.current(next)) continue;
         if (failed !== null) console.warn('A part of the assembly could not be built:', failed);
-        next.state = failed === null ? 'ready' : 'failed';
-        if (failed !== null) next.message = failed;
+        next.weighed = true;
+        if (!shown) next.state = failed === null ? 'ready' : 'failed';
+        if (!shown && failed !== null) next.message = failed;
         this.onChange();
       }
     } finally {
@@ -190,7 +216,10 @@ export class AssemblyShapes {
     }
   }
 
-  /** Null when it worked, else why not. */
+  /**
+   * Builds a part, shows it, and weighs it while the engine still has it; one that is `ready` is
+   * built again for its mass only. Null when it worked, else why not.
+   */
   private async buildOne(s: PartShape): Promise<string | null> {
     const { wb } = this;
     wb.ensureKernel();
@@ -218,6 +247,11 @@ export class AssemblyShapes {
         ...(slot ? { slot } : {}),
         ...(files.length > 0 ? { attachments: Object.fromEntries(files) } : {}),
       });
+      if (!this.current(s)) return null;
+      if (s.state === 'ready') {
+        await this.weigh(port, shown, s, result);
+        return null;
+      }
       const read = await port.connectors?.(partId, slot);
       if (read && !read.ok) return read.error.message;
       if (read && read.value.revision !== result.revision) return 'It was rebuilt meanwhile';
@@ -232,14 +266,47 @@ export class AssemblyShapes {
         const mass = before?.bodies.find((x) => x.id === b.id)?.massProperties;
         if (mass) b.massProperties = mass;
       }
+      if (before?.weighed) record.weighed = true;
       record.connectors = read?.value.bodies ?? [];
       s.record = record;
+      s.state = 'ready';
       wb.records.add(doc, partId, configurationId, record);
+      this.onChange();
+      if (this.lacksMass(s)) await this.weigh(port, shown, s, result);
       return null;
     } finally {
       if (own) wb.partBuilt(partId);
       else void port.closePart(partId, slot).catch(() => undefined);
     }
+  }
+
+  /**
+   * Adds the masses to the record that is there: another one would be drawn again. It never fails:
+   * what has no mass is said where the mass is shown, and is asked for again another time.
+   */
+  private async weigh(
+    port: Pick<ModelingPort, 'massProperties'>,
+    shown: WrenDoc,
+    s: PartShape,
+    result: RegenResult,
+  ): Promise<void> {
+    const { record } = s;
+    if (!record || !port.massProperties) return;
+    const material = shown.parts.find((p) => p.id === s.partId)?.material;
+    const density = material && tryResolveDensity(material, undefined, scopeOf(shown));
+    let answered = true;
+    for (const b of result.bodies) {
+      const to = record.bodies.find((x) => x.id === b.id);
+      if (!to || to.massProperties) continue;
+      const r = await port
+        .massProperties(b.shape, density?.ok ? density.value : undefined)
+        .catch(() => null);
+      if (r?.ok) to.massProperties = r.value;
+      answered &&= r !== null;
+      if (!this.current(s)) return;
+    }
+    if (answered) record.weighed = true;
+    this.wb.records.add(this.wb.doc, s.partId, s.configurationId, record);
   }
 }
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Assemblies: mass, parts list and exploded views** (preview, ADR-117).
+  - **Mass and centre of mass** of the assembly, or of the components you select. Parts without a material are named, and the total is of the others.
+  - **Parts list** (T): what the assembly is made of, with quantity, part number, material and mass. Press a row to see its components in the view, or a component to find its row. **Parts only** counts through sub-assemblies. **Save as CSV** writes it for a spreadsheet.
+  - **Exploded views** (E): drag a component out along an axis. A slider opens and closes the view step by step, and distances take expressions. Nothing in the assembly moves: it is only a view.
+  - **On the phone** the Assembly tab now shows all of this, and what is selected.
+- **Phone: the tabs of the bottom bar are as wide as their labels need** (owner report). "Assembly" used to fill its button from edge to edge.
 - **Assemblies: all six mates** (preview, ADR-115). Beside **Fasten** there are **Revolute** (R), **Slider** (S), **Cylindrical** (C), **Planar** (P) and **Ball** (B), each with two picks.
   - **Dragging moves a component the way its mates allow**, and what hangs together moves together. It stays under the pointer from any direction you look.
   - **What can still move is shown**: in words for a component, as degrees of freedom for the assembly, and with a mark in the tree.

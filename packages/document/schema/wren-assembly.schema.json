@@ -843,6 +843,7 @@
     },
     "ExplodedView": {
       "additionalProperties": false,
+      "description": "Where components are drawn apart (ADR-117). It moves nothing: the placements, mates and masses are those of the assembly. A component is moved by the sum of its steps.",
       "properties": {
         "id": {
           "$ref": "#/definitions/Id"
@@ -851,7 +852,7 @@
           "type": "string"
         },
         "steps": {
-          "description": "Applied in order.",
+          "description": "The order they happen in while the view opens.",
           "items": {
             "$ref": "#/definitions/ExplodeStep"
           },

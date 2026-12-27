@@ -11,7 +11,6 @@ import {
   type MeasurePanelProps,
   type MeasureUnits,
   type PartsPanelProps,
-  type Rect,
   type SectionPanelProps,
   tools as shellTools,
   type TutorialProps,

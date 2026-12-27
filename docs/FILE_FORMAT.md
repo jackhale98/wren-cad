@@ -453,6 +453,9 @@ holds them together with mates. It stores placements and references, never geome
   mates leave free is only in its `placement`.
 - **Folders** group instances or mates (`of`) in the tree. Members name their folder
   (`folderId`); a `folderId` of no folder, or of one for the other kind, is dropped on load.
+- **Exploded views** move the picture, never a `placement`. Each step moves its `instances` by `distance`
+  (a length expression) along `direction` (a unit vector in the assembly's coordinates); the moves of an
+  instance add up. A reader that shows a view part-way open **should** run the steps one after the other.
 - **What fails a load:** wrong types, ids used twice, a placement that is not rigid, a mate side
   that names geometry without a path, an `activeConfigurationId` that does not exist (§8).
 - **What does not:** an instance of a part, assembly or configuration that is gone, a path that leads

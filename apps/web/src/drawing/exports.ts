@@ -8,6 +8,7 @@
  */
 
 import type { DrawingExportFormat } from '@wren-cad/ui/drawing';
+import { downloadFile } from '../app/download';
 import type { DrawingController } from './controller';
 
 export interface ExportedFile {
@@ -99,22 +100,6 @@ async function zipped(base: string, what: string, files: ExportedFile[]): Promis
   if (files.length < 2) return files;
   const { zipFiles } = await import('@wren-cad/drawing/zip');
   return [{ name: `${base}-${what}.zip`, mime: 'application/zip', bytes: zipFiles(files) }];
-}
-
-/** A plain download (several files in a row cannot each open a save dialog). */
-export function downloadFile(f: ExportedFile): void {
-  const url = URL.createObjectURL(new Blob([f.bytes as unknown as BlobPart], { type: f.mime }));
-  try {
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = f.name;
-    a.style.display = 'none';
-    document.body.append(a);
-    a.click();
-    a.remove();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 10_000);
-  }
 }
 
 /** Export and download; reports through the route's toast. */

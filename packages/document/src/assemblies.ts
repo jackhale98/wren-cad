@@ -148,7 +148,7 @@ function checkConfiguration(c: Checker, v: unknown, at: string): void {
   if (v.properties !== undefined) checkProperties(c, v.properties, `${at}.properties`);
 }
 
-function checkExplodedView(c: Checker, v: unknown, at: string): void {
+export function checkExplodedView(c: Checker, v: unknown, at: string): void {
   if (!c.obj(v, at)) return;
   c.id(v.id, `${at}.id`);
   c.str(v.name, `${at}.name`);
@@ -340,6 +340,8 @@ export const nextInstanceName = (a: Pick<Assembly, 'instances'>, base: string): 
   numbered(base, a.instances);
 export const nextMateName = (a: Pick<Assembly, 'mates'>, type: MateType): string =>
   numbered(`${type[0]?.toUpperCase()}${type.slice(1)}`, a.mates);
+export const nextExplodedViewName = (a: Pick<Assembly, 'explodedViews'>): string =>
+  numbered('Exploded', a.explodedViews ?? []);
 
 /** The part or assembly an instance is a copy of, if it is in the project. */
 export function instanceSource(

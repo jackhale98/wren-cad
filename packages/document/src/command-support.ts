@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Shared pieces of the annotation and drawing command compilers. */
 
-import type { Drawing, Id, JsonPatchOp, Part, WrenDoc } from '@wren-cad/contracts';
+import type { Drawing, Id, JsonPatchOp, Part, PartProperties, WrenDoc } from '@wren-cad/contracts';
 import { Checker } from './check';
 import { diff } from './patch';
 
@@ -139,3 +139,39 @@ export class SortedSet<T extends { id: string }> {
 
 export const plural = (n: number, one: string, many: string): string =>
   `${n} ${n === 1 ? one : many}`;
+
+const PROPERTY_KEYS = ['partNumber', 'description'] as const;
+export const isPropertyKey = (k: string): k is keyof PartProperties =>
+  (PROPERTY_KEYS as readonly string[]).includes(k);
+export const propertyLabel = (key: string): string => (key === 'partNumber' ? 'part number' : key);
+
+/** Sets all properties of a part or an assembly at `base`; blank ones are cleared. */
+export function compileProperties(
+  base: string,
+  of: 'part' | 'assembly',
+  old: PartProperties | undefined,
+  properties: unknown,
+): Compiled {
+  if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+    return err('The properties must be an object');
+  }
+  const next: PartProperties = {};
+  for (const [k, v] of Object.entries(properties)) {
+    if (v === undefined) continue;
+    if (!isPropertyKey(k))
+      return err(`‘${k}’ is not ${of === 'part' ? 'a part' : 'an assembly'} property`);
+    if (typeof v !== 'string') return err(`The ${propertyLabel(k)} must be text`);
+    if (v.trim() !== '') next[k] = v;
+  }
+  const changed = PROPERTY_KEYS.filter((k) => old?.[k] !== next[k]);
+  const label =
+    changed.length === 1 ? `Set ${propertyLabel(changed[0] ?? '')}` : `Set ${of} properties`;
+  const path = `${base}/properties`;
+  if (changed.length === 0) return { ok: true, label, ops: [] };
+  if (Object.keys(next).length === 0) return { ok: true, label, ops: [{ op: 'remove', path }] };
+  return {
+    ok: true,
+    label,
+    ops: [{ op: old === undefined ? 'add' : 'replace', path, value: next }],
+  };
+}

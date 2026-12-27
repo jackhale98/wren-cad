@@ -1,5 +1,6 @@
 import { devices, expect, type Page, test } from '@playwright/test';
-import { app, boot, cameraStill, panel, toPage, touch } from './helpers';
+import type { Vec3 } from '@wren-cad/contracts';
+import { app, boot, cameraStill, panel, tool, toPage, touch } from './helpers';
 import { INSTANCE, pistonDoc, STAND, standDoc } from './support/assembly-parts';
 
 /**
@@ -57,6 +58,33 @@ test.describe('tablet', () => {
     expect(Math.hypot(to.x - from.x + 40, to.y - from.y - 30)).toBeLessThan(4);
   });
 
+  test('a finger takes the pin out of its hole in an exploded view', async ({ page }) => {
+    test.slow();
+    await start(page, pistonDoc());
+    const a = app(page);
+    await page.getByTestId('part-switcher').tap();
+    await page.getByTestId('part-list').getByRole('button', { name: 'Stand', exact: true }).tap();
+    await a.idle();
+    await tool(page, 'explode', 'tap');
+    await expect(page.getByText('Tap a component, then drag it out').first()).toBeVisible();
+    await cameraStill(page);
+    const t = await touch(page);
+    await t.tap([await toPage(page, [20, 20, 30])]);
+    await expect.poll(async () => (await a.assembly())?.selected).toEqual([INSTANCE.pin]);
+    await cameraStill(page);
+    const from = await toPage(page, [20, 20, 30]);
+    await t.drag(from, { x: from.x + 3, y: from.y - 80 });
+    const up = async () => (await a.assembly())?.shown[INSTANCE.pin]?.[2] ?? 0;
+    await expect.poll(up).toBeGreaterThan(5);
+    const to = await toPage(page, [20, 20, 30 + (await up())]);
+    expect(Math.abs(to.y - from.y + 80)).toBeLessThan(4); // still under the finger
+    expect(await origin(page, INSTANCE.pin)).toEqual([20, 20, 0]);
+    const doc = await a.doc();
+    expect(doc.assemblies[0]?.explodedViews?.[0]?.steps).toMatchObject([
+      { instances: [INSTANCE.pin], direction: [0, 0, 1] },
+    ]);
+  });
+
   test('a finger slides the pin in its hole, and the mate stays met', async ({ page }) => {
     test.slow();
     await start(page, pistonDoc());
@@ -108,5 +136,37 @@ test.describe('phone', () => {
     // Review only: no tool of an assembly, and a drag on the selected component turns the view.
     await expect(page.locator('[data-tool="fasten"]')).toHaveCount(0);
     expect((await a.doc()).assemblies).toEqual([STAND]);
+  });
+
+  test('shows the parts list and an exploded view, and changes neither', async ({ page }) => {
+    const view = {
+      id: 'VIEW',
+      name: 'Pin out',
+      steps: [
+        { id: 'STEP', instances: [INSTANCE.pin], direction: [0, 0, 1] as Vec3, distance: '30 mm' },
+      ],
+    };
+    const assemblies = pistonDoc().assemblies.map((x) => ({ ...x, explodedViews: [view] }));
+    await start(page, { ...pistonDoc(), assemblies });
+    const a = app(page);
+    const tab = (name: string) =>
+      page.getByRole('group', { name: 'Viewer tools' }).getByRole('button', { name });
+    await tab('Parts').tap();
+    await page.getByRole('button', { name: 'Stand, assembly' }).tap();
+    await a.idle();
+    await tab('Assembly').tap();
+    await page.getByRole('button', { name: 'Show parts list' }).tap();
+    const list = page.getByTestId('parts-list');
+    await expect(list.locator('[data-item]')).toHaveCount(2);
+    await list.getByTestId('parts-list-done').tap();
+    await expect(page.getByTestId('assembly-tree')).toBeAttached();
+    await page.getByRole('button', { name: 'Pin out' }).tap();
+    const up = async () => (await a.assembly())?.shown[INSTANCE.pin]?.[2] ?? 0;
+    await expect.poll(up).toBeCloseTo(30, 6);
+    const panel = page.getByTestId('explode-panel');
+    await expect(panel.getByRole('combobox')).toHaveCount(0);
+    await panel.getByRole('slider', { name: 'Apart' }).fill('0');
+    await expect.poll(up).toBeCloseTo(0, 6);
+    expect((await a.doc()).assemblies).toEqual(assemblies);
   });
 });
