@@ -1,5 +1,6 @@
 import { type Browser, devices, expect, type Page, test } from '@playwright/test';
 import { app, boot } from './helpers';
+import { standDoc } from './support/assembly-parts';
 
 /**
  * Chrome at the sizes where it runs out of room: a small laptop with both panels docked, and
@@ -163,3 +164,38 @@ test('a 320 px phone: the welcome card fits between the top bar and the sheet', 
   await expect(page.getByRole('link', { name: /licence/ })).toBeInViewport();
   await page.context().close();
 });
+
+// Owner report 2026-12-27: "Assembly" filled its tab from edge to edge.
+for (const [width, least] of [
+  [390, 6],
+  [360, 4],
+  [320, 2.5],
+] as const)
+  test(`phone review, ${width} px: the label of a tab has room on both sides`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ ...phone, viewport: { width, height: 700 } });
+    const page = await context.newPage();
+    await page.addInitScript(() => localStorage.setItem('wren.previewAssemblies', '1'));
+    await boot(page);
+    await app(page).load(standDoc());
+    await app(page).idle();
+    const bar = page.getByRole('group', { name: 'Viewer tools' });
+    await bar.getByRole('button', { name: 'Parts' }).tap();
+    await page.getByRole('button', { name: 'Stand, assembly' }).tap();
+    await expect(bar.getByRole('button', { name: 'Assembly' })).toBeVisible();
+    const tight = await bar.evaluate(
+      (el, px) =>
+        [...el.querySelectorAll('button')].flatMap((b) => {
+          const text = document.createRange();
+          text.selectNodeContents(b.lastChild as Node);
+          const [t, o] = [text.getBoundingClientRect(), b.getBoundingClientRect()];
+          const room = Math.min(t.left - o.left, o.right - t.right);
+          const onScreen = o.left >= 0 && o.right <= innerWidth;
+          return room >= px && onScreen ? [] : [`${b.innerText}: ${room.toFixed(1)}`];
+        }),
+      least,
+    );
+    expect(tight).toEqual([]);
+    await context.close();
+  });

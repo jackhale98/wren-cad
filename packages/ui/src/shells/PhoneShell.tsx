@@ -170,7 +170,8 @@ export function PhoneShell(props: ShellProps) {
                   props.onSheetHeight?.(px);
                 }}
                 header={
-                  <fieldset className="m-0 grid min-w-0 shrink-0 grid-cols-7 gap-1 border-0 px-2 pt-0 pb-1">
+                  // As wide as their labels need: seven equal ones leave no room around the longest.
+                  <fieldset className="m-0 flex min-w-0 shrink-0 border-0 px-1.5 pt-0 pb-1 max-[359px]:tracking-tighter">
                     <legend className="sr-only">Viewer tools</legend>
                     {sheetTabs.map(({ id, label: tabLabel, Icon }) => {
                       const on = tab === id && open;
@@ -187,7 +188,7 @@ export function PhoneShell(props: ShellProps) {
                             if (!open) setSnap('half');
                           }}
                           className={cn(
-                            'flex h-14 flex-col items-center justify-center gap-1 rounded-control text-2xs font-medium transition-colors duration-fast',
+                            'flex h-14 min-w-10 flex-auto flex-col items-center justify-center gap-1 rounded-control text-2xs font-medium transition-colors duration-fast',
                             on
                               ? 'bg-accent-soft text-accent-text'
                               : 'text-fg-muted active:bg-surface-2',
@@ -205,7 +206,7 @@ export function PhoneShell(props: ShellProps) {
                       data-testid="sheet-more"
                       aria-label="More commands"
                       onClick={openPalette}
-                      className="flex h-14 flex-col items-center justify-center gap-1 rounded-control text-2xs font-medium text-fg-muted transition-colors duration-fast active:bg-surface-2"
+                      className="flex h-14 min-w-10 flex-auto flex-col items-center justify-center gap-1 rounded-control text-2xs font-medium text-fg-muted transition-colors duration-fast active:bg-surface-2"
                     >
                       <MoreHorizontal className="size-[22px]" strokeWidth={1.6} />
                       More
