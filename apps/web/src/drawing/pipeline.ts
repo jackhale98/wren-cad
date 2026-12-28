@@ -187,7 +187,10 @@ export async function runPipeline(
 ): Promise<PipelineResult> {
   const drawing = wbDoc.drawings.find((d) => d.id === drawingId);
   if (!drawing) return { kind: 'missing', message: 'This drawing no longer exists' };
-  const part = wbDoc.parts.find((p) => p.id === drawing.subject.partId);
+  const { subject } = drawing;
+  if (subject.kind === 'assembly')
+    return { kind: 'missing', message: 'Drawings of assemblies cannot be shown yet' };
+  const part = wbDoc.parts.find((p) => p.id === subject.partId);
   if (!part) return { kind: 'missing', message: 'The part this drawing shows no longer exists' };
 
   const mainId = drawing.configurationId ?? null;

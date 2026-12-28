@@ -10,11 +10,13 @@
 
 import type {
   AnnotationPlacement,
+  Balloon,
   Drawing,
   DrawingView,
   Id,
   Markup,
   Part,
+  PartsListColumn,
   SheetNote,
   TitleBlockSlot,
   Vec2,
@@ -22,6 +24,7 @@ import type {
 } from '@wren-cad/contracts';
 import { GPS_STANDARDS, gpsFamily, REF_POINTS, SURFACE_FINISH_STANDARDS } from './annotations';
 import { Checker, isObj, isSortedById, type Obj, sortedById } from './check';
+import { subjectPart } from './command-support';
 
 // ---------------------------------------------------------------------------------------------
 // Enumerations
@@ -83,6 +86,17 @@ const ISO_CORNERS = ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] as cons
 const SIDES = ['top', 'bottom', 'left', 'right'] as const;
 const VIEW_KINDS = ['base', 'projected', 'iso', 'section', 'detail'] as const;
 const PART_COLUMNS = ['partNumber', 'description', 'material', 'mass', 'configuration'] as const;
+export const PARTS_LIST_COLUMNS = [
+  'item',
+  'quantity',
+  'partNumber',
+  'name',
+  'configuration',
+  'description',
+  'material',
+  'massEach',
+  'mass',
+] as const satisfies readonly PartsListColumn[];
 const PROJECTIONS = ['first', 'third'] as const;
 
 /** Layout kinds each view kind allows. */
@@ -234,6 +248,7 @@ export function checkView(c: Checker, v: unknown, at: string): void {
         c.vec3(o.y, `${at}.orientation.y`);
       }
       if (v.rotation !== undefined) c.str(v.rotation, `${at}.rotation`);
+      if (v.explodedViewId !== undefined) c.nonEmpty(v.explodedViewId, `${at}.explodedViewId`);
       break;
     }
     case 'projected':
@@ -241,6 +256,9 @@ export function checkView(c: Checker, v: unknown, at: string): void {
       break;
     case 'iso':
       c.oneOf(v.corner, `${at}.corner`, ISO_CORNERS);
+      if (v.explodedViewId !== undefined && v.explodedViewId !== null) {
+        c.nonEmpty(v.explodedViewId, `${at}.explodedViewId`);
+      }
       break;
     case 'section':
       c.nonEmpty(v.letter, `${at}.letter`);
@@ -348,8 +366,16 @@ export function checkTable(c: Checker, t: unknown, at: string): void {
   c.nonEmpty(t.sheetId, `${at}.sheetId`);
   c.vec2(t.position, `${at}.position`);
   c.oneOf(t.anchor, `${at}.anchor`, ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] as const);
-  if (!c.oneOf(t.kind, `${at}.kind`, ['partProperties', 'holeTable'] as const)) return;
-  if (t.kind === 'partProperties') {
+  if (!c.oneOf(t.kind, `${at}.kind`, ['partProperties', 'holeTable', 'partsList'] as const)) return;
+  if (t.kind === 'partsList') {
+    if (c.arr(t.columns, `${at}.columns`)) {
+      if (t.columns.length === 0) c.err(`${at}.columns needs at least one column`);
+      t.columns.forEach((k, i) => {
+        c.oneOf(k, `${at}.columns[${i}]`, PARTS_LIST_COLUMNS);
+      });
+    }
+    if (t.massUnit !== undefined) c.oneOf(t.massUnit, `${at}.massUnit`, ['g', 'kg'] as const);
+  } else if (t.kind === 'partProperties') {
     if (c.arr(t.columns, `${at}.columns`)) {
       t.columns.forEach((k, i) => {
         c.oneOf(k, `${at}.columns[${i}]`, PART_COLUMNS);
@@ -414,8 +440,10 @@ export function checkDrawing(c: Checker, d: unknown, at: string): void {
   c.id(d.id, `${at}.id`);
   c.str(d.name, `${at}.name`);
   if (c.obj(d.subject, `${at}.subject`)) {
-    if (d.subject.kind !== 'part') c.err(`${at}.subject.kind must be ‘part’`);
-    c.nonEmpty(d.subject.partId, `${at}.subject.partId`);
+    if (c.oneOf(d.subject.kind, `${at}.subject.kind`, ['part', 'assembly'] as const)) {
+      const key = d.subject.kind === 'part' ? 'partId' : 'assemblyId';
+      c.nonEmpty(d.subject[key], `${at}.subject.${key}`);
+    }
   }
   if (d.configurationId !== undefined) c.nonEmpty(d.configurationId, `${at}.configurationId`);
   checkStandard(c, d.standard, `${at}.standard`);
@@ -456,6 +484,10 @@ export function checkDrawing(c: Checker, d: unknown, at: string): void {
   each('centerMarks', checkCenterMark);
   each('tables', checkTable);
   each('notes', checkNote);
+  each('balloons', checkBalloon, true);
+  if (d.partsList !== undefined && c.obj(d.partsList, `${at}.partsList`)) {
+    c.oneOf(d.partsList.level, `${at}.partsList.level`, ['top', 'parts'] as const);
+  }
   each('markup', checkMarkup, true);
 }
 
@@ -486,6 +518,19 @@ export function checkCenterMark(c: Checker, m: unknown, at: string): void {
         c.err(`${at}.refs[${i}] must be an entity reference`);
     });
   }
+}
+
+export function checkBalloon(c: Checker, b: unknown, at: string): void {
+  if (!c.obj(b, at)) return;
+  c.id(b.id, `${at}.id`);
+  c.nonEmpty(b.viewId, `${at}.viewId`);
+  if (c.arr(b.path, `${at}.path`)) {
+    if (b.path.length === 0) c.err(`${at}.path needs at least one component`);
+    b.path.forEach((id, i) => {
+      c.nonEmpty(id, `${at}.path[${i}]`);
+    });
+  }
+  c.vec2(b.offset, `${at}.offset`);
 }
 
 export function checkNote(c: Checker, n: unknown, at: string): void {
@@ -566,6 +611,8 @@ export function roundPlacement(p: AnnotationPlacement): AnnotationPlacement {
   return out;
 }
 
+export const roundBalloon = (b: Balloon): Balloon => ({ ...b, offset: rv(b.offset) });
+
 export function roundTable<T extends { position: Vec2 }>(t: T): T {
   return { ...t, position: rv(t.position) };
 }
@@ -599,6 +646,7 @@ export function roundDrawing(d: Drawing): Drawing {
     tables: d.tables.map(roundTable),
     notes: d.notes.map(roundNote),
   };
+  if (d.balloons) out.balloons = d.balloons.map(roundBalloon);
   if (d.markup) out.markup = d.markup.map(roundMarkup);
   return out;
 }
@@ -614,11 +662,17 @@ export interface DrawingNote {
     | 'viewMovedToFirstSheet'
     | 'itemMovedToFirstSheet'
     | 'centerMarkDropped'
+    | 'balloonDropped'
+    | 'duplicateBalloonDropped'
     | 'tableDropped'
     | 'markupAnchorCleared';
   drawingId: Id;
   message: string;
 }
+
+/** A component has one balloon in a view. */
+export const balloonKey = (b: Pick<Balloon, 'viewId' | 'path'>): string =>
+  [b.viewId, ...b.path].join('\u0000');
 
 /**
  * Puts one drawing in canonical form and repairs dangling references, deterministically (the same
@@ -628,7 +682,8 @@ export interface DrawingNote {
  *    when the subject part exists; otherwise the drawing is left intact);
  *  - two placements with the same (view, annotation): the smaller id stays;
  *  - a view, table, note or markup whose sheet is missing moves to the first sheet, layout kept;
- *  - a centre mark or hole table whose view is missing is dropped;
+ *  - a centre mark, balloon or hole table whose view is missing is dropped;
+ *  - two balloons on the same component in a view: the smaller id stays;
  *  - a markup anchor to a missing placement or view is cleared (the markup stays);
  *  - a parent that is missing or cyclic is *kept* (needs attention in the drawing package);
  *  - unordered collections are sorted by id; sheet quantities are rounded to 0.001 mm.
@@ -695,6 +750,26 @@ export function normalizeDrawing(
   const notesList = sortedById(d.notes.map((n) => sheetOf(n, 'itemMovedToFirstSheet', 'a note')));
 
   const out: Drawing = { ...d, views, placements, centerMarks, tables, notes: notesList };
+  if (d.balloons) {
+    const taken = new Set<string>();
+    out.balloons = sortedById(d.balloons).filter((b) => {
+      const key = balloonKey(b);
+      const gone = !viewIds.has(b.viewId);
+      if (!gone && !taken.has(key)) {
+        taken.add(key);
+        return true;
+      }
+      if (gone) note('balloonDropped', `Dropped a balloon in ${label} (its view is missing)`);
+      else {
+        note(
+          'duplicateBalloonDropped',
+          `Dropped a balloon in ${label} (the component already had one in the view)`,
+        );
+      }
+      return false;
+    });
+    if (out.balloons.length === 0) delete out.balloons;
+  }
   if (d.markup) {
     out.markup = sortedById(
       d.markup.map((m) => {
@@ -727,7 +802,7 @@ export function normalizeDrawings(doc: WrenDoc): { doc: WrenDoc; notes: DrawingN
   const notes: DrawingNote[] = [];
   let changed = false;
   const drawings = doc.drawings.map((d) => {
-    const part = doc.parts.find((p) => p.id === d.subject.partId);
+    const part = subjectPart(doc, d);
     const n = normalizeDrawing(d, part, notes);
     if (n !== d) changed = true;
     return n;
@@ -743,6 +818,7 @@ export function drawingIsSorted(d: Drawing): boolean {
     isSortedById(d.centerMarks) &&
     isSortedById(d.tables) &&
     isSortedById(d.notes) &&
+    (d.balloons === undefined || isSortedById(d.balloons)) &&
     (d.markup === undefined || isSortedById(d.markup))
   );
 }
@@ -751,7 +827,7 @@ export function drawingIsSorted(d: Drawing): boolean {
 // Duplicate
 // ---------------------------------------------------------------------------------------------
 
-/** Every id a drawing owns besides its own: sheets, views, placements, marks, tables, notes. */
+/** Every id a drawing owns besides its own: sheets, views, placements, marks, tables, notes, balloons. */
 export function drawingContentIds(d: Drawing): Id[] {
   return [
     ...d.sheets.map((x) => x.id),
@@ -760,12 +836,13 @@ export function drawingContentIds(d: Drawing): Id[] {
     ...d.centerMarks.map((x) => x.id),
     ...d.tables.map((x) => x.id),
     ...d.notes.map((x) => x.id),
+    ...(d.balloons ?? []).map((x) => x.id),
   ];
 }
 
 /**
  * Builds the `ids` map of `duplicateDrawing`: every sheet, view, placement, centre mark, table
- * and note id of `drawing` to a fresh id from `newId` (use `ulid`). Markup is not copied, so it
+ * note and balloon id of `drawing` to a fresh id from `newId` (use `ulid`). Markup is not copied, so it
  * has no entry. Deterministic for a deterministic `newId`. `taken` ids are never handed out.
  */
 export function planDuplicateDrawing(
@@ -825,6 +902,10 @@ export function remapDrawing(
     n.id = m(n.id);
     n.sheetId = m(n.sheetId);
   }
+  for (const b of d.balloons ?? []) {
+    b.id = m(b.id);
+    b.viewId = m(b.viewId);
+  }
   delete d.markup;
   const byId = (a: { id: string }, b: { id: string }): number =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
@@ -833,5 +914,6 @@ export function remapDrawing(
   d.centerMarks.sort(byId);
   d.tables.sort(byId);
   d.notes.sort(byId);
+  d.balloons?.sort(byId);
   return d;
 }

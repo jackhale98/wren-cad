@@ -315,6 +315,8 @@ const DRAWING_FIELD: Record<string, string> = {
   configurationId: 'configuration',
   showLabel: 'label shown',
   centerMarks: 'centre marks',
+  explodedViewId: 'exploded view',
+  partsList: 'parts list',
   centerLines: 'centre lines',
   tangentEdges: 'tangent edges',
   lineGroup: 'line group',

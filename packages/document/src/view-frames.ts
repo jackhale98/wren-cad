@@ -182,3 +182,15 @@ export function resolveViewPosition(drawing: Drawing, viewId: Id): Resolved<Vec2
   };
   return walk(viewId, 0);
 }
+
+/** The exploded view a view shows, its own or that of the view it is made from (ADR-118). */
+export function explodedViewOf(views: readonly DrawingView[], viewId: Id): Id | undefined {
+  const map = byIdMap(views);
+  let v = map.get(viewId);
+  for (let depth = 0; v && depth <= views.length; depth++) {
+    if (v.kind === 'base') return v.explodedViewId;
+    if (v.kind === 'iso' && v.explodedViewId !== undefined) return v.explodedViewId ?? undefined;
+    v = map.get(v.parentId);
+  }
+  return undefined;
+}

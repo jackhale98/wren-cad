@@ -24,6 +24,7 @@
 import type {
   Curve2,
   EdgeClass,
+  Id,
   KernelError,
   LineRole,
   ProjectedCurve,
@@ -105,16 +106,43 @@ export function decodeCurve(v: unknown): Curve2 | null {
 export type DecodedProjection = Pick<ViewProjection, 'curves' | 'sectionFaces'>;
 
 /**
- * Decodes a façade `RawProjection` (as parsed JSON). `edgeNames` and `faceNames` are the loaded
- * shape's (`ShapeForDrawing.edgeNames` / `faceNames`; empty for an unnamed shape). `section`:
- * whether the request had one (only then is `sectionFaces` present).
+ * The names of a shape by TopExp index. `edges` and `faces` are `ShapeForDrawing.edgeNames` and
+ * `faceNames` (empty: unnamed). A composed shape has those of its parts one after the other, and
+ * `components` says where each part's begin, so a curve also gets the path of its component.
+ */
+export interface ShapeNames {
+  edges: readonly string[];
+  faces: readonly string[];
+  components?: readonly { path: Id[]; firstEdge: number; firstFace: number }[];
+}
+
+/** The path of the component an edge or face index belongs to. */
+function pathAt(
+  components: ShapeNames['components'],
+  first: 'firstEdge' | 'firstFace',
+  index: number,
+): Id[] | undefined {
+  if (!components || index < 0) return undefined;
+  let lo = 0;
+  let hi = components.length;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if ((components[mid]?.[first] ?? Infinity) <= index) lo = mid;
+    else hi = mid;
+  }
+  return components[lo]?.path;
+}
+
+/**
+ * Decodes a façade `RawProjection` (as parsed JSON). `names`: the shape's. `section`: whether the
+ * request had one (only then is `sectionFaces` present).
  */
 export function decodeProjection(
   raw: unknown,
-  edgeNames: readonly string[],
-  faceNames: readonly string[],
+  names: ShapeNames,
   section: boolean,
 ): Result<DecodedProjection> {
+  const { edges: edgeNames, faces: faceNames, components } = names;
   if (!isObj(raw) || !Array.isArray(raw.curves)) {
     return internal('The drawing kernel returned a malformed projection');
   }
@@ -176,6 +204,10 @@ export function decodeProjection(
       const name = faceNames[cutFace];
       if (name !== undefined && name !== '') out.cutFace = name;
     }
+    const path =
+      pathAt(components, 'firstEdge', index) ??
+      pathAt(components, 'firstFace', face >= 0 ? face : cutFace);
+    if (path) out.path = path;
     curves.push(out);
   }
   if (!section) return { ok: true, value: { curves } };
@@ -188,6 +220,9 @@ export function decodeProjection(
     if (!isObj(f) || !Number.isInteger(f.segment) || !Array.isArray(f.loops)) {
       return internal('The drawing kernel returned a malformed section face', `face ${i}`);
     }
+    const cut = components && Number.isInteger(f.part) ? components[f.part as number] : undefined;
+    if (components && !cut)
+      return internal('The drawing kernel returned a malformed section face', `face ${i}`);
     const loops: Curve2[][] = [];
     for (const loop of f.loops as unknown[]) {
       if (!Array.isArray(loop)) {
@@ -206,7 +241,11 @@ export function decodeProjection(
     const segment = f.segment as number;
     const k = perSegment.get(segment) ?? 0;
     perSegment.set(segment, k + 1);
-    sectionFaces.push({ face: `section:${segment}#${k}`, loops });
+    sectionFaces.push({
+      face: `section:${segment}#${k}`,
+      ...(cut ? { path: cut.path } : {}),
+      loops,
+    });
   }
   return { ok: true, value: { curves, sectionFaces } };
 }

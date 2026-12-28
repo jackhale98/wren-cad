@@ -29,6 +29,7 @@ import {
   partIndex,
   plural,
   SortedSet,
+  subjectPart,
 } from './command-support';
 import { configurationPruneOps } from './configurations';
 import { checkPlacement, roundPlacement } from './drawings';
@@ -79,7 +80,7 @@ function compileAdd(
     const di = doc.drawings.findIndex((d) => d.id === cmd.place?.drawingId);
     const d = doc.drawings[di];
     if (!d) return err(`Drawing ‘${cmd.place.drawingId}’ was not found`);
-    if (d.subject.partId !== cmd.partId) return err('That drawing shows a different part');
+    if (subjectPart(doc, d)?.id !== cmd.partId) return err('That drawing shows a different part');
     const p = roundPlacement(structuredClone(cmd.place.placement));
     checkPlacement(c, p, 'placement');
     if (p.annotationId !== a.id) return err('The placement must be of the new annotation');

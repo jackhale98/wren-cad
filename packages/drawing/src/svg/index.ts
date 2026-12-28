@@ -53,6 +53,8 @@ function sourceKey(s: ItemSource | undefined): string {
       return `note:${s.noteId}`;
     case 'table':
       return `table:${s.tableId}`;
+    case 'balloon':
+      return `balloon:${s.balloonId}`;
     case 'titleBlock':
       return `titleBlock:${s.slot ?? ''}`;
     default:
@@ -67,7 +69,7 @@ function sourceKey(s: ItemSource | undefined): string {
 function hostOf(s: ItemSource | undefined): string | undefined {
   if (s?.kind === 'view') return s.on ?? s.viewId;
   if (s?.kind === 'centerMark') return s.viewId;
-  if (s?.kind === 'placement') return s.viewId;
+  if (s?.kind === 'placement' || s?.kind === 'balloon') return s.viewId;
   return undefined;
 }
 

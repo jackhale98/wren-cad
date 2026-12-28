@@ -11,9 +11,9 @@
 import type {
   AnnotationAnchor,
   CenterMark,
-  Curve2,
   Drawing,
   DrawingTable,
+  HatchStyle,
   Id,
   ProjectedCurve,
   SheetNote,
@@ -22,17 +22,12 @@ import type {
   ViewProjection,
 } from '@wren-cad/contracts';
 import { arrowhead } from '../annotation/dimension-layout';
-import type {
-  DisplayItem,
-  DisplayList,
-  ItemSource,
-  Primitive,
-  StrokeRole,
-} from '../annotation/display';
+import type { DisplayItem, DisplayList, ItemSource, StrokeRole } from '../annotation/display';
 import { flattenPrimitive } from '../annotation/flatten';
 import { add2, dist2, norm2, scale2, sub2, TAU } from '../annotation/geom';
 import { formatScale } from '../annotation/numbers';
 import { normalizeText, textWidth } from '../annotation/text';
+import type { PlacedBalloon } from '../balloon/place';
 import { projectCircle } from '../placement/anchors';
 import type { PlacedAnnotation } from '../placement/layout';
 import { generateTemplate, titleBlockGrid } from '../template';
@@ -44,13 +39,18 @@ import {
   titleBlockItems,
 } from '../template/title-block';
 import type { TemplateLayout } from '../template/types';
+import { curveToSheet } from '../view/curve';
 import { projectToView } from '../view/frame';
 import { type SolvedView, type ViewSolution, viewOutline, viewToSheet } from '../view/solve';
-import { hatchLines } from './hatch';
+import { hatchLines, hatchVariant } from './hatch';
 
 export interface TableData {
   header: string[];
   rows: string[][];
+  /** Per column; left when it says nothing. */
+  align?: ('left' | 'center' | 'right')[];
+  /** Texts longer than this are set in several lines, sheet mm. */
+  wrap?: number;
 }
 
 export interface SheetInput {
@@ -72,7 +72,13 @@ export interface SheetInput {
    * `usedConstruction` → `constructionShapes` → `constructionItems`), by view id.
    */
   construction?: ReadonlyMap<Id, readonly DisplayItem[]>;
+  /** Drawings of assemblies: the laid-out balloons. */
+  balloons?: readonly PlacedBalloon[];
+  /** Which hatching a component has (`hatchVariant`), so that parts that touch differ. */
+  hatchOf?: HatchOf;
 }
+
+export type HatchOf = (path: readonly Id[]) => number;
 
 export interface ComposedSheet {
   sheetId: Id;
@@ -93,42 +99,6 @@ export function curveRole(c: ProjectedCurve, v: SolvedView): StrokeRole | null {
     return v.display.tangentEdges === 'thin' ? 'tangent' : 'visible';
   }
   return 'visible';
-}
-
-/** A projected 2D curve (view plane, part mm) on the sheet. */
-export function curveToSheet(c: Curve2, v: SolvedView): Primitive {
-  const pt = (p: Vec2) => viewToSheet(v, p);
-  switch (c.kind) {
-    case 'line':
-      return { kind: 'line', a: pt(c.a), b: pt(c.b) };
-    case 'arc':
-      return {
-        kind: 'arc',
-        center: pt(c.center),
-        radius: c.radius * v.scale,
-        start: c.start,
-        end: c.end,
-      };
-    case 'ellipse':
-      return {
-        kind: 'ellipse',
-        center: pt(c.center),
-        major: scale2(c.major, v.scale),
-        ratio: c.ratio,
-        start: c.start,
-        end: c.end,
-      };
-    case 'bspline':
-      return {
-        kind: 'spline',
-        degree: c.degree,
-        poles: c.poles.map(pt),
-        knots: c.knots,
-        ...(c.weights ? { weights: c.weights } : {}),
-      };
-    case 'polyline':
-      return { kind: 'polyline', points: c.points.map(pt) };
-  }
 }
 
 function centerCross(center: Vec2, r: number, source: ItemSource): DisplayItem[] {
@@ -188,6 +158,7 @@ export function viewItems(
   v: SolvedView,
   proj: ViewProjection | undefined,
   drawing: Drawing,
+  hatchOf?: HatchOf,
 ): DisplayItem[] {
   const items: DisplayItem[] = [];
   if (!proj) return items;
@@ -196,28 +167,23 @@ export function viewItems(
   // (`section:<segment>#<k>`), not a persistent name: it is never an item's `edge`, so nothing
   // can pick or dimension a hatch.
   if (v.view.kind === 'section' && proj.sectionFaces) {
-    const style = { ...drawing.style.hatch, ...(v.view.hatch ?? {}) };
+    const own: HatchStyle = { ...drawing.style.hatch, ...(v.view.hatch ?? {}) };
     for (const f of proj.sectionFaces) {
+      const style = f.path && hatchOf ? hatchVariant(own, hatchOf(f.path)) : own;
+      const source: ItemSource = {
+        kind: 'view',
+        viewId: vid,
+        ...(f.path ? { path: f.path } : {}),
+      };
       const loops = f.loops.map((loop) =>
         chainLoop(loop.map((c) => flattenPrimitive(curveToSheet(c, v), 0.05)[0] ?? [])),
       );
       if (style.pattern === 'solid') {
-        items.push({
-          kind: 'fill',
-          loops,
-          role: 'hatch',
-          source: { kind: 'view', viewId: vid },
-        });
+        items.push({ kind: 'fill', loops, role: 'hatch', source });
         continue;
       }
       for (const [a, b] of hatchLines(loops, style))
-        items.push({
-          kind: 'line',
-          a,
-          b,
-          role: 'hatch',
-          source: { kind: 'view', viewId: vid },
-        });
+        items.push({ kind: 'line', a, b, role: 'hatch', source });
     }
   }
   const byRole: Record<string, DisplayItem[]> = { hidden: [], tangent: [], visible: [] };
@@ -230,6 +196,7 @@ export function viewItems(
       ...(c.name ? { edge: c.name } : {}),
       ...(c.face ? { face: c.face } : {}),
       ...(c.cutFace ? { cut: c.cutFace } : {}),
+      ...(c.path ? { path: c.path } : {}),
     };
     byRole[role] ??= [];
     byRole[role].push({ ...curveToSheet(c.curve, v), role, source });
@@ -486,21 +453,30 @@ function noteItems(
   }));
 }
 
-/** A table's grid and text at its anchored position. */
+/**
+ * A table's grid and text at its anchored position. A parts list held by a bottom corner has its
+ * headings at the bottom and grows upwards (ISO 7573: above the title block).
+ */
 export function tableItems(t: DrawingTable, data: TableData, drawing: Drawing): DisplayItem[] {
   const h = drawing.style.text.note * 0.8;
-  const rowH = 2 * h;
+  const line = 1.6 * h;
   const pad = 1.5;
-  const rows = [data.header, ...data.rows];
-  const ncol = Math.max(...rows.map((r) => r.length));
+  const bottom = t.anchor === 'bottomLeft' || t.anchor === 'bottomRight';
+  const upwards = t.kind === 'partsList' && bottom;
+  const cells = [data.header, ...data.rows].map((row) =>
+    row.map((c) => wrapText(normalizeText(c), h, data.wrap)),
+  );
+  if (upwards) cells.reverse();
+  const heights = cells.map((r) => 2 * h + (Math.max(1, ...r.map((c) => c.length)) - 1) * line);
+  const ncol = Math.max(...cells.map((r) => r.length));
   const widths = Array.from({ length: ncol }, (_, c) =>
-    Math.max(10, ...rows.map((r) => textWidth(normalizeText(r[c] ?? ''), h) + 2 * pad)),
+    Math.max(10, ...cells.flatMap((r) => (r[c] ?? []).map((s) => textWidth(s, h) + 2 * pad))),
   );
   const W = widths.reduce((s, w) => s + w, 0);
-  const H = rows.length * rowH;
+  const H = heights.reduce((s, x) => s + x, 0);
   const [px, py] = t.position;
   const x0 = t.anchor === 'topRight' || t.anchor === 'bottomRight' ? px - W : px;
-  const y0 = t.anchor === 'topLeft' || t.anchor === 'topRight' ? py - H : py;
+  const y0 = bottom ? py : py - H;
   const source: ItemSource = { kind: 'table', tableId: t.id };
   const items: DisplayItem[] = [
     {
@@ -516,30 +492,33 @@ export function tableItems(t: DrawingTable, data: TableData, drawing: Drawing): 
       source,
     },
   ];
-  for (let r = 1; r < rows.length; r++)
-    items.push({
-      kind: 'line',
-      a: [x0, y0 + H - r * rowH],
-      b: [x0 + W, y0 + H - r * rowH],
-      role: 'thin',
-      source,
-    });
+  let y = y0 + H;
+  const tops = heights.map((x) => {
+    const top = y;
+    y -= x;
+    return top;
+  });
+  for (const top of tops.slice(1))
+    items.push({ kind: 'line', a: [x0, top], b: [x0 + W, top], role: 'thin', source });
   let x = x0;
   widths.forEach((w, c) => {
     if (c > 0) items.push({ kind: 'line', a: [x, y0], b: [x, y0 + H], role: 'thin', source });
-    rows.forEach((row, r) => {
-      const s = normalizeText(row[c] ?? '');
-      if (!s) return;
-      items.push({
-        kind: 'text',
-        at: [x + pad, y0 + H - (r + 1) * rowH + (rowH - h) / 2],
-        text: s,
-        height: h,
-        angle: 0,
-        align: 'left',
-        baseline: 'baseline',
-        role: 'text',
-        source,
+    const align = data.align?.[c] ?? 'left';
+    const at = align === 'left' ? x + pad : align === 'right' ? x + w - pad : x + w / 2;
+    cells.forEach((row, r) => {
+      (row[c] ?? []).forEach((text, i) => {
+        if (!text) return;
+        items.push({
+          kind: 'text',
+          at: [at, (tops[r] as number) - 1.5 * h - i * line],
+          text,
+          height: h,
+          angle: 0,
+          align,
+          baseline: 'baseline',
+          role: 'text',
+          source,
+        });
       });
     });
     x += w;
@@ -591,7 +570,8 @@ export function composeSheet(input: SheetInput): ComposedSheet {
   const solved = onSheet
     .map((v) => input.views.get(v.id))
     .filter((s): s is SolvedView => !!s && s.ok);
-  for (const v of solved) items.push(...viewItems(v, input.projections.get(v.view.id), drawing));
+  for (const v of solved)
+    items.push(...viewItems(v, input.projections.get(v.view.id), drawing, input.hatchOf));
   for (const v of solved) items.push(...(input.construction?.get(v.view.id) ?? []));
   for (const v of solved) {
     items.push(
@@ -617,6 +597,7 @@ export function composeSheet(input: SheetInput): ComposedSheet {
   }
   const viewIds = new Set(onSheet.map((v) => v.id));
   for (const p of input.placed) if (viewIds.has(p.viewId)) items.push(...p.items);
+  for (const b of input.balloons ?? []) if (viewIds.has(b.viewId)) items.push(...b.items);
   const slots = titleBlock.slots as ReadonlyMap<string, ResolvedSlot>;
   for (const n of drawing.notes)
     if (n.sheetId === sheet.id) items.push(...noteItems(n, drawing, slots));

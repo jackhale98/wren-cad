@@ -8,6 +8,7 @@
  *  - `loadShape` writes the BREP bytes to MEMFS, loads them once per key and keeps the shape in an
  *    LRU (count and bytes); evicted shapes release their handles. The names must match the BREP's
  *    edge and face counts, or the load fails (names are never guessed).
+ *  - `composeShape` places loaded shapes into one (an assembly, ADR-118) and keeps it in the same LRU.
  *  - `project` maps the request (request.ts), runs one façade call and decodes it (decode.ts).
  *  - A trap inside Wasm (out of memory, abort) drops the instance and every loaded shape: the next
  *    `loadShape` starts a fresh kernel, and `project` asks for the shape again.
@@ -16,6 +17,7 @@
  */
 
 import type {
+  ComposedShape,
   DrawingKernelApi,
   KernelError,
   KernelVariant,
@@ -26,11 +28,13 @@ import type {
 } from '@wren-cad/contracts';
 import type { KernelModuleOptions } from '../facade';
 import { startThreads, ThreadsRefusedError } from '../threads';
-import { decodeProjection } from './decode';
+import { decodeProjection, type ShapeNames } from './decode';
 import {
   type DrawingInitModule,
   type DrawingKernelModule,
+  type FacadeComposeRequest,
   instantiateDrawingKernel,
+  type RawComposedShape,
   type RawDrawingInfo,
   type RawLoadedShape,
   type RawProjection,
@@ -52,7 +56,10 @@ export interface DrawingKernelDeps {
   canUseThreads?: () => boolean;
   /** OCCT threads of the threaded build. Default min(4, cores): the modeling worker has its own. */
   threads?: number;
-  /** Loaded shapes kept (default 8) and their BREP bytes (default 256 MiB). */
+  /**
+   * Shapes kept (default 512: the parts of an assembly have to be there together) and their BREP
+   * bytes (default 256 MiB, the limit that matters).
+   */
   maxShapes?: number;
   maxBytes?: number;
   now?: () => number;
@@ -77,9 +84,10 @@ export interface DrawingWorkerApi extends DrawingKernelApi {
 
 interface Loaded {
   handle: number;
-  edgeNames: string[];
-  faceNames: string[];
+  names: ShapeNames;
   bounds: ShapeForDrawing['bounds'];
+  /** What it counts for in the LRU: a composed shape keeps the geometry of its parts alive. */
+  bytes: number;
 }
 
 const error = (code: KernelError['code'], message: string, hint?: string, detail?: string) => {
@@ -123,20 +131,32 @@ function validShape(shape: ShapeForDrawing): string | null {
     return 'the BREP is empty';
   const strings = (v: unknown) => Array.isArray(v) && v.every((s) => typeof s === 'string');
   if (!strings(shape.edgeNames) || !strings(shape.faceNames)) return 'the names are not strings';
-  const b = shape.bounds;
-  const vec = (v: unknown) =>
-    Array.isArray(v) &&
-    v.length === 3 &&
-    v.every((x) => typeof x === 'number' && Number.isFinite(x));
-  if (b === null || typeof b !== 'object' || !vec(b.min) || !vec(b.max))
-    return 'the bounds are not finite';
+  if (!isVec3(shape.bounds?.min) || !isVec3(shape.bounds?.max)) return 'the bounds are not finite';
+  return null;
+}
+
+const isVec3 = (v: unknown): boolean =>
+  Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x));
+
+function validComposition(shape: ComposedShape): string | null {
+  if (shape === null || typeof shape !== 'object') return 'the shape is missing';
+  if (typeof shape.key !== 'string' || shape.key === '') return 'the shape has no key';
+  if (!Array.isArray(shape.parts) || shape.parts.length === 0) return 'it has no parts';
+  for (const p of shape.parts) {
+    if (typeof p?.shapeKey !== 'string' || p.shapeKey === '') return 'a part has no key';
+    if (!Array.isArray(p.path) || !p.path.every((s) => typeof s === 'string'))
+      return 'a part has no path';
+    const f = p.placement;
+    if (!isVec3(f?.origin) || !isVec3(f?.x) || !isVec3(f?.z)) return 'a placement is not finite';
+  }
+  if (!isVec3(shape.bounds?.min) || !isVec3(shape.bounds?.max)) return 'the bounds are not finite';
   return null;
 }
 
 export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerApi {
   const now = deps.now ?? (() => performance.now());
   const shapes = new Lru<Loaded>({
-    maxEntries: deps.maxShapes ?? 8,
+    maxEntries: deps.maxShapes ?? 512,
     maxBytes: deps.maxBytes ?? 256 * 1024 * 1024,
   });
   let kernel: DrawingKernelModule | null = null;
@@ -337,10 +357,77 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
       }
       const evicted = shapes.set(
         shape.key,
-        { handle, edgeNames: shape.edgeNames, faceNames: shape.faceNames, bounds: shape.bounds },
+        {
+          handle,
+          names: { edges: shape.edgeNames, faces: shape.faceNames },
+          bounds: shape.bounds,
+          bytes: shape.brep.byteLength,
+        },
         shape.brep.byteLength,
       );
       releaseAll(evicted);
+      return { ok: true };
+    },
+
+    async composeShape(shape: ComposedShape) {
+      const invalid = validComposition(shape);
+      if (invalid !== null)
+        return fail(error('INVALID_INPUT', `Cannot put the assembly together: ${invalid}`));
+      if (kernel !== null && shapes.get(shape.key) !== undefined) return { ok: true };
+      const ready = await api.init();
+      if (!ready.ok) return ready;
+      const k = kernel as DrawingKernelModule | null;
+      if (k === null) return fail(error('NOT_INITIALISED', 'The drawing kernel is not loaded'));
+      const parts = shape.parts.map((p) => shapes.get(p.shapeKey));
+      const missing = new Set(shape.parts.filter((_, i) => !parts[i]).map((p) => p.shapeKey));
+      if (missing.size > 0) {
+        const e = error(
+          'INVALID_HANDLE',
+          'Some parts of the assembly are not loaded in the drawing worker',
+          'Load them with loadShape first (the worker may have dropped them).',
+        );
+        return { ok: false, error: e, missing: [...missing] };
+      }
+      const loaded = parts as Loaded[];
+      const request: FacadeComposeRequest = {
+        parts: shape.parts.map((p, i) => ({
+          shape: (loaded[i] as Loaded).handle,
+          frame: p.placement,
+        })),
+      };
+      let raw: string;
+      try {
+        raw = k.composeShapes(JSON.stringify(request));
+      } catch (e) {
+        return poison('composeShape', e);
+      }
+      const r = parseResult<RawComposedShape>(raw, 'composeShape');
+      if (!r.ok) return r;
+      const edges: string[] = [];
+      const faces: string[] = [];
+      const components: NonNullable<ShapeNames['components']>[number][] = [];
+      shape.parts.forEach((p, i) => {
+        const names = (loaded[i] as Loaded).names;
+        const count = r.value.parts[i];
+        components.push({ path: p.path, firstEdge: edges.length, firstFace: faces.length });
+        // An unnamed part keeps its place in the order.
+        for (let e = 0; e < (count?.edges ?? 0); e++) edges.push(names.edges[e] ?? '');
+        for (let f = 0; f < (count?.faces ?? 0); f++) faces.push(names.faces[f] ?? '');
+      });
+      const distinct = new Set(loaded);
+      const bytes = [...distinct].reduce((n, p) => n + p.bytes, 0);
+      releaseAll(
+        shapes.set(
+          shape.key,
+          {
+            handle: r.value.handle,
+            names: { edges, faces, components },
+            bounds: shape.bounds,
+            bytes,
+          },
+          bytes,
+        ),
+      );
       return { ok: true };
     },
 
@@ -371,12 +458,7 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
       }
       const raw = parseResult<RawProjection>(json, 'project');
       if (!raw.ok) return raw;
-      const decoded = decodeProjection(
-        raw.value,
-        entry.edgeNames,
-        entry.faceNames,
-        facade.value.section !== undefined,
-      );
+      const decoded = decodeProjection(raw.value, entry.names, facade.value.section !== undefined);
       if (!decoded.ok) return decoded;
       const value: ViewProjection = {
         key: projectionKey(request),

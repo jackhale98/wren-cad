@@ -17,7 +17,7 @@ import {
   toFiles,
   unpackFiles,
 } from '../src';
-import { box, id, sampleDoc } from './fixtures';
+import { box, id, sampleAssemblyDrawing, sampleDoc } from './fixtures';
 
 const text = (files: ProjectFiles, path: string) => strFromU8(files.get(path) as Uint8Array);
 
@@ -162,7 +162,7 @@ describe('project folder', () => {
     const manifest = JSON.parse(text(files, MANIFEST_FILE));
     expect(manifest).toMatchObject({
       format: 'wren-project',
-      schemaVersion: SCHEMA_VERSION,
+      schemaVersion: 5,
       units: { length: 'mm', angle: 'deg' },
       meta: { name: 'Bracket', app: 'wren/test' },
     });
@@ -312,7 +312,7 @@ describe('project folder', () => {
     const future = new Map(files);
     m.schemaVersion = 99;
     future.set(MANIFEST_FILE, strToU8(JSON.stringify(m)));
-    expect(() => fromFiles(future)).toThrow(/understands up to version 5/);
+    expect(() => fromFiles(future)).toThrow(/understands up to version 6/);
   });
 });
 
@@ -322,10 +322,18 @@ describe('the version a file says it is', () => {
 
   it('is 4 until the project has an assembly, so older copies of Wren still open it', () => {
     const doc = { ...sampleDoc(), assemblies: [] };
-    expect(doc.schemaVersion).toBe(5);
+    expect(doc.schemaVersion).toBe(SCHEMA_VERSION);
     expect(versionOf(doc)).toBe(4);
     expect(fromFiles(toFiles(doc))).toEqual(doc);
-    expect(versionOf(sampleDoc())).toBe(5);
+  });
+
+  it('is 5 until a drawing shows an assembly', () => {
+    const doc = sampleDoc();
+    expect(versionOf(doc)).toBe(5);
+    expect(fromFiles(toFiles(doc))).toEqual(doc);
+    const drawn = { ...doc, drawings: [...doc.drawings, sampleAssemblyDrawing()] };
+    expect(versionOf(drawn)).toBe(6);
+    expect(fromFiles(toFiles(drawn))).toEqual(drawn);
   });
 });
 

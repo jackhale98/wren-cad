@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Shared pieces of the annotation and drawing command compilers. */
 
-import type { Drawing, Id, JsonPatchOp, Part, PartProperties, WrenDoc } from '@wren-cad/contracts';
+import type {
+  Assembly,
+  Drawing,
+  DrawingSubject,
+  Id,
+  JsonPatchOp,
+  Part,
+  PartProperties,
+  WrenDoc,
+} from '@wren-cad/contracts';
 import { Checker } from './check';
 import { diff } from './patch';
 
@@ -33,8 +42,16 @@ export function usedIds(doc: WrenDoc): Set<string> {
   for (const d of doc.drawings) {
     ids.add(d.id);
     for (const s of d.sheets) ids.add(s.id);
-    for (const l of [d.views, d.placements, d.centerMarks, d.tables, d.notes, d.markup ?? []]) {
-      for (const x of l) ids.add(x.id);
+    for (const l of [
+      d.views,
+      d.placements,
+      d.centerMarks,
+      d.tables,
+      d.notes,
+      d.balloons,
+      d.markup,
+    ]) {
+      for (const x of l ?? []) ids.add(x.id);
     }
   }
   return ids;
@@ -71,13 +88,23 @@ export const partIndex = (doc: WrenDoc, partId: Id): number =>
 export const drawingIndex = (doc: WrenDoc, drawingId: Id): number =>
   doc.drawings.findIndex((d) => d.id === drawingId);
 
-export const subjectPart = (doc: WrenDoc, d: Drawing): Part | undefined =>
-  doc.parts.find((p) => p.id === d.subject.partId);
+/** The part a drawing shows; undefined when it is gone, or the drawing shows an assembly. */
+export function subjectPart(doc: WrenDoc, d: Drawing): Part | undefined {
+  const s = d.subject;
+  return s.kind === 'part' ? doc.parts.find((p) => p.id === s.partId) : undefined;
+}
+
+/** The part or assembly a drawing shows; undefined when it is gone. */
+export function subjectOf(doc: WrenDoc, s: DrawingSubject): Part | Assembly | undefined {
+  return s.kind === 'part'
+    ? doc.parts.find((p) => p.id === s.partId)
+    : doc.assemblies.find((a) => a.id === s.assemblyId);
+}
 
 /**
  * An id-keyed collection kept sorted by id (code units). Emits the patch ops that add, replace and
  * remove members while tracking the working index of each member, so one command can touch many.
- * `optional` collections (`Part.annotations`, `Drawing.markup`) are absent when empty.
+ * `optional` collections (`Part.annotations`, `Drawing.balloons`) are absent when empty.
  */
 export class SortedSet<T extends { id: string }> {
   private readonly ids: string[];

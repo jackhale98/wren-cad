@@ -13,6 +13,7 @@
 
 import type {
   AnnotationPlacement,
+  Assembly,
   BaseView,
   Drawing,
   DrawingCommand,
@@ -36,9 +37,12 @@ import {
   partIndex,
   plural,
   SortedSet,
+  subjectOf,
   subjectPart,
 } from './command-support';
 import {
+  balloonKey,
+  checkBalloon,
   checkCenterMark,
   checkDrawing,
   checkDrawingDefaults,
@@ -53,6 +57,7 @@ import {
   LATEST_TEMPLATE_VERSION,
   normalizeDrawing,
   remapDrawing,
+  roundBalloon,
   roundDrawing,
   roundMarkup,
   roundNote,
@@ -66,7 +71,13 @@ import { scopeOf } from './evaluate';
 import { expressionEngine } from './expressions';
 import { markupAnchorOps } from './markup-anchors';
 import { diff } from './patch';
-import { namedViewOf, type Resolved, resolveViewFrame, resolveViewPosition } from './view-frames';
+import {
+  explodedViewOf,
+  namedViewOf,
+  type Resolved,
+  resolveViewFrame,
+  resolveViewPosition,
+} from './view-frames';
 
 type Cmd<K extends DrawingCommand['kind']> = Extract<DrawingCommand, { kind: K }>;
 
@@ -142,6 +153,10 @@ export function compileDrawingCommand(
     case 'updateTable':
     case 'removeTable':
       return compileTables(ctx, cmd);
+    case 'addBalloons':
+    case 'updateBalloons':
+    case 'removeBalloons':
+      return compileBalloons(ctx, cmd);
     case 'addSheetNote':
     case 'updateSheetNote':
     case 'removeSheetNote':
@@ -170,9 +185,16 @@ function compileDefaults(doc: WrenDoc, cmd: Cmd<'setDrawingDefaults'>): Compiled
   return { ok: true, label: 'Set drawing defaults', ops };
 }
 
-function configurationExists(part: Part | undefined, id: Id): boolean {
-  return part?.configurations?.some((c) => c.id === id) ?? false;
+function configurationExists(subject: Part | Assembly | undefined, id: Id): boolean {
+  return subject?.configurations?.some((c) => c.id === id) ?? false;
 }
+
+const subjectMissing = (s: Drawing['subject']): Compiled =>
+  err(
+    s.kind === 'part'
+      ? `Part ‘${String(s.partId)}’ was not found`
+      : `Assembly ‘${String(s.assemblyId)}’ was not found`,
+  );
 
 function compileAddDrawing(doc: WrenDoc, cmd: Cmd<'addDrawing'>, used: Set<string>): Compiled {
   const drawing = structuredClone(cmd.drawing);
@@ -180,11 +202,11 @@ function compileAddDrawing(doc: WrenDoc, cmd: Cmd<'addDrawing'>, used: Set<strin
   checkDrawing(c, drawing, 'drawing');
   const bad = firstProblem(c, 'Invalid drawing');
   if (bad) return bad;
-  const part = subjectPart(doc, drawing);
-  if (!part) return err(`Part ‘${drawing.subject.partId}’ was not found`);
+  const subject = subjectOf(doc, drawing.subject);
+  if (!subject) return subjectMissing(drawing.subject);
   if (
     drawing.configurationId !== undefined &&
-    !configurationExists(part, drawing.configurationId)
+    !configurationExists(subject, drawing.configurationId)
   ) {
     return err(`Configuration ‘${drawing.configurationId}’ was not found`);
   }
@@ -194,7 +216,7 @@ function compileAddDrawing(doc: WrenDoc, cmd: Cmd<'addDrawing'>, used: Set<strin
     return err(`Cannot insert a drawing at position ${index} (there are ${n})`);
   }
   const notes: DrawingNote[] = [];
-  const clean = normalizeDrawing(drawing, part, notes);
+  const clean = normalizeDrawing(drawing, subjectPart(doc, drawing), notes);
   if (notes.length > 0) return err(`Invalid drawing: ${(notes[0] as DrawingNote).message}`);
   return {
     ok: true,
@@ -212,11 +234,9 @@ function compileUpdateDrawing(ctx: Ctx, cmd: Cmd<'updateDrawing'>): Compiled {
     next.name = ch.name;
   }
   if (ch.subject !== undefined) {
-    if (ch.subject.kind !== 'part' || !doc.parts.some((p) => p.id === ch.subject?.partId)) {
-      return err(`Part ‘${String(ch.subject.partId)}’ was not found`);
-    }
-    if (ch.subject.partId !== d.subject.partId && d.placements.length > 0) {
-      return err('Remove the drawing’s annotations before showing a different part');
+    if (!subjectOf(doc, ch.subject)) return subjectMissing(ch.subject);
+    if (!sameJson(ch.subject, d.subject) && (d.placements.length > 0 || d.balloons)) {
+      return err(`Remove the drawing’s annotations before showing a different ${ch.subject.kind}`);
     }
     next.subject = ch.subject;
   }
@@ -227,13 +247,13 @@ function compileUpdateDrawing(ctx: Ctx, cmd: Cmd<'updateDrawing'>): Compiled {
   if (ch.standard !== undefined) next.standard = ch.standard;
   if (ch.projection !== undefined) next.projection = ch.projection;
   if (ch.style !== undefined) next.style = ch.style;
+  if (ch.partsList !== undefined) next.partsList = ch.partsList;
   const c = new Checker();
   checkDrawing(c, next, 'drawing');
   const bad = firstProblem(c, 'Invalid drawing');
   if (bad) return bad;
-  const part = subjectPart(doc, next);
   if (next.configurationId !== undefined && next.configurationId !== d.configurationId) {
-    if (!configurationExists(part, next.configurationId)) {
+    if (!configurationExists(subjectOf(doc, next.subject), next.configurationId)) {
       return err(`Configuration ‘${next.configurationId}’ was not found`);
     }
   }
@@ -289,7 +309,7 @@ function compileDuplicate(ctx: Ctx, cmd: Cmd<'duplicateDrawing'>): Compiled {
   }
   if (
     cmd.configurationId !== null &&
-    !configurationExists(subjectPart(doc, d), cmd.configurationId)
+    !configurationExists(subjectOf(doc, d.subject), cmd.configurationId)
   ) {
     return err(`Configuration ‘${cmd.configurationId}’ was not found`);
   }
@@ -486,6 +506,7 @@ function viewSets(ctx: Ctx, ops: JsonPatchOp[]) {
   return {
     placements: new SortedSet(`${base}/placements`, d.placements, ops, false),
     marks: new SortedSet(`${base}/centerMarks`, d.centerMarks, ops, false),
+    balloons: new SortedSet(`${base}/balloons`, d.balloons, ops, true),
     tables: new SortedSet(`${base}/tables`, d.tables, ops, false),
     views: new SortedSet(`${base}/views`, d.views, ops, false),
   };
@@ -496,6 +517,7 @@ function cascadeViews(ctx: Ctx, ids: ReadonlySet<Id>, sets: ReturnType<typeof vi
   const { d } = ctx;
   for (const p of d.placements) if (ids.has(p.viewId)) sets.placements.remove(p.id);
   for (const m of d.centerMarks) if (ids.has(m.viewId)) sets.marks.remove(m.id);
+  for (const b of d.balloons ?? []) if (ids.has(b.viewId)) sets.balloons.remove(b.id);
   for (const t of d.tables)
     if (t.kind === 'holeTable' && ids.has(t.viewId)) sets.tables.remove(t.id);
   for (const v of d.views) if (ids.has(v.id)) sets.views.remove(v.id);
@@ -573,6 +595,8 @@ function detachedView(doc: WrenDoc, d: Drawing, child: DrawingView): Resolved<Ba
   if (child.label !== undefined) base.label = child.label;
   if (child.showLabel !== undefined) base.showLabel = child.showLabel;
   if (child.configurationId !== undefined) base.configurationId = child.configurationId;
+  const exploded = explodedViewOf(d.views, child.id);
+  if (exploded !== undefined) base.explodedViewId = exploded;
   const scale = scaleOf(child);
   if (scale !== undefined && scale !== sheetScale(child)) base.scale = scale;
   const display = displayOf(child);
@@ -666,6 +690,7 @@ function compilePlacements(
       ops,
     };
   }
+  if (d.subject.kind === 'assembly') return err('A drawing of an assembly has no part annotations');
   if (!part) return err(`The drawing’s part ‘${d.subject.partId}’ was not found`);
   const pi = partIndex(doc, part.id);
   const viewOk = (id: Id): boolean => d.views.some((v) => v.id === id);
@@ -783,6 +808,12 @@ function compileCenterMarks(ctx: Ctx, cmd: Cmd<'addCenterMark' | 'removeCenterMa
   return { ok: true, label: 'Delete centre mark', ops };
 }
 
+const TABLE_LABELS = {
+  holeTable: 'hole table',
+  partProperties: 'part properties table',
+  partsList: 'parts list',
+} as const;
+
 function compileTables(ctx: Ctx, cmd: Cmd<'addTable' | 'updateTable' | 'removeTable'>): Compiled {
   const { d, base, used } = ctx;
   const ops: JsonPatchOp[] = [];
@@ -802,7 +833,15 @@ function compileTables(ctx: Ctx, cmd: Cmd<'addTable' | 'updateTable' | 'removeTa
   if (table.kind === 'holeTable' && !d.views.some((v) => v.id === table.viewId)) {
     return err(`View ‘${table.viewId}’ was not found`);
   }
-  const label = table.kind === 'holeTable' ? 'hole table' : 'part properties table';
+  const forAssembly = table.kind === 'partsList';
+  if (forAssembly !== (d.subject.kind === 'assembly')) {
+    return err(
+      forAssembly
+        ? 'Only a drawing of an assembly has a parts list'
+        : 'A drawing of an assembly has a parts list instead',
+    );
+  }
+  const label = TABLE_LABELS[table.kind];
   if (cmd.kind === 'addTable') {
     set.add(table);
     return { ok: true, label: `Add ${label}`, ops };
@@ -810,6 +849,46 @@ function compileTables(ctx: Ctx, cmd: Cmd<'addTable' | 'updateTable' | 'removeTa
   if (!set.has(table.id)) return err(`Table ‘${table.id}’ was not found`);
   set.replace(table);
   return { ok: true, label: `Edit ${label}`, ops };
+}
+
+function compileBalloons(
+  ctx: Ctx,
+  cmd: Cmd<'addBalloons' | 'updateBalloons' | 'removeBalloons'>,
+): Compiled {
+  const { d, base, used } = ctx;
+  const ops: JsonPatchOp[] = [];
+  const set = new SortedSet(`${base}/balloons`, d.balloons, ops, true);
+  const done = (verb: string, n: number): Compiled => ({
+    ok: true,
+    label: n === 1 ? `${verb} balloon` : `${verb} ${n} balloons`,
+    ops,
+  });
+  if (cmd.kind === 'removeBalloons') {
+    const ids = new Set(cmd.balloonIds);
+    if (ids.size === 0) return err('Choose at least one balloon to remove');
+    for (const id of ids) if (!set.has(id)) return err(`Balloon ‘${id}’ was not found`);
+    for (const id of ids) set.remove(id);
+    return done('Delete', ids.size);
+  }
+  const adding = cmd.kind === 'addBalloons';
+  if (!Array.isArray(cmd.balloons) || cmd.balloons.length === 0) return err('No balloon was given');
+  if (d.subject.kind !== 'assembly') return err('Only a drawing of an assembly has balloons');
+  const c = adding ? newIdChecker(new Set(used)) : new Checker();
+  const next = new Map((d.balloons ?? []).map((b) => [b.id, b]));
+  const list = cmd.balloons.map((b) => roundBalloon(structuredClone(b)));
+  for (const b of list) {
+    checkBalloon(c, b, 'balloon');
+    const bad = firstProblem(c, 'Invalid balloon');
+    if (bad) return bad;
+    if (!adding && !set.has(b.id)) return err(`Balloon ‘${b.id}’ was not found`);
+    if (!d.views.some((v) => v.id === b.viewId)) return err(`View ‘${b.viewId}’ was not found`);
+    next.set(b.id, b);
+  }
+  if (new Set([...next.values()].map(balloonKey)).size < next.size) {
+    return err('That component already has a balloon in this view');
+  }
+  for (const b of list) adding ? set.add(b) : set.replace(b);
+  return done(adding ? 'Add' : 'Edit', list.length);
 }
 
 function compileNotes(

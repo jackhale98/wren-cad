@@ -23,6 +23,8 @@
 
 #include <BRepAlgoAPI_BooleanOperation.hxx>
 #include <BRepBuilderAPI_MakePolygon.hxx>
+#include <BndLib_Add3dCurve.hxx>
+#include <ElSLib.hxx>
 #include <HLRAlgo_BiPoint.hxx>
 #include <HLRAlgo_EdgeIterator.hxx>
 #include <HLRAlgo_EdgeStatus.hxx>
@@ -38,6 +40,8 @@
 #include <HLRTopoBRep_Data.hxx>
 #include <HLRTopoBRep_OutLiner.hxx>
 #include <Geom2d_BSplineCurve.hxx>
+#include <IntCurvesFace_Intersector.hxx>
+#include <NCollection_DataMap.hxx>
 #include <gp.hxx>
 #include <gp_Pnt2d.hxx>
 
@@ -59,7 +63,15 @@ std::string drawingInfo();
 // Result<{"handle":int,"edges":int,"faces":int,"solids":int}>.
 std::string loadShape(const std::string& path);
 
-// Projects one view of a loaded shape. requestJson (built by src/drawing/request.ts):
+// Places loaded shapes into one that is drawn as a whole (an assembly, M6 6.6, ADR-118).
+//   {"parts":[{"shape":int,"frame":{"origin":[3],"x":[3],"z":[3]}}…]}   (contracts `Frame`)
+// The same shape may be placed several times. Edges and faces of the result are those of the parts,
+// one part after the other, each in its own TopExp order: edge i of part p is edge
+// (edges of the parts before p) + i. It keeps what it needs of the parts, which may be released.
+// Result<{"handle":int,"edges":int,"faces":int,"parts":[{"edges":int,"faces":int}…]}>.
+std::string composeShapes(const std::string& requestJson);
+
+// Projects one view of a loaded or composed shape. requestJson (built by src/drawing/request.ts):
 //   {"frame":{"x":[3],"y":[3]}            view right/up, orthonormal (the viewer looks along −x×y)
 //    "quality":"draft"|"exact"            HLRBRep_PolyAlgo on the tessellation | HLRBRep_Algo
 //    "hidden":bool, "smooth":bool         include hidden lines; include smooth and sewn edges
@@ -78,7 +90,8 @@ std::string loadShape(const std::string& path);
 //                                   curve, a step between two cut faces or a tool's step face,
 //                                   an unknown neighbour. ADR-095),
 //                    "curve":Curve2}],
-//         "sectionFaces":[{"segment":int,"loops":[[Curve2…]…]}],
+//         "sectionFaces":[{"segment":int,"part"?:int (composed shapes: the part cut through),
+//                          "loops":[[Curve2…]…]}],
 //         "stats":{"hlrMs":number,"cutMs":number,"edges":int,"faces":int}}>
 // Curve2 is contracts drawing.ts `Curve2`, in view-plane part mm (origin = projected part origin).
 std::string project(ShapeHandle shape, const std::string& requestJson);

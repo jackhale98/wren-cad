@@ -167,10 +167,20 @@ const CONTENT = new Set([
   'centerMarks',
   'tables',
   'notes',
+  'balloons',
   'markup',
 ]);
 
-type Coll = 'views' | 'placements' | 'centerMarks' | 'tables' | 'notes' | 'markup';
+const COLLECTIONS = [
+  'views',
+  'placements',
+  'centerMarks',
+  'tables',
+  'notes',
+  'balloons',
+  'markup',
+] as const;
+type Coll = (typeof COLLECTIONS)[number];
 
 /** Compare lines inside one drawing (`old` in `before` → `d` in `after`; added/removed drawings are one line each elsewhere). */
 export function drawingChanges(
@@ -299,7 +309,7 @@ export function drawingChanges(
     }
     return `Removed ${lower(labelOf(coll, x, 'before'))}`;
   };
-  for (const coll of ['views', 'placements', 'centerMarks', 'tables', 'notes', 'markup'] as const) {
+  for (const coll of COLLECTIONS) {
     const bl = (old[coll] ?? []) as { id: string }[];
     const al = (d[coll] ?? []) as { id: string }[];
     const bm = byId(bl);
@@ -349,7 +359,7 @@ export function drawingChanges(
 
 /** "Note “…”" stays capitalised; "Hole table of …" → "hole table of …" after a verb. */
 function lower(label: string): string {
-  return /^(Centre|Bolt|Hole|Part|Note|Markup)\b/.test(label)
+  return /^(Centre|Bolt|Hole|Part|Parts|Balloon|Note|Markup)\b/.test(label)
     ? label[0]?.toLowerCase() + label.slice(1)
     : label;
 }

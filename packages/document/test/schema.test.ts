@@ -5,7 +5,7 @@ import { Ajv, type ErrorObject } from 'ajv';
 import { strFromU8 } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { toFiles } from '../src';
-import { req, sampleDoc } from './fixtures';
+import { req, sampleAssemblyDrawing, sampleDoc } from './fixtures';
 
 const schemaDir = join(import.meta.dirname, '..', 'schema');
 const load = (name: string): object => JSON.parse(readFileSync(join(schemaDir, name), 'utf8'));
@@ -45,6 +45,13 @@ describe('JSON Schema', () => {
       const ok = v(JSON.parse(strFromU8(bytes)));
       expect(ok, `${path}\n${fmt(v.errors)}`).toBe(true);
     }
+  });
+
+  it('a drawing of an assembly validates', () => {
+    const files = toFiles({ ...doc, drawings: [sampleAssemblyDrawing()] });
+    const bytes = req([...files].find(([path]) => path.startsWith('drawings/')))[1];
+    const ok = validators.drawing(JSON.parse(strFromU8(bytes)));
+    expect(ok, fmt(validators.drawing.errors)).toBe(true);
   });
 
   it('the in-memory document validates too', () => {

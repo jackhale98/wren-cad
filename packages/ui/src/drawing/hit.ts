@@ -101,6 +101,7 @@ export function itemDistance(item: DisplayItem, p: Vec2, limit: number): number 
 function classRank(s: ItemSource | undefined): number {
   switch (s?.kind) {
     case 'placement':
+    case 'balloon':
       return 0;
     case 'view':
       // Model edges (and section cut edges, M4.1) first; then face outlines and the rest of the
@@ -163,7 +164,8 @@ export function hitTest(
       continue;
     // The title block is picked by cell regions, not by its text.
     if (src.kind === 'titleBlock') continue;
-    const reach = item.kind === 'text' && src.kind === 'placement' ? Math.max(tol, textTol) : tol;
+    const held = src.kind === 'placement' || src.kind === 'balloon';
+    const reach = item.kind === 'text' && held ? Math.max(tol, textTol) : tol;
     const d = itemDistance(item, p, reach);
     if (d > reach) continue;
     const rank = classRank(src);
@@ -201,6 +203,8 @@ export function sourceKey(s: ItemSource): string {
       return `note:${s.noteId}`;
     case 'table':
       return `table:${s.tableId}`;
+    case 'balloon':
+      return `balloon:${s.balloonId}`;
     case 'titleBlock':
       return `titleBlock:${s.slot ?? ''}`;
     default:

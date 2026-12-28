@@ -3,7 +3,7 @@
  * The drawing rules of the structural merge (M4 proposal §5, ADR-090 sync amendment).
  *
  * **The dependent-edit rule.** An *owner* is an annotation (owns its placements in the drawings of
- * its part), a view (owns its placements, centre marks, hole tables and the views derived from
+ * its part), a view (owns its placements, centre marks, balloons, hole tables and the views from
  * it) or a sheet (owns its views, tables and notes). When one side (D) deletes an owner the other
  * side (K) keeps, the owner's *closure* is everything K has under it that D no longer has. Then:
  *  - if K changed the owner or added or edited anything in its closure, that is one
@@ -26,6 +26,7 @@
 import type {
   Annotation,
   AnnotationPlacement,
+  Balloon,
   CenterMark,
   DiffSubject,
   Drawing,
@@ -42,6 +43,7 @@ import {
   annotationLabelIn,
   placementLabel,
   sheetLabel,
+  subjectPartId,
   viewLabel,
 } from './drawing-labels';
 import { listText, plural } from './format';
@@ -131,7 +133,7 @@ function viewClosure(
       change: changeOf(findId(base, item.id), item),
     });
   };
-  const gone = (coll: 'views' | 'placements' | 'centerMarks' | 'tables', id: string) =>
+  const gone = (coll: 'views' | 'placements' | 'centerMarks' | 'balloons' | 'tables', id: string) =>
     !hasId(dd?.[coll] as { id: string }[] | undefined, id);
   while (queue.length > 0) {
     const vid = queue.shift() as string;
@@ -140,6 +142,9 @@ function viewClosure(
     }
     for (const m of dk.centerMarks) {
       if (m.viewId === vid && gone('centerMarks', m.id)) push('centerMarks', m, db?.centerMarks);
+    }
+    for (const b of dk.balloons ?? []) {
+      if (b.viewId === vid && gone('balloons', b.id)) push('balloons', b, db?.balloons);
     }
     for (const t of dk.tables) {
       if (t.kind === 'holeTable' && t.viewId === vid && gone('tables', t.id)) {
@@ -190,7 +195,7 @@ export function dependentPlan(sides: DrawingSides): DependentPlan {
         if (!ka || hasId(pd.annotations, a.id)) continue;
         const closure: DependentItem[] = [];
         for (const dk of K.drawings) {
-          if (dk.subject?.partId !== pb.id) continue;
+          if (subjectPartId(dk) !== pb.id) continue;
           const db = drawingIn(base, dk.id);
           const dd = drawingIn(D, dk.id);
           if (db && !dd) continue; // D deleted the whole drawing: decided at the drawing
@@ -302,6 +307,7 @@ function itemsText(paths: readonly Segs[]): string {
   const NOUN: Record<string, [string, string]> = {
     placements: ['placement', 'placements'],
     centerMarks: ['centre mark', 'centre marks'],
+    balloons: ['balloon', 'balloons'],
     tables: ['table', 'tables'],
     views: ['view', 'views'],
     notes: ['note', 'notes'],
@@ -309,7 +315,7 @@ function itemsText(paths: readonly Segs[]): string {
   const counts = new Map<string, number>();
   for (const s of paths) counts.set(s[2] as string, (counts.get(s[2] as string) ?? 0) + 1);
   const out: string[] = [];
-  for (const k of ['placements', 'centerMarks', 'tables', 'views', 'notes']) {
+  for (const k of ['placements', 'centerMarks', 'balloons', 'tables', 'views', 'notes']) {
     const n = counts.get(k);
     const noun = NOUN[k] as [string, string];
     if (n) out.push(plural(n, noun[0], noun[1]));
@@ -371,6 +377,7 @@ const PASSED_ON = new Set([
   'viewMovedToFirstSheet',
   'itemMovedToFirstSheet',
   'markupAnchorCleared',
+  'duplicateBalloonDropped',
 ]);
 
 export type DrawingNoteKind =
@@ -378,6 +385,7 @@ export type DrawingNoteKind =
   | 'viewMovedToFirstSheet'
   | 'itemMovedToFirstSheet'
   | 'markupAnchorCleared'
+  | 'duplicateBalloonDropped'
   /** Both sides removed sheets until none was left: the sheets either side kept stay. */
   | 'lastSheetKept';
 
@@ -398,7 +406,7 @@ export interface DrawingMergeNote {
 function sideItems<T extends { id: string }>(
   sides: DrawingSides,
   id: string,
-  coll: 'placements' | 'centerMarks' | 'tables' | 'views',
+  coll: 'placements' | 'centerMarks' | 'balloons' | 'tables' | 'views',
 ): Map<string, T> {
   const out = new Map<string, T>();
   for (const s of [sides.ours, sides.theirs]) {
@@ -411,6 +419,7 @@ function sideItems<T extends { id: string }>(
 interface ViewLoss {
   placements: AnnotationPlacement[];
   marks: CenterMark[];
+  balloons: Balloon[];
   tables: DrawingTable[];
   views: DrawingView[];
 }
@@ -425,13 +434,14 @@ export function drawingMergeNotes(
   const docs = [doc, sides.ours, sides.theirs, sides.base];
   for (const drawing of doc.drawings) {
     const did = drawing.id;
-    const pid = drawing.subject?.partId;
+    const pid = subjectPartId(drawing);
     const part = partIn(doc, pid);
     const live = {
       annotations: new Set((part?.annotations ?? []).map((a) => a.id)),
       views: new Set(drawing.views.map((v) => v.id)),
       placements: new Set(drawing.placements.map((p) => p.id)),
       marks: new Set(drawing.centerMarks.map((m) => m.id)),
+      balloons: new Set(drawing.balloons?.map((b) => b.id)),
       tables: new Set(drawing.tables.map((t) => t.id)),
     };
     const byAnnotation = new Map<string, AnnotationPlacement[]>();
@@ -455,7 +465,7 @@ export function drawingMergeNotes(
       const vid = rootOf(viewId);
       let l = byView.get(vid);
       if (!l) {
-        l = { placements: [], marks: [], tables: [], views: [] };
+        l = { placements: [], marks: [], balloons: [], tables: [], views: [] };
         byView.set(vid, l);
       }
       return l;
@@ -485,6 +495,9 @@ export function drawingMergeNotes(
     }
     for (const [id, m] of sideItems<CenterMark>(sides, did, 'centerMarks')) {
       if (!live.marks.has(id) && !live.views.has(m.viewId)) loss(m.viewId).marks.push(m);
+    }
+    for (const [id, b] of sideItems<Balloon>(sides, did, 'balloons')) {
+      if (!live.balloons.has(id) && !live.views.has(b.viewId)) loss(b.viewId).balloons.push(b);
     }
     for (const [id, t] of sideItems<DrawingTable>(sides, did, 'tables')) {
       if (live.tables.has(id) || t.kind !== 'holeTable' || live.views.has(t.viewId)) continue;
@@ -525,16 +538,17 @@ export function drawingMergeNotes(
       const parts: string[] = [];
       if (l.placements.length) parts.push(plural(l.placements.length, 'placement'));
       if (l.marks.length) parts.push(plural(l.marks.length, 'centre mark'));
+      if (l.balloons.length) parts.push(plural(l.balloons.length, 'balloon'));
       if (l.tables.length) parts.push(plural(l.tables.length, 'hole table'));
       for (const v of l.views) parts.push(viewName(docs.slice(1), did, v.id) ?? 'a view');
-      const n = l.placements.length + l.marks.length + l.tables.length + l.views.length;
+      const items = [...l.placements, ...l.marks, ...l.balloons, ...l.tables, ...l.views];
       notes.push({
         kind: 'placementRemovedWithView',
         drawingId: did,
         ...(pid === undefined ? {} : { partId: pid }),
         subject: { kind: 'view', id: vid, drawingId: did, label },
-        ids: [...l.placements, ...l.marks, ...l.tables, ...l.views].map((x) => x.id).sort(),
-        summary: `${capFirst(listText(parts, 5))}${where} ${n === 1 ? 'was' : 'were'} removed with ${label}`,
+        ids: items.map((x) => x.id).sort(),
+        summary: `${capFirst(listText(parts, 5))}${where} ${items.length === 1 ? 'was' : 'were'} removed with ${label}`,
       });
     }
   }

@@ -78,8 +78,8 @@ export function openPart(wb: Workbench, id: Id): boolean {
 function show(wb: Workbench, part: Part): void {
   wb.leaveAssembly();
   const drawing = wb.ui.get().drawing;
-  const drawn = wb.doc.drawings.find((d) => d.id === drawing?.id);
-  if (drawing && drawn?.subject.partId !== part.id) wb.closeDrawing();
+  const drawn = wb.doc.drawings.find((d) => d.id === drawing?.id)?.subject;
+  if (drawing && !(drawn?.kind === 'part' && drawn.partId === part.id)) wb.closeDrawing();
   wb.partBefore = wb.openPartId.get() ?? wb.partBefore;
   wb.openPartId.set(part.id);
   wb.config.reset();

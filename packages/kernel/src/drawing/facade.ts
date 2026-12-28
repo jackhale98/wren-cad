@@ -6,7 +6,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { Curve2, EdgeClass, LineRole, Vec2, Vec3 } from '@wren-cad/contracts';
+import type { Curve2, EdgeClass, Frame, LineRole, Vec2, Vec3 } from '@wren-cad/contracts';
 import type { KernelFileSystem, KernelModuleOptions } from '../facade';
 
 /** The façade functions registered on the drawing module (see wren_drawing.h). */
@@ -15,6 +15,8 @@ export interface DrawingKernelModule {
   drawingInfo(): string;
   /** Reads a BREP file from MEMFS. `Result<RawLoadedShape>` JSON. */
   loadShape(path: string): string;
+  /** Places loaded shapes into one. `Result<RawComposedShape>` JSON; takes a {@link FacadeComposeRequest}. */
+  composeShapes(requestJson: string): string;
   /** `Result<RawProjection>` JSON; `requestJson` is a {@link FacadeProjectRequest}. */
   project(shape: number, requestJson: string): string;
   /** Threaded build: caps OCCT's thread pool. `Result<{threads, max}>` JSON. */
@@ -38,6 +40,22 @@ export interface RawLoadedShape {
   edges: number;
   faces: number;
   solids: number;
+}
+
+/** What `composeShapes` receives: façade handles and where they go. */
+export interface FacadeComposeRequest {
+  parts: { shape: number; frame: Frame }[];
+}
+
+/**
+ * Edges and faces of a composed shape are those of its parts, one part after the other, each in its
+ * own TopExp order.
+ */
+export interface RawComposedShape {
+  handle: number;
+  edges: number;
+  faces: number;
+  parts: { edges: number; faces: number }[];
 }
 
 /** What `project` receives (built by request.ts from a contracts `ViewProjectionRequest`). */
@@ -79,7 +97,12 @@ export interface RawProjectedCurve {
 export interface RawProjection {
   curves: RawProjectedCurve[];
   /** Cut faces in a deterministic order: per cut segment, by the centre of their box in the view. */
-  sectionFaces: { segment: number; loops: Curve2[][] }[];
+  sectionFaces: {
+    segment: number;
+    /** Composed shapes: the part that is cut. */
+    part?: number;
+    loops: Curve2[][];
+  }[];
   stats: { hlrMs: number; cutMs: number; edges: number; faces: number };
 }
 
@@ -91,6 +114,7 @@ export interface DrawingInitModule {
 const REQUIRED = [
   'drawingInfo',
   'loadShape',
+  'composeShapes',
   'project',
   'configureThreads',
   'release',

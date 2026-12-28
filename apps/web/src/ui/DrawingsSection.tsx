@@ -4,16 +4,22 @@
  * only needed when the inspector shows the document, and the drawing route itself loads on open.
  */
 
-import type { Drawing, Part } from '@wren-cad/contracts';
+import type { Drawing, WrenDoc } from '@wren-cad/contracts';
 import { DrawingList, type DrawingListItem } from '@wren-cad/ui/drawing';
 import { useMemo, useSyncExternalStore } from 'react';
 import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 
-/** “ISO · first angle · 2 sheets”, after the part's name when the project has several. */
-const summary = (d: Drawing, parts: readonly Part[]): string =>
-  `${parts.length > 1 ? `${parts.find((p) => p.id === d.subject.partId)?.name ?? 'Missing part'} · ` : ''}${d.standard.family === 'iso' ? 'ISO' : 'ASME'} · ${d.projection === 'first' ? 'first' : 'third'} angle · ${d.sheets.length} sheet${d.sheets.length === 1 ? '' : 's'}`;
+/** What a drawing shows, by name. */
+const subjectName = ({ subject: s }: Drawing, doc: WrenDoc): string =>
+  s.kind === 'part'
+    ? (doc.parts.find((p) => p.id === s.partId)?.name ?? 'Missing part')
+    : (doc.assemblies?.find((a) => a.id === s.assemblyId)?.name ?? 'Missing assembly');
+
+/** “ISO · first angle · 2 sheets”, after the name of what it shows when that could be another. */
+const summary = (d: Drawing, doc: WrenDoc): string =>
+  `${doc.parts.length + (doc.assemblies?.length ?? 0) > 1 ? `${subjectName(d, doc)} · ` : ''}${d.standard.family === 'iso' ? 'ISO' : 'ASME'} · ${d.projection === 'first' ? 'first' : 'third'} angle · ${d.sheets.length} sheet${d.sheets.length === 1 ? '' : 's'}`;
 
 export default function DrawingsSection({
   wb,
@@ -27,8 +33,8 @@ export default function DrawingsSection({
   const doc = useSyncExternalStore(wb.subscribeDoc, wb.getDoc);
   const inAssembly = useObservable(wb.openAssemblyId) !== null;
   const items = useMemo<DrawingListItem[]>(
-    () => doc.drawings.map((d) => ({ id: d.id, name: d.name, summary: summary(d, doc.parts) })),
-    [doc.drawings, doc.parts],
+    () => doc.drawings.map((d) => ({ id: d.id, name: d.name, summary: summary(d, doc) })),
+    [doc],
   );
   return (
     <section

@@ -15,11 +15,13 @@
 import type {
   Annotation,
   AnnotationPlacement,
+  Balloon,
   CenterMark,
   DiffSubject,
   Drawing,
   DrawingTable,
   DrawingView,
+  Instance,
   Markup,
   Part,
   Sheet,
@@ -207,8 +209,25 @@ export function centerMarkLabel(m: CenterMark, drawing?: Drawing): string {
 export function tableLabel(t: DrawingTable, drawing?: Drawing): string {
   if (t.kind === 'holeTable') return `Hole table of ${viewIdLabel(drawing, t.viewId)}`;
   if (t.kind === 'partProperties') return 'Part properties table';
+  if (t.kind === 'partsList') return 'Parts list';
   return 'Table';
 }
+
+/** "Balloon on Pin 2 in View Front"; `doc` = the version the drawing is read in. */
+export function balloonLabel(b: Balloon, drawing: Drawing, doc: WrenDoc): string {
+  const s = drawing.subject;
+  let list = s.kind === 'assembly' ? instancesOf(doc, s.assemblyId) : undefined;
+  let name: string | undefined;
+  for (const id of b.path) {
+    const i = list?.find((x) => x.id === id);
+    name = i?.name;
+    list = i?.of.kind === 'assembly' ? instancesOf(doc, i.of.assemblyId) : undefined;
+  }
+  return `Balloon on ${name ?? 'a removed component'} in ${viewIdLabel(drawing, b.viewId)}`;
+}
+
+const instancesOf = (doc: WrenDoc, assemblyId: string): Instance[] | undefined =>
+  doc.assemblies.find((a) => a.id === assemblyId)?.instances;
 
 export function noteLabel(n: SheetNote): string {
   return typeof n.text === 'string' && n.text.trim() !== '' ? `Note “${snippet(n.text)}”` : 'Note';
@@ -245,13 +264,17 @@ export function annotationLabelIn(
   return fallback;
 }
 
+/** The part a drawing shows; undefined for a drawing of an assembly. */
+export const subjectPartId = (d: Drawing | undefined): string | undefined =>
+  d?.subject?.kind === 'part' ? d.subject.partId : undefined;
+
 /** "Dimension Ø6 in View Front", read in `doc` (names that are gone there come from `docs`). */
 export function placementLabel(
   p: { annotationId: string; viewId: string },
   drawing: Drawing,
   docs: Docs,
 ): string {
-  const pid = drawing.subject?.partId;
+  const pid = subjectPartId(drawing);
   const annotation = annotationLabelIn(docs, pid, p.annotationId);
   let view: string | undefined;
   for (const d of docs) {
@@ -289,6 +312,7 @@ const COLLECTION_KIND = {
   centerMarks: 'view',
   tables: 'drawingTable',
   notes: 'sheetNote',
+  balloons: 'view',
   markup: 'markup',
 } as const;
 
@@ -299,13 +323,14 @@ const ORDER_LABEL: Record<keyof typeof COLLECTION_KIND, string> = {
   centerMarks: 'Centre marks',
   tables: 'Tables',
   notes: 'Sheet notes',
+  balloons: 'Balloons',
   markup: 'Markup',
 };
 
 /**
  * `['drawings', did, <collection>, id, …]`: the subject of an item of a drawing, labelled in the
- * first version that has it. A centre mark has no subject kind of its own: it is shown as part of
- * its view (`kind: 'view'`, the view's id). `undefined` for any other path.
+ * first version that has it. A centre mark and a balloon have no subject kind of their own: they are
+ * shown as part of their view (`kind: 'view'`, the view's id). `undefined` for any other path.
  */
 export function drawingItemSubject(
   docs: Docs,
@@ -324,7 +349,7 @@ export function drawingItemSubject(
     const drawing = drawingIn(d, did);
     const list = drawing?.[key] as { id: string }[] | undefined;
     const item = list?.find((x) => x.id === itemId);
-    if (!drawing || !item) continue;
+    if (!d || !drawing || !item) continue;
     let label: string;
     let id = itemId;
     switch (key) {
@@ -340,6 +365,10 @@ export function drawingItemSubject(
       case 'centerMarks':
         label = centerMarkLabel(item as CenterMark, drawing);
         id = (item as CenterMark).viewId;
+        break;
+      case 'balloons':
+        label = balloonLabel(item as Balloon, drawing, d);
+        id = (item as Balloon).viewId;
         break;
       case 'tables':
         label = tableLabel(item as DrawingTable, drawing);

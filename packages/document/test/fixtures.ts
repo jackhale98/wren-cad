@@ -555,6 +555,70 @@ export function sampleAssemblies(): Assembly[] {
   ];
 }
 
+/** A drawing of `ASM.asm`: put together from the front, taken apart from a corner. */
+export function sampleAssemblyDrawing(): Drawing {
+  const { sheets, standard, projection, template } = sampleDrawing();
+  const sheet = { ...(sheets[0] as Drawing['sheets'][number]), id: DRAWN.sheet };
+  return {
+    id: DRAWN.drawing,
+    name: 'Asm drawing',
+    subject: { kind: 'assembly', assemblyId: ASM.asm },
+    standard,
+    projection,
+    units: 'mm',
+    style: style(),
+    template,
+    sheets: [sheet],
+    views: [
+      {
+        id: DRAWN.front,
+        sheetId: DRAWN.sheet,
+        kind: 'base',
+        orientation: { kind: 'named', name: 'front' },
+        layout: { kind: 'free', position: [100, 100] },
+      },
+      {
+        id: DRAWN.iso,
+        sheetId: DRAWN.sheet,
+        kind: 'iso',
+        parentId: DRAWN.front,
+        corner: 'topRight',
+        explodedViewId: ASM.view,
+        layout: { kind: 'free', position: [250, 150] },
+      },
+    ],
+    placements: [],
+    centerMarks: [],
+    tables: [
+      {
+        id: DRAWN.list,
+        sheetId: DRAWN.sheet,
+        kind: 'partsList',
+        position: [410, 60],
+        anchor: 'bottomRight',
+        columns: ['item', 'quantity', 'name', 'mass'],
+        massUnit: 'kg',
+      },
+    ],
+    notes: [],
+    balloons: [
+      { id: DRAWN.b1, viewId: DRAWN.iso, path: [ASM.block], offset: [30, 40] },
+      { id: DRAWN.b2, viewId: DRAWN.iso, path: [ASM.pair, ASM.subA], offset: [-30, 40] },
+    ],
+    partsList: { level: 'parts' },
+  };
+}
+
+export const DRAWN = {
+  drawing: id(700),
+  sheet: id(701),
+  front: id(702),
+  iso: id(703),
+  list: id(704),
+  b1: id(705),
+  b2: id(706),
+};
+
 export function sampleDoc(): WrenDoc {
   const doc = newDoc({ name: 'Bracket', now: '2026-01-02T03:04:05.000Z', app: 'wren/test' });
   const filletF: Feature = fillet(14, 12);

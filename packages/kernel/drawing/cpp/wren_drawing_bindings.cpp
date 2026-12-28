@@ -5,6 +5,7 @@
 // JS surface (typed in src/drawing/facade.ts):
 //   drawingInfo(): string
 //   loadShape(path: string): string
+//   composeShapes(requestJson: string): string
 //   project(shape: number, requestJson: string): string
 //   configureThreads(count: number): string
 //   release(shape: number): void
@@ -17,6 +18,7 @@
 EMSCRIPTEN_BINDINGS(wren_drawing) {
   emscripten::function("drawingInfo", &whittle::drawingInfo);
   emscripten::function("loadShape", &whittle::loadShape);
+  emscripten::function("composeShapes", &whittle::composeShapes);
   emscripten::function("project", &whittle::project);
   emscripten::function("configureThreads", &whittle::configureThreads);
   emscripten::function("release", &whittle::release);

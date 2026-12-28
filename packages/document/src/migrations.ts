@@ -44,6 +44,12 @@ export const MIGRATIONS: readonly Migration[] = [
       return doc;
     },
   },
+  {
+    from: 5,
+    to: 6,
+    description: 'drawings can show an assembly (ADR-118)',
+    migrate: (doc) => doc,
+  },
 ];
 
 export interface MigrateOptions {

@@ -354,7 +354,7 @@ export function annotationPresentations(
 
   // 1. Drawing placements, in a stable order.
   const drawings = input.drawings
-    .filter((d) => d.subject.partId === input.partId)
+    .filter((d) => d.subject.kind === 'part' && d.subject.partId === input.partId)
     .sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   for (const d of drawings) {
     const solved = solveViews({ drawing: d, bounds: input.bounds, evaluate: input.evaluate });

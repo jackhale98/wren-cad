@@ -26,6 +26,7 @@ import type {
 } from './document';
 import type {
   AnnotationPlacement,
+  Balloon,
   CenterMark,
   Drawing,
   DrawingDefaults,
@@ -196,6 +197,7 @@ export interface DrawingChanges {
   standard?: DrawingStandard;
   projection?: Projection;
   style?: DrawingStyle;
+  partsList?: { level: 'top' | 'parts' };
 }
 
 export type AnnotationCommand =
@@ -301,6 +303,10 @@ export type DrawingCommand =
   | { kind: 'addTable'; drawingId: Id; table: DrawingTable }
   | { kind: 'updateTable'; drawingId: Id; table: DrawingTable }
   | { kind: 'removeTable'; drawingId: Id; tableId: Id }
+  /** Refuses a second balloon on the same component in the same view. */
+  | { kind: 'addBalloons'; drawingId: Id; balloons: Balloon[] }
+  | { kind: 'updateBalloons'; drawingId: Id; balloons: Balloon[] }
+  | { kind: 'removeBalloons'; drawingId: Id; balloonIds: Id[] }
   | { kind: 'addSheetNote'; drawingId: Id; note: SheetNote }
   | { kind: 'updateSheetNote'; drawingId: Id; note: SheetNote }
   | { kind: 'removeSheetNote'; drawingId: Id; noteId: Id }

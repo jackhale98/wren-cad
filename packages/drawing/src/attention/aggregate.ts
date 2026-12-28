@@ -23,6 +23,7 @@ import type {
   UnresolvedRef,
   Vec2,
 } from '@wren-cad/contracts';
+import type { BalloonIssue, PlacedBalloon } from '../balloon/place';
 import type { PlacedAnnotation, PlacementIssue } from '../placement/layout';
 import { zoneAt } from '../template';
 import type { TemplateLayout } from '../template/types';
@@ -34,7 +35,9 @@ export type Severity = 'attention' | 'warning' | 'info';
 export type AttentionSubject =
   | { kind: 'drawing' }
   | { kind: 'view'; viewId: Id }
-  | { kind: 'annotation'; annotationId: Id; placementId?: Id; viewId?: Id };
+  | { kind: 'annotation'; annotationId: Id; placementId?: Id; viewId?: Id }
+  | { kind: 'balloon'; balloonId: Id; viewId: Id }
+  | { kind: 'table'; tableId: Id };
 
 export interface AttentionEntry {
   /** Stable key (list identity, dedupe). */
@@ -47,14 +50,17 @@ export interface AttentionEntry {
   message: string;
   cause?: AttentionCause;
   unresolved?: UnresolvedRef[];
-  issue?: AnnotationIssue | PlacementIssue | ViewProblem;
+  issue?: AnnotationIssue | PlacementIssue | ViewProblem | BalloonIssue;
 }
 
 export interface AttentionInput {
   drawing: Drawing;
-  /** The subject part's annotations; undefined = the part is missing (the whole drawing). */
+  /**
+   * The subject part's annotations; undefined = the part (or the assembly) is missing (the whole
+   * drawing). An assembly has none of its own.
+   */
   annotations: readonly Annotation[] | undefined;
-  /** Existing configuration ids of the subject part. */
+  /** Existing configuration ids of the subject. */
   configurationIds: ReadonlySet<Id>;
   views: ReadonlyMap<Id, ViewSolution>;
   /** Resolutions for a configuration (`null` = Default), as the regen returned them. */
@@ -70,6 +76,9 @@ export interface AttentionInput {
     | undefined;
   /** Layout results per placement. */
   placed: readonly PlacedAnnotation[];
+  balloons?: readonly PlacedBalloon[];
+  /** Tables that reach over the drawing frame. */
+  tablesOutside?: readonly { tableId: Id; sheetId: Id }[];
   /** Template layout per sheet (grid zones). */
   templates: ReadonlyMap<Id, TemplateLayout>;
 }
@@ -190,8 +199,21 @@ function viewMessage(p: ViewProblem): string {
       return `The rotation “${p.expr}” is not an angle`;
     case 'cutInvalid':
       return p.message;
+    case 'explodedViewMissing':
+      return 'The exploded view this one shows no longer exists';
     case 'pointUnresolved':
       return `A ${p.path.startsWith('/cut') ? 'cut line point' : 'detail centre'} follows ${p.ref.name}, which no longer exists`;
+  }
+}
+
+function balloonMessage(i: BalloonIssue): string {
+  switch (i.kind) {
+    case 'componentMissing':
+      return 'A balloon points at a component that is no longer in the assembly';
+    case 'componentNotVisible':
+      return 'A balloon points at a component that can’t be seen in this view';
+    case 'notInPartsList':
+      return 'A balloon points at a component the parts list has no row for';
   }
 }
 
@@ -220,7 +242,7 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
       key: 'drawing:subject',
       severity: 'attention',
       subject: { kind: 'drawing' },
-      message: 'The part this drawing shows no longer exists',
+      message: `The ${drawing.subject.kind} this drawing shows no longer exists`,
     });
   }
   if (drawing.configurationId && !input.configurationIds.has(drawing.configurationId)) {
@@ -361,6 +383,39 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
       }
     }
   }
+
+  for (const b of input.balloons ?? []) {
+    const sheetId = viewById.get(b.viewId)?.sheetId;
+    const z = zone(sheetId, b.circle.center);
+    const base = {
+      subject: { kind: 'balloon' as const, balloonId: b.balloonId, viewId: b.viewId },
+      ...(sheetId ? { sheetId } : {}),
+      ...(z ? { zone: z } : {}),
+    };
+    if (b.suppressed)
+      out.push({
+        ...base,
+        key: `balloon:${b.balloonId}:suppressed`,
+        severity: 'info',
+        message: 'Balloon: its component is not in this configuration',
+      });
+    for (const issue of b.issues)
+      out.push({
+        ...base,
+        key: `balloon:${b.balloonId}:${issue.kind}`,
+        severity: 'attention',
+        message: balloonMessage(issue),
+        issue,
+      });
+  }
+  for (const t of input.tablesOutside ?? [])
+    out.push({
+      key: `table:${t.tableId}:outside`,
+      severity: 'attention',
+      subject: { kind: 'table', tableId: t.tableId },
+      sheetId: t.sheetId,
+      message: 'The parts list does not fit on the sheet',
+    });
 
   // Placed twice in this drawing (hole callouts may appear in any number of views).
   const byAnnotation = new Map<Id, Id[]>();

@@ -14,14 +14,24 @@ import { id, req, sampleDoc } from './fixtures';
 
 describe('migration framework', () => {
   it('converts from version 4 on, one step per version', () => {
-    expect(MIGRATIONS.map((m) => [m.from, m.to])).toEqual([[4, 5]]);
+    expect(MIGRATIONS.map((m) => [m.from, m.to])).toEqual([
+      [4, 5],
+      [5, 6],
+    ]);
     expect(MIGRATIONS.at(-1)?.to).toBe(SCHEMA_VERSION);
   });
 
-  it('4 → 5: a project opens with nothing changed but the version', () => {
+  it('4 → 6: a project opens with nothing changed but the version', () => {
     const doc = { ...sampleDoc(), assemblies: [] };
     const r = migrateDoc({ ...doc, schemaVersion: 4 });
-    expect(r.ok && r.applied).toEqual([5]);
+    expect(r.ok && r.applied).toEqual([5, 6]);
+    expect(r.ok && r.doc).toEqual(doc);
+  });
+
+  it('5 → 6: a project with assemblies opens with nothing changed but the version', () => {
+    const doc = sampleDoc();
+    const r = migrateDoc({ ...doc, schemaVersion: 5 });
+    expect(r.ok && r.applied).toEqual([6]);
     expect(r.ok && r.doc).toEqual(doc);
   });
 
@@ -110,7 +120,7 @@ describe('migration framework', () => {
     expect(failing).toEqual({ ok: false, error: 'Migration 4→5 failed: kaboom' });
     const newer = migrateDoc({ ...newDoc(), schemaVersion: 7 });
     expect(newer.ok).toBe(false);
-    expect(!newer.ok && newer.error).toMatch(/version 7.*up to version 5/);
+    expect(!newer.ok && newer.error).toMatch(/version 7.*up to version 6/);
     expect(migrateDoc({ schemaVersion: -1 }).ok).toBe(false);
     expect(migrateDoc({ schemaVersion: 1.5 }).ok).toBe(false);
     expect(migrateDoc([]).ok).toBe(false);

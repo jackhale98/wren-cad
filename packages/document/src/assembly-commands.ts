@@ -54,11 +54,17 @@ export function compileRemovePart(
   if (doc.parts.length === 1) return err('A project keeps at least one part');
   const users = [
     ...assembliesUsing(doc, { kind: 'part', partId: part.id }),
-    ...doc.drawings.filter((d) => d.subject.partId === part.id).map((d) => d.name),
+    ...drawingsOf(doc, part.id),
   ];
   if (users.length > 0) return err(`‘${part.name}’ is used by ${quoted(users)}`);
   return { ok: true, label: `Delete ${part.name}`, ops: [{ op: 'remove', path: `/parts/${i}` }] };
 }
+
+/** The names of the drawings that show a part or an assembly. */
+const drawingsOf = (doc: WrenDoc, id: Id): string[] =>
+  doc.drawings
+    .filter((d) => (d.subject.kind === 'part' ? d.subject.partId : d.subject.assemblyId) === id)
+    .map((d) => d.name);
 
 /** Why these instances cannot be in this assembly, if they cannot. */
 function sourceProblem(doc: WrenDoc, assemblyId: Id, list: readonly Instance[]): string | null {
@@ -110,7 +116,10 @@ export function compileAssemblyCommand(doc: WrenDoc, cmd: AssemblyCommand): Comp
         ops: cmd.name === a.name ? [] : [{ op: 'replace', path: `${base}/name`, value: cmd.name }],
       };
     case 'removeAssembly': {
-      const users = assembliesUsing(doc, { kind: 'assembly', assemblyId: a.id });
+      const users = [
+        ...assembliesUsing(doc, { kind: 'assembly', assemblyId: a.id }),
+        ...drawingsOf(doc, a.id),
+      ];
       if (users.length > 0) return err(`‘${a.name}’ is used by ${quoted(users)}`);
       return { ok: true, label: `Delete ${a.name}`, ops: [{ op: 'remove', path: base }] };
     }

@@ -12,6 +12,7 @@ import type {
   AnnotationIssue,
   AnnotationPlacement,
   AnnotationResolution,
+  Balloon,
   Drawing,
   DrawingTable,
   DrawingView,
@@ -26,6 +27,16 @@ import type {
 import type { DisplayItem } from '../annotation/display';
 import type { FitDeviationLookup } from '../annotation/tolerance';
 import { type AttentionEntry, aggregateAttention, viewConfiguration } from '../attention/aggregate';
+import { componentHatching, hatchOf } from '../balloon/hatching';
+import {
+  type AssemblyModel,
+  type BalloonContext,
+  balloonRadius,
+  type DrawnComponent,
+  Outlines,
+  type PlacedBalloon,
+  placeBalloon,
+} from '../balloon/place';
 import {
   type FeatureCalloutData,
   layoutPlacement,
@@ -36,8 +47,15 @@ import {
 import type { TitleBlockData } from '../template/title-block';
 import type { TemplateLayout } from '../template/types';
 import { type ExprEvaluator, type RefResolver, solveViews, type ViewSolution } from '../view/solve';
-import { type ComposedSheet, composeSheet, type SheetInput, type TableData } from './compose';
+import {
+  type ComposedSheet,
+  composeSheet,
+  type SheetInput,
+  type TableData,
+  tableItems,
+} from './compose';
 import { constructionItems, constructionShapes, usedConstruction } from './construction';
+import { primitiveBox } from './obstacles';
 
 /** What the views of one configuration are drawn from (audit 2.8). */
 export interface ConfigurationModel {
@@ -51,7 +69,7 @@ export interface ConfigurationModel {
 
 export interface DrawingBuildInput {
   drawing: Drawing;
-  /** Subject part's annotations; undefined = the part is missing. */
+  /** Subject part's annotations (none for an assembly); undefined = the subject is missing. */
   annotations: readonly Annotation[] | undefined;
   configurationIds: ReadonlySet<Id>;
   /** Part bounds (`ShapeForDrawing.bounds`). */
@@ -82,11 +100,14 @@ export interface DrawingBuildInput {
    * passes the part's standalone points too: `constructionNames`).
    */
   isConstruction?: (name: string) => boolean;
+  /** Drawings of assemblies: what balloons, hatching and exploded views need to know. */
+  assembly?: AssemblyModel;
 }
 
 export interface DrawingBuild {
   views: Map<Id, ViewSolution>;
   placed: PlacedAnnotation[];
+  balloons: PlacedBalloon[];
   sheets: ComposedSheet[];
   attention: AttentionEntry[];
   /**
@@ -99,6 +120,10 @@ export interface DrawingBuild {
     placement: AnnotationPlacement,
     moved?: ReadonlyMap<Id, PlacedAnnotation>,
   ): PlacedAnnotation | undefined;
+  /** As `relayout`, for a balloon. */
+  relayoutBalloon(balloon: Balloon): PlacedBalloon | undefined;
+  /** What the balloons of a view are placed from; `undefined` when the view is not drawn. */
+  balloonContext(viewId: Id): BalloonContext | undefined;
 }
 
 export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
@@ -119,6 +144,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
     boundsOf: (v) => modelOf(v).bounds,
     evaluate: input.evaluate,
     ...(input.resolveRef ? { resolveRef: input.resolveRef } : {}),
+    ...(input.assembly ? { explodedViewIds: input.assembly.explodedViewIds } : {}),
   });
   const placed: PlacedAnnotation[] = [];
   const contexts = new Map<Id, Omit<PlacementContext, 'placed'>>();
@@ -146,6 +172,46 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
     if (used.length > 0)
       construction.set(v.id, constructionItems(sol, constructionShapes(sol, used)));
   }
+  const { assembly } = input;
+  const own = drawing.balloons ?? [];
+  const radius = balloonRadius(drawing.style, assembly?.items ?? []);
+  const balloonContexts = new Map<Id, BalloonContext>();
+  const balloonContext = (viewId: Id): BalloonContext | undefined => {
+    const known = balloonContexts.get(viewId);
+    if (known) return known;
+    const view = views.get(viewId);
+    const components = assembly && view?.ok ? assembly.components(view.view) : undefined;
+    if (!assembly || !view?.ok || !components) return undefined;
+    const projection = input.projections.get(viewId);
+    const ctx: BalloonContext = {
+      view,
+      style: drawing.style,
+      radius,
+      model: assembly,
+      components,
+      outlines: projection ? new Outlines(view, projection) : undefined,
+    };
+    balloonContexts.set(viewId, ctx);
+    return ctx;
+  };
+  const relayoutBalloon = (b: Balloon): PlacedBalloon | undefined => {
+    const ctx = balloonContext(b.viewId);
+    return ctx ? placeBalloon(b, ctx) : undefined;
+  };
+  const balloons = own.flatMap((b) => relayoutBalloon(b) ?? []);
+
+  let hatching: Map<string, number> | undefined;
+  const variantOf = (path: readonly Id[]): number => {
+    if (!hatching) {
+      const lists = drawing.views.flatMap((v): (readonly DrawnComponent[])[] => {
+        const list = assembly?.components(v);
+        return list ? [list] : [];
+      });
+      hatching = componentHatching(lists);
+    }
+    return hatchOf(hatching, path);
+  };
+
   const count = drawing.sheets.length;
   const sheets = drawing.sheets.map((s, i) =>
     composeSheet({
@@ -159,9 +225,26 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       ...(input.tables ? { tables: input.tables } : {}),
       ...(input.centerMarkAnchors ? { centerMarkAnchors: input.centerMarkAnchors } : {}),
       construction,
+      balloons,
+      ...(assembly ? { hatchOf: variantOf } : {}),
     }),
   );
   const templates = new Map<Id, TemplateLayout>(sheets.map((s) => [s.sheetId, s.template]));
+  const tablesOutside = drawing.tables.flatMap((t) => {
+    const frame = templates.get(t.sheetId)?.frame;
+    const data = t.kind === 'partsList' && frame ? input.tables?.(t) : undefined;
+    if (!frame || !data) return [];
+    const over = tableItems(t, data, drawing).some((i) => {
+      const b = primitiveBox(i);
+      return b
+        ? b.min[0] < frame.min[0] - 0.01 ||
+            b.min[1] < frame.min[1] - 0.01 ||
+            b.max[0] > frame.max[0] + 0.01 ||
+            b.max[1] > frame.max[1] + 0.01
+        : false;
+    });
+    return over ? [{ tableId: t.id, sheetId: t.sheetId }] : [];
+  });
   const attention = aggregateAttention({
     drawing,
     annotations: input.annotations,
@@ -171,6 +254,8 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
     annotationIssues: input.annotationIssues,
     ...(input.configuration ? { configuration: input.configuration } : {}),
     placed,
+    balloons,
+    tablesOutside,
     templates,
   });
   let placedById: Map<Id, PlacedAnnotation> | undefined;
@@ -191,5 +276,14 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       placed: moved && moved.size > 0 ? new Map([...base, ...moved]) : base,
     });
   };
-  return { views, placed, sheets, attention, relayout };
+  return {
+    views,
+    placed,
+    balloons,
+    sheets,
+    attention,
+    relayout,
+    relayoutBalloon,
+    balloonContext,
+  };
 }

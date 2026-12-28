@@ -4,5 +4,6 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+export * from './curve';
 export * from './frame';
 export * from './solve';

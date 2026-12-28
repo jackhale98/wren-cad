@@ -125,6 +125,81 @@ gp_Dir requireDir(const Json& obj, const char* key, const char* context) {
   return gp_Dir(v);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Composed shapes: several placed parts drawn as one (assemblies, M6 6.6, ADR-118)
+// ---------------------------------------------------------------------------------------------
+
+// The parts of a shape HLR runs on, in order. A loaded shape is one part. The edges and faces of a
+// composed shape are its parts' own, one part after the other, each in TopExp order: every part
+// gets a location of its own, so no two parts share a sub-shape even when they are copies of one
+// part at one place.
+struct Composition {
+  std::vector<TopoDS_Shape> parts;
+  std::vector<int> edgeStart;  // parts + 1 entries: part p has edges [edgeStart[p], edgeStart[p+1])
+  std::vector<int> faceStart;
+
+  // The part of an input edge or face, or −1.
+  int partOfEdge(int edge) const { return partAt(edgeStart, edge); }
+  int partOfFace(int face) const { return partAt(faceStart, face); }
+
+ private:
+  static int partAt(const std::vector<int>& start, int index) {
+    if (index < 0 || start.empty() || index >= start.back()) return -1;
+    const auto it = std::upper_bound(start.begin(), start.end(), index);
+    return static_cast<int>(it - start.begin()) - 1;
+  }
+};
+
+// Composed shapes by handle. The façade is single-threaded (whittle_kernel.h).
+std::map<ShapeHandle, std::shared_ptr<const Composition>>& compositions() {
+  static std::map<ShapeHandle, std::shared_ptr<const Composition>> table;
+  return table;
+}
+
+std::string composeShapesJson(const Json& j) {
+  const Json* parts = j.isObject() ? j.get("parts") : nullptr;
+  if (parts == nullptr || !parts->isArray() || parts->array.empty()) {
+    raiseError("INVALID_INPUT", "composeShapes: 'parts' must name at least one shape");
+  }
+  auto composition = std::make_shared<Composition>();
+  BRep_Builder builder;
+  TopoDS_Compound whole;
+  builder.MakeCompound(whole);
+  std::string counts;
+  int edges = 0;
+  int faces = 0;
+  for (const JsonPtr& p : parts->array) {
+    if (!p->isObject()) raiseError("INVALID_INPUT", "composeShapes: a part must be an object");
+    const std::shared_ptr<const ShapeRecord> record = requireShape(optHandle(*p, "shape"));
+    gp_Trsf place;
+    place.SetDisplacement(gp_Ax3(), gp_Ax3(parseFrame(p->get("frame"))));
+    const TopoDS_Shape placed = record->shape.Moved(TopLoc_Location(place));
+    builder.Add(whole, placed);
+    composition->parts.push_back(placed);
+    composition->edgeStart.push_back(edges);
+    composition->faceStart.push_back(faces);
+    const int e = record->topo().edges.Extent();
+    const int f = record->topo().faces.Extent();
+    edges += e;
+    faces += f;
+    if (!counts.empty()) counts.push_back(',');
+    counts += "{\"edges\":" + std::to_string(e) + ",\"faces\":" + std::to_string(f) + "}";
+  }
+  composition->edgeStart.push_back(edges);
+  composition->faceStart.push_back(faces);
+  ShapeRecord record;
+  record.shape = whole;
+  record.topoCache = std::make_shared<Topo>(whole);
+  if (record.topoCache->edges.Extent() != edges || record.topoCache->faces.Extent() != faces) {
+    // The names of the parts would not line up with the shape: never a guess.
+    raiseError("INTERNAL", "composeShapes: the parts share faces or edges");
+  }
+  const ShapeHandle handle = handles().insert(std::move(record));
+  compositions()[handle] = std::move(composition);
+  return "{\"handle\":" + std::to_string(handle) + ",\"edges\":" + std::to_string(edges) +
+         ",\"faces\":" + std::to_string(faces) + ",\"parts\":[" + counts + "]}";
+}
+
 ViewRequest parseViewRequest(const Json& j) {
   ViewRequest r;
   const Json* frame = j.get("frame");
@@ -409,8 +484,271 @@ void mergePieces(const occ::handle<HLRBRep_Data>& ds, std::vector<HlrPiece>& pie
   pieces = std::move(out);
 }
 
+// Parts that touch along a curved face, or overlap (ADR-118). HLRBRep changes an edge between
+// visible and hidden only where it crosses another edge or outline in the view, which is right for
+// bodies that keep apart or meet on flat faces. It misses two things an assembly is full of:
+//  - an edge that lies on a curved face of another part, as the rim of a hole does on a pin of
+//    exactly its diameter: no crossing is found and the rim shows through the pin;
+//  - an edge that goes into another part, as the sides of a screw in a tapped hole do: nothing
+//    crosses it at that point and the screw shows through the plate.
+// The edges concerned, and only those, are worked out again along the line of sight, against every
+// face of the composed shape. HLRBRep's own breaks and the points where the edge goes through a
+// face are kept as break points; between them the edge is sampled, and a change is bisected.
+class LineOfSight {
+ public:
+  // `parts`: the parts of the shape HLR ran on (after a section cut), null where nothing is left.
+  LineOfSight(const std::vector<TopoDS_Shape>& parts, const ViewFrame& frame) : frame_(frame) {
+    near_.assign(parts.size(), 0);
+    boxes_.resize(parts.size());
+    for (size_t p = 0; p < parts.size(); ++p) {
+      if (parts[p].IsNull()) continue;
+      BRepBndLib::Add(parts[p], boxes_[p], false);
+      if (boxes_[p].IsVoid()) continue;
+      near_[p] = std::min(0.02, 1e-3 * std::sqrt(boxes_[p].SquareExtent()));
+      ShapeMap faces;
+      TopExp::MapShapes(parts[p], TopAbs_FACE, faces);
+      for (int i = 1; i <= faces.Extent(); ++i) {
+        Face f;
+        f.part = static_cast<int>(p);
+        f.face = TopoDS::Face(faces(i));
+        BRepBndLib::Add(f.face, f.box, false);
+        if (f.box.IsVoid()) continue;
+        f.curved = BRepAdaptor_Surface(f.face, false).GetType() != GeomAbs_Plane;
+        f.box.Enlarge(near_[p]);
+        double x0, y0, z0, x1, y1, z1;
+        f.box.Get(x0, y0, z0, x1, y1, z1);
+        for (int k = 0; k < 8; ++k) {
+          const gp_XYZ c((k & 1) ? x1 : x0, (k & 2) ? y1 : y0, (k & 4) ? z1 : z0);
+          f.min = gp_XY(std::min(f.min.X(), c.Dot(frame.x)), std::min(f.min.Y(), c.Dot(frame.y)));
+          f.max = gp_XY(std::max(f.max.X(), c.Dot(frame.x)), std::max(f.max.Y(), c.Dot(frame.y)));
+          f.front = std::max(f.front, c.Dot(frame.z));
+        }
+        faces_.push_back(std::move(f));
+      }
+    }
+  }
+
+  // Works out the visibility of the edges concerned again. `pieces`: visible and hidden ones of
+  // every edge. `partOf`: the part of a piece, −1 = unknown (left alone). `faceOf`: the face of the
+  // shape an outline outlines, null for every other piece.
+  template <typename PartOf, typename FaceOf>
+  void apply(const occ::handle<HLRBRep_Data>& ds, std::vector<HlrPiece>& pieces,
+             const PartOf& partOf, const FaceOf& faceOf) {
+    std::stable_sort(pieces.begin(), pieces.end(), [](const HlrPiece& a, const HlrPiece& b) {
+      if (a.edge != b.edge) return a.edge < b.edge;
+      return a.cls != b.cls ? a.cls < b.cls : a.u1 < b.u1;
+    });
+    std::vector<HlrPiece> out;
+    out.reserve(pieces.size());
+    for (size_t i = 0; i < pieces.size();) {
+      size_t j = i;
+      while (j < pieces.size() && pieces[j].edge == pieces[i].edge && pieces[j].cls == pieces[i].cls)
+        ++j;
+      const int part = partOf(pieces[i]);
+      std::vector<double> breaks;
+      if (part >= 0 && meetsAnother(ds, pieces[i], part, pieces[i].u1, pieces[j - 1].u2, breaks)) {
+        lookAt(ds, pieces, i, j, part, faceOf(pieces[i]), breaks, out);
+      } else {
+        out.insert(out.end(), pieces.begin() + static_cast<long>(i),
+                   pieces.begin() + static_cast<long>(j));
+      }
+      i = j;
+    }
+    pieces = std::move(out);
+  }
+
+ private:
+  struct Face {
+    int part = 0;
+    TopoDS_Face face;
+    Bnd_Box box;
+    bool curved = false;
+    gp_XY min{RealLast(), RealLast()};  // box in the view
+    gp_XY max{RealFirst(), RealFirst()};
+    double front = RealFirst();  // its nearest depth to the viewer
+    std::shared_ptr<IntCurvesFace_Intersector> cross;
+  };
+
+  static IntCurvesFace_Intersector& crossing(Face& f) {
+    if (f.cross == nullptr) f.cross = std::make_shared<IntCurvesFace_Intersector>(f.face, 1e-7);
+    return *f.cross;
+  }
+
+  static double distanceTo(const TopoDS_Face& face, const gp_Pnt& p) {
+    const BRepAdaptor_Surface s(face, false);
+    double u = 0;
+    double v = 0;
+    switch (s.GetType()) {
+      case GeomAbs_Cylinder: ElSLib::Parameters(s.Cylinder(), p, u, v); break;
+      case GeomAbs_Cone: ElSLib::Parameters(s.Cone(), p, u, v); break;
+      case GeomAbs_Sphere: ElSLib::Parameters(s.Sphere(), p, u, v); break;
+      case GeomAbs_Torus: ElSLib::Parameters(s.Torus(), p, u, v); break;
+      default: {
+        GeomAPI_ProjectPointOnSurf q(p, BRep_Tool::Surface(face));
+        return q.NbPoints() > 0 ? q.LowerDistance() : RealLast();
+      }
+    }
+    return s.Value(u, v).Distance(p);
+  }
+
+  // Whether the edge, on [u1, u2], lies on a curved face of another part or goes through a face of
+  // one; `breaks` gets the parameters where it goes through.
+  bool meetsAnother(const occ::handle<HLRBRep_Data>& ds, const HlrPiece& p, int part, double u1,
+                    double u2, std::vector<double>& breaks) {
+    const BRepAdaptor_Curve& c = ds->EDataArray().Value(p.edge).Geometry().GetCurve();
+    constexpr int kProbes = 5;
+    gp_Pnt at[kProbes];
+    for (int i = 0; i < kProbes; ++i) at[i] = c.Value(u1 + (u2 - u1) * (i + 0.5) / kProbes);
+    Bnd_Box box;
+    BndLib_Add3dCurve::Add(c, u1, u2, 0, box);
+    if (box.IsVoid()) return false;
+    occ::handle<BRepAdaptor_Curve> curve;
+    bool meets = false;
+    std::vector<char> close(boxes_.size(), 0);
+    for (size_t k = 0; k < boxes_.size(); ++k) {
+      if (static_cast<int>(k) == part || boxes_[k].IsVoid()) continue;
+      Bnd_Box b = boxes_[k];
+      b.Enlarge(near_[k]);
+      close[k] = b.IsOut(box) ? 0 : 1;
+    }
+    for (Face& f : faces_) {
+      if (!close[static_cast<size_t>(f.part)] || f.box.IsOut(box)) continue;
+      if (f.curved) {
+        bool lies = true;
+        const double near = near_[static_cast<size_t>(f.part)];
+        for (int i = 0; lies && i < kProbes; ++i) lies = distanceTo(f.face, at[i]) <= near;
+        if (lies) {
+          meets = true;
+          continue;
+        }
+      }
+      if (curve.IsNull()) curve = new BRepAdaptor_Curve(c);
+      IntCurvesFace_Intersector& x = crossing(f);
+      x.Perform(curve, u1, u2);
+      if (!x.IsDone()) continue;
+      for (int i = 1; i <= x.NbPnt(); ++i) {
+        if (x.Transition(i) == IntCurveSurface_Tangent) continue;
+        const double u = x.WParameter(i);
+        const double end = 1e-6 * (u2 - u1);
+        if (u <= u1 + end || u >= u2 - end) continue;  // it only starts or ends there
+        breaks.push_back(u);
+        meets = true;
+      }
+    }
+    return meets;
+  }
+
+  // Whether something is in front of the edge at `u`. `own`: the face an outline outlines, whose
+  // line of sight only grazes it there.
+  bool covered(const BRepAdaptor_Curve& c, double u, int part, const TopoDS_Face& own) {
+    const gp_Pnt p = c.Value(u);
+    const gp_XY at = toView(frame_, p);
+    const double depth = p.XYZ().Dot(frame_.z);
+    const gp_Lin sight(p, gp_Dir(frame_.z));
+    for (Face& f : faces_) {
+      if (at.X() < f.min.X() || at.X() > f.max.X() || at.Y() < f.min.Y() || at.Y() > f.max.Y()) {
+        continue;
+      }
+      // Parts that overlap by a hair (a press fit) still show the line where they meet.
+      double from = f.part == part ? 1e-4 : 2.5 * near_[static_cast<size_t>(f.part)];
+      if (!own.IsNull() && f.part == part && f.face.IsSame(own)) {
+        from = 0.02 * std::sqrt(f.box.SquareExtent());
+      }
+      if (f.front < depth + from) continue;
+      IntCurvesFace_Intersector& x = crossing(f);
+      x.Perform(sight, from, RealLast());
+      if (x.IsDone() && x.NbPnt() > 0) return true;
+    }
+    return false;
+  }
+
+  void lookAt(const occ::handle<HLRBRep_Data>& ds, const std::vector<HlrPiece>& pieces, size_t i,
+              size_t j, int part, const TopoDS_Face& own, std::vector<double>& breaks,
+              std::vector<HlrPiece>& out) {
+    const HlrPiece& like = pieces[i];
+    const BRepAdaptor_Curve& c = ds->EDataArray().Value(like.edge).Geometry().GetCurve();
+    const double u1 = like.u1;
+    const double u2 = pieces[j - 1].u2;
+    const double span = u2 - u1;
+    if (!(span > 0)) return;
+    breaks.push_back(u1);
+    breaks.push_back(u2);
+    for (size_t k = i; k < j; ++k) {
+      breaks.push_back(pieces[k].u1);
+      breaks.push_back(pieces[k].u2);
+    }
+    std::sort(breaks.begin(), breaks.end());
+    const bool conic = c.GetType() == GeomAbs_Circle || c.GetType() == GeomAbs_Ellipse;
+    const double step = conic ? kPi / 12 : span / 12;
+    // Cells between break points, tested in their middle.
+    struct Cell {
+      double mid;
+      double end;
+      bool hidden;
+    };
+    std::vector<Cell> cells;
+    for (size_t k = 1; k < breaks.size(); ++k) {
+      const double a = breaks[k - 1];
+      const double b = breaks[k];
+      if (b - a <= 1e-7 * span) continue;
+      const int n = std::max(1, static_cast<int>(std::ceil((b - a) / step - 1e-9)));
+      for (int m = 0; m < n; ++m) {
+        const double mid = a + (b - a) * (m + 0.5) / n;
+        cells.push_back(Cell{mid, a + (b - a) * (m + 1) / n, covered(c, mid, part, own)});
+      }
+    }
+    auto emit = [&](double a, double b, bool hidden) {
+      if (b - a <= 1e-7 * span) return;  // the line of sight only touched an edge there
+      HlrPiece q = like;
+      q.u1 = a;
+      q.u2 = b;
+      q.visible = !hidden;
+      out.push_back(q);
+    };
+    double from = u1;
+    for (size_t k = 1; k < cells.size(); ++k) {
+      const Cell& before = cells[k - 1];
+      if (before.hidden == cells[k].hidden) continue;
+      double a = before.mid;
+      double b = cells[k].mid;
+      // The change is mostly at the break point between the two.
+      const double tiny = 1e-6 * span;
+      if (covered(c, before.end - tiny, part, own) == before.hidden &&
+          covered(c, before.end + tiny, part, own) != before.hidden) {
+        a = b = before.end;
+      }
+      const double lo = a;
+      const double hi = b;
+      while (b - a > 1e-8 * span) {
+        const double m = 0.5 * (a + b);
+        (covered(c, m, part, own) == before.hidden ? a : b) = m;
+      }
+      // The tolerance of `covered` moves a change a little: put it back on the break point it is of.
+      const gp_XY at = toView(frame_, c.Value(b));
+      double nearest = 5 * *std::max_element(near_.begin(), near_.end());
+      for (auto it = std::lower_bound(breaks.begin(), breaks.end(), lo);
+           it != breaks.end() && *it <= hi; ++it) {
+        const double off = (toView(frame_, c.Value(*it)) - at).Modulus();
+        if (off < nearest) {
+          nearest = off;
+          b = *it;
+        }
+      }
+      emit(from, b, before.hidden);
+      from = b;
+    }
+    if (!cells.empty()) emit(from, u2, cells.back().hidden);
+  }
+
+  ViewFrame frame_;
+  std::vector<Bnd_Box> boxes_;  // by part
+  std::vector<double> near_;    // mm, by part: this close to a curved face of it is on the face
+  std::vector<Face> faces_;
+};
+
 void runExact(const TopoDS_Shape& shape, const ViewRequest& req, const EdgeOrigin& originOf,
               const FaceOrigin& faceOriginOf, const CutFaceOf& cutFaceOf,
+              const Composition* composition, const std::vector<TopoDS_Shape>& parts,
               std::vector<OutCurve>& out) {
   occ::handle<HLRBRep_Algo> algo = new HLRBRep_Algo();
   algo->Add(shape);
@@ -440,7 +778,8 @@ void runExact(const TopoDS_Shape& shape, const ViewRequest& req, const EdgeOrigi
   for (const int typ : types) {
     if (!req.smooth && (typ == 3 || typ == 4)) continue;
     collector.collect(typ, true);
-    if (req.hidden) collector.collect(typ, false);
+    // LineOfSight needs both: a hidden piece may turn out visible.
+    if (req.hidden || composition != nullptr) collector.collect(typ, false);
   }
 
   std::vector<int> originOfDs(static_cast<size_t>(ds->NbEdges()) + 1, -2);
@@ -500,6 +839,26 @@ void runExact(const TopoDS_Shape& shape, const ViewRequest& req, const EdgeOrigi
       // A seam on the silhouette: the face it is closed on (it has no other).
       p.face = inputFaceOf(p.iface);
       p.cutFace = inputCutFace(p.edge);
+    }
+  }
+  if (composition != nullptr) {
+    LineOfSight sight(parts, req.frame);
+    sight.apply(
+        ds, pieces,
+        [&](const HlrPiece& p) {
+          const int byEdge = composition->partOfEdge(p.index);
+          return byEdge >= 0 ? byEdge : composition->partOfFace(p.face >= 0 ? p.face : p.cutFace);
+        },
+        [&](const HlrPiece& p) {
+          if (p.face < 0 || p.iface < 1 || p.iface > ds->FaceMap().Extent()) return TopoDS_Face();
+          const TopoDS_Shape old = topoData.NewSOldS(ds->FaceMap().FindKey(p.iface));
+          return !old.IsNull() && old.ShapeType() == TopAbs_FACE ? TopoDS::Face(old)
+                                                                 : TopoDS_Face();
+        });
+    if (!req.hidden) {
+      pieces.erase(std::remove_if(pieces.begin(), pieces.end(),
+                                  [](const HlrPiece& p) { return !p.visible; }),
+                   pieces.end());
     }
   }
   mergePieces(ds, pieces);
@@ -723,16 +1082,124 @@ void runDraft(const TopoDS_Shape& shape, const ViewRequest& req, const EdgeOrigi
 // Section views
 // ---------------------------------------------------------------------------------------------
 
+using ShapeIndex = NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher>;
+
+int indexIn(const ShapeIndex& map, const TopoDS_Shape& s) {
+  const int* i = s.IsNull() ? nullptr : map.Seek(s);
+  return i == nullptr ? -1 : *i;
+}
+
+struct CutFace {
+  int segment;  // cut-line segment
+  int part;     // the part it cuts through (0 for a loaded shape)
+  TopoDS_Face face;
+};
+
 struct SectionCut {
   TopoDS_Shape result;
-  std::vector<int> edgeOrigin;  // by result edge (0-based TopExp order): input edge or −1
-  std::vector<int> faceOrigin;  // by result face (0-based TopExp order): input face or −1
-  // By result edge (0-based TopExp order): for an edge of a cut face, the input face the cut passes
-  // through along it (its other face's faceOrigin); −1 for every other edge, a step between two
-  // cut faces, an edge shared with a tool's step face, or an unknown neighbour.
-  std::vector<int> edgeCutFace;
-  std::vector<std::pair<int, TopoDS_Face>> faces;  // (cut segment, face on the cutting surface)
+  std::vector<TopoDS_Shape> parts;  // by part: what is left of it, null = nothing
+  ShapeIndex edgeOrigin;            // result edge → input edge
+  ShapeIndex faceOrigin;            // result face → input face
+  // Edges of the cut faces → the input face the cut passes through along them (its other face's
+  // faceOrigin). A step between two cut faces, an edge shared with a tool's step face and one with
+  // an unknown neighbour are not in it.
+  ShapeIndex edgeCutFace;
+  std::vector<CutFace> faces;
 };
+
+// Cuts one part with the section's tools and records where its faces and edges come from.
+void cutPart(const Composition& composition, size_t p, const ShapeMap& inputEdges,
+             const ShapeMap& inputFaces, const ShapeList& tools, const std::vector<Bnd_Box>& reach,
+             const std::vector<std::pair<int, TopoDS_Shape>>& segmentFaces, SectionCut& cut) {
+  const TopoDS_Shape& shape = composition.parts[p];
+  const int e0 = composition.edgeStart[p];
+  const int e1 = composition.edgeStart[p + 1];
+  const int f0 = composition.faceStart[p];
+  const int f1 = composition.faceStart[p + 1];
+  if (composition.parts.size() > 1) {
+    Bnd_Box box;
+    BRepBndLib::Add(shape, box);
+    bool reached = false;
+    for (const Bnd_Box& r : reach) reached = reached || !r.IsOut(box);
+    if (!reached) {
+      cut.parts[p] = shape;
+      for (int i = e0; i < e1; ++i) cut.edgeOrigin.Bind(inputEdges(i + 1), i);
+      for (int i = f0; i < f1; ++i) cut.faceOrigin.Bind(inputFaces(i + 1), i);
+      return;
+    }
+  }
+  ShapeList args;
+  args.Append(shape);
+  BRepAlgoAPI_BooleanOperation bop;
+  bop.SetOperation(BOPAlgo_CUT);
+  bop.SetArguments(args);
+  bop.SetTools(tools);
+  bop.SetNonDestructive(true);  // the loaded shape stays cached for other views
+#if defined(__EMSCRIPTEN_PTHREADS__)
+  bop.SetRunParallel(true);
+#else
+  bop.SetRunParallel(false);
+#endif
+  bop.Build();
+  if (bop.HasErrors() || !bop.IsDone()) {
+    std::ostringstream diag;
+    bop.DumpErrors(diag);
+    raiseError("OPERATION_FAILED", "The section cut failed",
+               "Move the cut line slightly; it may run exactly along a face or an edge.",
+               diag.str());
+  }
+  const TopoDS_Shape result = bop.Shape();
+  const Topo rt(result);
+  if (rt.faces.Extent() == 0) return;  // nothing of it is left
+  cut.parts[p] = result;
+  // Images of an input sub-shape in the result: itself when it was not touched, and its pieces.
+  auto images = [&](const TopoDS_Shape& s, const ShapeMap& in, int i, ShapeIndex& origin) {
+    if (in.Contains(s)) origin.Bind(s, i);
+    for (const TopoDS_Shape& m : bop.Modified(s)) {
+      if (in.Contains(m)) origin.Bind(m, i);
+    }
+  };
+  for (int i = e0; i < e1; ++i) images(inputEdges(i + 1), rt.edges, i, cut.edgeOrigin);
+  // Faces likewise, so the far half of a cut cylinder keeps its outline's face name.
+  for (int i = f0; i < f1; ++i) images(inputFaces(i + 1), rt.faces, i, cut.faceOrigin);
+
+  ShapeMap cutFaces;
+  const size_t firstFace = cut.faces.size();
+  auto cutFace = [&](int segment, const TopoDS_Shape& f) {
+    if (f.ShapeType() != TopAbs_FACE || !rt.faces.Contains(f)) return;
+    cut.faces.push_back(CutFace{segment, static_cast<int>(p), TopoDS::Face(f)});
+    cutFaces.Add(f);
+  };
+  for (const auto& sf : segmentFaces) {
+    const ShapeList& pieces = bop.Modified(sf.second);
+    if (pieces.IsEmpty()) cutFace(sf.first, sf.second);
+    for (const TopoDS_Shape& m : pieces) cutFace(sf.first, m);
+  }
+  // Names for the cut faces' edges (ADR-095): an edge of a cut face between exactly two distinct
+  // faces of the result, the other one not a cut face and mapped back to an input face, carries
+  // that input face. Anything else has none; never a guess.
+  ShapeListMap edgeFaces;
+  TopExp::MapShapesAndAncestors(result, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
+  for (size_t k = firstFace; k < cut.faces.size(); ++k) {
+    for (TopExp_Explorer ex(cut.faces[k].face, TopAbs_EDGE); ex.More(); ex.Next()) {
+      const TopoDS_Shape& e = ex.Current();
+      const int ai = edgeFaces.FindIndex(e);
+      if (ai < 1) continue;
+      // The distinct faces on the edge (a face is listed twice on its seam).
+      std::vector<TopoDS_Shape> around;
+      for (const TopoDS_Shape& f : edgeFaces(ai)) {
+        bool seen = false;
+        for (const TopoDS_Shape& g : around) seen = seen || g.IsSame(f);
+        if (!seen) around.push_back(f);
+      }
+      if (around.size() != 2) continue;
+      const bool cut0 = cutFaces.Contains(around[0]);
+      if (cut0 == cutFaces.Contains(around[1])) continue;
+      const int named = indexIn(cut.faceOrigin, cut0 ? around[1] : around[0]);
+      if (named >= 0) cut.edgeCutFace.Bind(e, named);
+    }
+  }
+}
 
 // Cuts away the material on the viewer's side of the cutting surface: the cut line swept along
 // `along`. Each segment P_i P_{i+1} not parallel to the viewing direction gets one prism tool, the
@@ -741,8 +1208,14 @@ struct SectionCut {
 // union of the quads is everything on the viewer's side of the line, so full, offset (stepped)
 // and half (L-shaped) sections need no special cases, and a step parallel to the viewing
 // direction cuts nothing of its own. The cut faces are the images of the tools' segment faces.
+//
+// Every part of a composed shape is cut by itself, with the same tools: parts that touch or overlap
+// slightly are no valid argument of one boolean operation (OCCT then cuts some and leaves others),
+// and cut together their contact faces would leave lines on each other. A part that no tool reaches
+// stays as it is.
 SectionCut cutForSection(const TopoDS_Shape& shape, const ShapeMap& inputEdges,
-                         const ShapeMap& inputFaces, const SectionSpec& spec) {
+                         const ShapeMap& inputFaces, const Composition& composition,
+                         const SectionSpec& spec) {
   Bnd_Box box;
   BRepBndLib::Add(shape, box);
   if (box.IsVoid()) raiseError("INVALID_INPUT", "The part is empty; there is nothing to section");
@@ -814,98 +1287,36 @@ SectionCut cutForSection(const TopoDS_Shape& shape, const ShapeMap& inputEdges,
                "Draw the cut line across the part.");
   }
 
-  ShapeList args;
-  args.Append(shape);
-  BRepAlgoAPI_BooleanOperation bop;
-  bop.SetOperation(BOPAlgo_CUT);
-  bop.SetArguments(args);
-  bop.SetTools(tools);
-  bop.SetNonDestructive(true);  // the loaded shape stays cached for other views
-#if defined(__EMSCRIPTEN_PTHREADS__)
-  bop.SetRunParallel(true);
-#else
-  bop.SetRunParallel(false);
-#endif
-  bop.Build();
-  if (bop.HasErrors() || !bop.IsDone()) {
-    std::ostringstream diag;
-    bop.DumpErrors(diag);
-    raiseError("OPERATION_FAILED", "The section cut failed",
-               "Move the cut line slightly; it may run exactly along a face or an edge.",
-               diag.str());
+  std::vector<Bnd_Box> reach;
+  for (const TopoDS_Shape& t : tools) {
+    reach.emplace_back();
+    BRepBndLib::Add(t, reach.back());
   }
   SectionCut cut;
-  cut.result = bop.Shape();
-  const Topo rt(cut.result);
-  if (rt.faces.Extent() == 0) {
-    raiseError("INVALID_INPUT", "The section removes the whole part",
+  const size_t count = composition.parts.size();
+  cut.parts.resize(count);
+  for (size_t p = 0; p < count; ++p) {
+    cutPart(composition, p, inputEdges, inputFaces, tools, reach, segmentFaces, cut);
+  }
+  if (count == 1) {
+    cut.result = cut.parts[0];
+  } else {
+    BRep_Builder builder;
+    TopoDS_Compound left;
+    builder.MakeCompound(left);
+    bool any = false;
+    for (const TopoDS_Shape& p : cut.parts) {
+      if (p.IsNull()) continue;
+      builder.Add(left, p);
+      any = true;
+    }
+    if (any) cut.result = left;
+  }
+  if (cut.result.IsNull()) {
+    raiseError("INVALID_INPUT",
+               count == 1 ? "The section removes the whole part"
+                          : "The section removes the whole assembly",
                "Look at the cut from the other side.");
-  }
-  cut.edgeOrigin.assign(static_cast<size_t>(rt.edges.Extent()), -1);
-  for (int i = 1; i <= inputEdges.Extent(); ++i) {
-    const TopoDS_Shape& e = inputEdges(i);
-    const int kept = rt.edges.FindIndex(e);
-    if (kept > 0) cut.edgeOrigin[static_cast<size_t>(kept - 1)] = i - 1;
-    for (const TopoDS_Shape& m : bop.Modified(e)) {
-      const int idx = rt.edges.FindIndex(m);
-      if (idx > 0) cut.edgeOrigin[static_cast<size_t>(idx - 1)] = i - 1;
-    }
-  }
-  // Faces likewise, so the far half of a cut cylinder keeps its outline's face name.
-  cut.faceOrigin.assign(static_cast<size_t>(rt.faces.Extent()), -1);
-  for (int i = 1; i <= inputFaces.Extent(); ++i) {
-    const TopoDS_Shape& f = inputFaces(i);
-    const int kept = rt.faces.FindIndex(f);
-    if (kept > 0) cut.faceOrigin[static_cast<size_t>(kept - 1)] = i - 1;
-    for (const TopoDS_Shape& m : bop.Modified(f)) {
-      const int idx = rt.faces.FindIndex(m);
-      if (idx > 0) cut.faceOrigin[static_cast<size_t>(idx - 1)] = i - 1;
-    }
-  }
-  for (const auto& sf : segmentFaces) {
-    const ShapeList& images = bop.Modified(sf.second);
-    if (images.IsEmpty()) {
-      if (rt.faces.Contains(sf.second)) cut.faces.emplace_back(sf.first, TopoDS::Face(sf.second));
-      continue;
-    }
-    for (const TopoDS_Shape& m : images) {
-      if (m.ShapeType() == TopAbs_FACE && rt.faces.Contains(m)) {
-        cut.faces.emplace_back(sf.first, TopoDS::Face(m));
-      }
-    }
-  }
-  // Names for the cut faces' edges (ADR-095): an edge of a cut face between exactly two distinct
-  // faces of the result, the other one not a cut face and mapped back to an input face, carries
-  // that input face. Anything else stays −1; never a guess.
-  cut.edgeCutFace.assign(static_cast<size_t>(rt.edges.Extent()), -1);
-  ShapeMap cutFaces;
-  for (const auto& cf : cut.faces) cutFaces.Add(cf.second);
-  ShapeListMap edgeFaces;
-  TopExp::MapShapesAndAncestors(cut.result, TopAbs_EDGE, TopAbs_FACE, edgeFaces);
-  for (const auto& cf : cut.faces) {
-    for (TopExp_Explorer ex(cf.second, TopAbs_EDGE); ex.More(); ex.Next()) {
-      const TopoDS_Shape& e = ex.Current();
-      const int ei = rt.edges.FindIndex(e);
-      const int ai = edgeFaces.FindIndex(e);
-      if (ei < 1 || ai < 1) continue;
-      // The distinct faces on the edge (a face is listed twice on its seam).
-      std::vector<TopoDS_Shape> around;
-      for (const TopoDS_Shape& f : edgeFaces(ai)) {
-        bool seen = false;
-        for (const TopoDS_Shape& g : around) seen = seen || g.IsSame(f);
-        if (!seen) around.push_back(f);
-      }
-      int named = -1;
-      if (around.size() == 2) {
-        const bool cut0 = cutFaces.Contains(around[0]);
-        const bool cut1 = cutFaces.Contains(around[1]);
-        if (cut0 != cut1) {
-          const int fi = rt.faces.FindIndex(cut0 ? around[1] : around[0]);
-          if (fi > 0) named = cut.faceOrigin[static_cast<size_t>(fi - 1)];
-        }
-      }
-      cut.edgeCutFace[static_cast<size_t>(ei - 1)] = named >= 0 ? named : -1;
-    }
   }
   return cut;
 }
@@ -945,11 +1356,18 @@ std::vector<std::vector<Curve2D>> faceLoops(const TopoDS_Face& face, const ViewF
 // One view
 // ---------------------------------------------------------------------------------------------
 
-std::string projectViewJson(const ShapeRecord& record, const ViewRequest& req) {
+// `composed`: the parts of a composed shape, null for a loaded one.
+std::string projectViewJson(const ShapeRecord& record, const Composition* composed,
+                            const ViewRequest& req) {
   const ShapeMap& inputEdges = record.topo().edges;
   const ShapeMap& inputFaces = record.topo().faces;
   std::vector<OutCurve> curves;
-  std::vector<std::pair<int, std::vector<std::vector<Curve2D>>>> sectionFaces;
+  struct SectionFace {
+    int segment;
+    int part;
+    std::vector<std::vector<Curve2D>> loops;
+  };
+  std::vector<SectionFace> sectionFaces;
   double cutMs = 0;
   double hlrMs = 0;
   int edges = inputEdges.Extent();
@@ -959,44 +1377,45 @@ std::string projectViewJson(const ShapeRecord& record, const ViewRequest& req) {
   EdgeOrigin originOf = [&](const TopoDS_Shape& e) { return inputEdges.FindIndex(e) - 1; };
   FaceOrigin faceOriginOf = [&](const TopoDS_Shape& f) { return inputFaces.FindIndex(f) - 1; };
   CutFaceOf cutFaceOf = [](const TopoDS_Shape&) { return -1; };
+  std::vector<TopoDS_Shape> parts;
+  if (composed != nullptr) parts = composed->parts;
   SectionCut cut;
   if (req.hasSection) {
     const auto t0 = std::chrono::steady_clock::now();
-    cut = cutForSection(record.shape, inputEdges, inputFaces, req.section);
+    Composition whole;
+    if (composed == nullptr) {
+      whole.parts = {record.shape};
+      whole.edgeStart = {0, edges};
+      whole.faceStart = {0, faces};
+    }
+    cut = cutForSection(record.shape, inputEdges, inputFaces, composed ? *composed : whole,
+                        req.section);
     cutMs = elapsedMs(t0);
     target = cut.result;
-    auto resultTopo = std::make_shared<Topo>(cut.result);
-    edges = resultTopo->edges.Extent();
-    faces = resultTopo->faces.Extent();
-    originOf = [resultTopo, &cut](const TopoDS_Shape& e) {
-      const int idx = resultTopo->edges.FindIndex(e);
-      return idx > 0 ? cut.edgeOrigin[static_cast<size_t>(idx - 1)] : -1;
-    };
-    faceOriginOf = [resultTopo, &cut](const TopoDS_Shape& f) {
-      const int idx = resultTopo->faces.FindIndex(f);
-      return idx > 0 ? cut.faceOrigin[static_cast<size_t>(idx - 1)] : -1;
-    };
-    cutFaceOf = [resultTopo, &cut](const TopoDS_Shape& e) {
-      if (e.IsNull() || e.ShapeType() != TopAbs_EDGE) return -1;
-      const int idx = resultTopo->edges.FindIndex(e);
-      return idx > 0 ? cut.edgeCutFace[static_cast<size_t>(idx - 1)] : -1;
-    };
+    parts = cut.parts;
+    const Topo resultTopo(cut.result);
+    edges = resultTopo.edges.Extent();
+    faces = resultTopo.faces.Extent();
+    originOf = [&cut](const TopoDS_Shape& e) { return indexIn(cut.edgeOrigin, e); };
+    faceOriginOf = [&cut](const TopoDS_Shape& f) { return indexIn(cut.faceOrigin, f); };
+    cutFaceOf = [&cut](const TopoDS_Shape& e) { return indexIn(cut.edgeCutFace, e); };
     // Cut faces, ordered per segment by the centre of their box in the view (x, then y).
     std::vector<std::tuple<int, double, double, size_t>> order;
     for (size_t i = 0; i < cut.faces.size(); ++i) {
       Bnd_Box fb;
-      BRepBndLib::Add(cut.faces[i].second, fb);
+      BRepBndLib::Add(cut.faces[i].face, fb);
       double fx0, fy0, fz0, fx1, fy1, fz1;
       fb.Get(fx0, fy0, fz0, fx1, fy1, fz1);
       const gp_XY c = toView(req.frame, gp_Pnt(0.5 * (fx0 + fx1), 0.5 * (fy0 + fy1),
                                                0.5 * (fz0 + fz1)));
-      order.emplace_back(cut.faces[i].first, std::round(c.X() * 1e6) / 1e6,
+      order.emplace_back(cut.faces[i].segment, std::round(c.X() * 1e6) / 1e6,
                          std::round(c.Y() * 1e6) / 1e6, i);
     }
     std::sort(order.begin(), order.end());
     for (const auto& o : order) {
-      const TopoDS_Face& face = cut.faces[std::get<3>(o)].second;
-      sectionFaces.emplace_back(std::get<0>(o), faceLoops(face, req.frame, req.sampleTolerance));
+      const CutFace& f = cut.faces[std::get<3>(o)];
+      sectionFaces.push_back(
+          SectionFace{f.segment, f.part, faceLoops(f.face, req.frame, req.sampleTolerance)});
     }
   }
 
@@ -1004,8 +1423,8 @@ std::string projectViewJson(const ShapeRecord& record, const ViewRequest& req) {
   if (req.hasSection && req.section.slice) {
     // The cut faces only: their boundaries, all visible (they face the viewer).
     ShapeMap seen;
-    for (const auto& sf : cut.faces) {
-      for (TopExp_Explorer ex(sf.second, TopAbs_EDGE); ex.More(); ex.Next()) {
+    for (const CutFace& sf : cut.faces) {
+      for (TopExp_Explorer ex(sf.face, TopAbs_EDGE); ex.More(); ex.Next()) {
         const TopoDS_Edge& e = TopoDS::Edge(ex.Current());
         if (BRep_Tool::Degenerated(e) || seen.Contains(e)) continue;
         seen.Add(e);
@@ -1023,7 +1442,7 @@ std::string projectViewJson(const ShapeRecord& record, const ViewRequest& req) {
       }
     }
   } else if (req.exact) {
-    runExact(target, req, originOf, faceOriginOf, cutFaceOf, curves);
+    runExact(target, req, originOf, faceOriginOf, cutFaceOf, composed, parts, curves);
   } else {
     runDraft(target, req, originOf, faceOriginOf, cutFaceOf, curves);
   }
@@ -1065,8 +1484,10 @@ std::string projectViewJson(const ShapeRecord& record, const ViewRequest& req) {
   out += "],\"sectionFaces\":[";
   for (size_t i = 0; i < sectionFaces.size(); ++i) {
     if (i > 0) out.push_back(',');
-    out += "{\"segment\":" + std::to_string(sectionFaces[i].first) + ",\"loops\":[";
-    const auto& loops = sectionFaces[i].second;
+    out += "{\"segment\":" + std::to_string(sectionFaces[i].segment);
+    if (composed != nullptr) out += ",\"part\":" + std::to_string(sectionFaces[i].part);
+    out += ",\"loops\":[";
+    const auto& loops = sectionFaces[i].loops;
     for (size_t l = 0; l < loops.size(); ++l) {
       if (l > 0) out.push_back(',');
       out.push_back('[');

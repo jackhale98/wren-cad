@@ -45,13 +45,21 @@ std::string loadShape(const std::string& path) {
   });
 }
 
+std::string composeShapes(const std::string& requestJson) {
+  return guarded("composeShapes", [&]() {
+    return okJson(composeShapesJson(*JsonParser(requestJson).parseDocument()));
+  });
+}
+
 std::string project(ShapeHandle shape, const std::string& requestJson) {
   return guarded("project", [&]() {
     const std::shared_ptr<const ShapeRecord> record = requireShape(shape);
     const JsonPtr request = JsonParser(requestJson).parseDocument();
     if (!request->isObject()) raiseError("INVALID_INPUT", "project: the request must be an object");
     const ViewRequest req = parseViewRequest(*request);
-    return okJson(projectViewJson(*record, req));
+    const auto composed = compositions().find(shape);
+    return okJson(projectViewJson(
+        *record, composed == compositions().end() ? nullptr : composed->second.get(), req));
   });
 }
 
@@ -75,6 +83,7 @@ std::string configureThreads(int32_t count) {
 void release(ShapeHandle shape) {
   try {
     handles().erase(shape);
+    compositions().erase(shape);
   } catch (...) {
     // Never throw across the boundary; releasing an unknown handle is a no-op.
   }

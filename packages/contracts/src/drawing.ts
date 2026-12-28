@@ -7,7 +7,7 @@
  */
 
 import type { GpsStandard, RefPoint, SurfaceFinishStandard } from './annotation';
-import type { EntityRef, Expr, Id, Vec2, Vec3 } from './document';
+import type { EntityRef, Expr, Frame, Id, Vec2, Vec3 } from './document';
 import type { KernelError } from './kernel';
 import type { ShapeForDrawing } from './modeling';
 import type { StandardView } from './viewport';
@@ -219,6 +219,11 @@ export interface BaseView extends ViewBase {
   orientation: ViewOrientation;
   /** In-plane rotation, an angle `Expr` (CCW). Children re-derive from it. */
   rotation?: Expr;
+  /**
+   * Of the assembly's exploded views, the one this view and what is derived from it show; absent =
+   * put together. A missing id is needs attention.
+   */
+  explodedViewId?: Id;
   layout: { kind: 'free'; position: Vec2 };
 }
 
@@ -236,6 +241,8 @@ export interface IsoView extends ViewBase {
   kind: 'iso';
   parentId: Id;
   corner: IsoCorner;
+  /** As `BaseView.explodedViewId`; absent = the parent's, `null` = put together. */
+  explodedViewId?: Id | null;
   layout: { kind: 'free'; position: Vec2 };
 }
 
@@ -359,7 +366,7 @@ export type PartPropertyColumn =
 /**
  * Part properties table (owner D3): one row for the drawing's configuration, or one row per listed
  * configuration (`null` = Default) for tabulated drawings. Values come from the resolved
- * configuration (mass from its background build, ADR-079); never stored. BOM: M6.
+ * configuration (mass from its background build, ADR-079); never stored.
  */
 export interface PartPropertiesTable extends TableBase {
   kind: 'partProperties';
@@ -380,7 +387,44 @@ export interface DrawingHoleTable extends TableBase {
   holes: 'all' | Id[];
 }
 
-export type DrawingTable = PartPropertiesTable | DrawingHoleTable;
+export type PartsListColumn =
+  | 'item'
+  | 'quantity'
+  | 'partNumber'
+  | 'name'
+  | 'configuration'
+  | 'description'
+  | 'material'
+  | 'massEach'
+  | 'mass';
+
+/**
+ * The parts list of the drawing's assembly (ISO 7573, ADR-118): the rows are the document
+ * package's `partsList` at `Drawing.partsList.level`; never stored. With an anchor at the bottom
+ * the headings are at the bottom and the list grows upwards, as it does above a title block.
+ */
+export interface DrawingPartsList extends TableBase {
+  kind: 'partsList';
+  columns: PartsListColumn[];
+  massUnit?: 'g' | 'kg';
+}
+
+export type DrawingTable = PartPropertiesTable | DrawingHoleTable | DrawingPartsList;
+
+/**
+ * An item reference (ISO 6433): the number of a component's row in the parts list, in a circle
+ * with a leader to the component. The number is never stored. The leader ends at the point of the
+ * component's visible outline nearest to the circle, so it needs no topological reference; a
+ * component that is gone or not visible in the view is needs attention.
+ */
+export interface Balloon {
+  id: Id;
+  viewId: Id;
+  /** Which component: ids of instances from the drawing's assembly inwards, as `EntityRef.path`. */
+  path: Id[];
+  /** Centre of the circle from the centre of the component's box in the view, sheet mm. */
+  offset: Vec2;
+}
 
 /** Free text on a sheet (general notes). `{slot}` tokens resolve like title-block slots. */
 export interface SheetNote {
@@ -415,8 +459,8 @@ export interface Markup {
   resolved?: boolean;
 }
 
-/** M4 drawings show one part; M6 adds `{ kind: 'assembly' }`. */
-export type DrawingSubject = { kind: 'part'; partId: Id };
+/** What a drawing shows. */
+export type DrawingSubject = { kind: 'part'; partId: Id } | { kind: 'assembly'; assemblyId: Id };
 
 /**
  * A drawing (one file, `drawings/<slug>.drawing.json`). Flat, id-keyed collections reference their
@@ -444,6 +488,13 @@ export interface Drawing {
   centerMarks: CenterMark[];
   tables: DrawingTable[];
   notes: SheetNote[];
+  /** Only in drawings of assemblies; absent when there are none. */
+  balloons?: Balloon[];
+  /**
+   * What the balloons and the parts list count: `top` (absent) = a sub-assembly is one item,
+   * `parts` = the parts in it are. One for the drawing, so that both show the same numbers.
+   */
+  partsList?: { level: 'top' | 'parts' };
   markup?: Markup[];
 }
 
@@ -484,6 +535,11 @@ export interface ProjectedCurve {
    * exactly one named model face.
    */
   cutFace?: string;
+  /**
+   * Composed shapes (assemblies): the component the curve belongs to, as `EntityRef.path` names it.
+   * The names above are those of its part. Absent for a part, and on steps between two cut segments.
+   */
+  path?: Id[];
   curve: Curve2;
 }
 
@@ -493,7 +549,7 @@ export interface ProjectedCurve {
  * thread (trap T12).
  */
 export interface ViewProjectionRequest {
-  /** A shape loaded with `loadShape` (`ShapeForDrawing.key`). */
+  /** A shape loaded with `loadShape` or made with `composeShape`. */
   shapeKey: string;
   /** View right / up in part coordinates (resolved from orientation, rotation and the parent chain). */
   frame: { x: Vec3; y: Vec3 };
@@ -516,18 +572,44 @@ export interface ViewProjection {
   curves: ProjectedCurve[];
   /**
    * Section views: closed loops of each cut face, for hatching. `face` is a synthetic id
-   * (`section:<segment>#<k>`), not a persistent name: cut faces have no model face.
+   * (`section:<segment>#<k>`), not a persistent name: cut faces have no model face. `path`: the
+   * component that is cut there (composed shapes), so neighbouring parts are hatched differently.
    */
-  sectionFaces?: { face: string; loops: Curve2[][] }[];
+  sectionFaces?: { face: string; path?: Id[]; loops: Curve2[][] }[];
   /** Projection of the part's 3D bounding box: the view's centre for layout (see the .md). */
   bounds: { min: Vec2; max: Vec2 };
   ms: number;
+}
+
+/**
+ * Several placed parts drawn as one (M6, ADR-118): an assembly as it stands, or exploded. The parts
+ * are loaded with `loadShape` first; one part may be placed many times.
+ */
+export interface ComposedShape {
+  /** Of the parts' keys and placements: equal keys = equal shapes. */
+  key: string;
+  parts: {
+    shapeKey: string;
+    /** The instance path the curves of this part carry. */
+    path: Id[];
+    /** Where the part is, in the assembly's frame. */
+    placement: Frame;
+  }[];
+  /** 3D box of everything, for view centring. */
+  bounds: { min: Vec3; max: Vec3 };
 }
 
 /** The drawing worker's Comlink surface (its own trimmed HLR Wasm build). */
 export interface DrawingKernelApi {
   /** Idempotent per key; the worker keeps an LRU of shapes. */
   loadShape(shape: ShapeForDrawing): Promise<{ ok: true } | { ok: false; error: KernelError }>;
+  /**
+   * Idempotent per key. `INVALID_HANDLE` with the keys in `missing` when the worker does not have
+   * (or no longer has) some of the parts: load those and ask again.
+   */
+  composeShape(
+    shape: ComposedShape,
+  ): Promise<{ ok: true } | { ok: false; error: KernelError; missing?: string[] }>;
   hasShape(key: string): Promise<boolean>;
   project(
     request: ViewProjectionRequest,

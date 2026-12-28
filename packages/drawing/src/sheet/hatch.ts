@@ -9,6 +9,23 @@
 import type { HatchStyle, Vec2 } from '@wren-cad/contracts';
 import { rotate2 } from '../annotation/geom';
 
+/**
+ * The hatching of the `index`th of a set of parts that must be told apart (ISO 128-50: parts that
+ * touch differ in the direction or the spacing of their lines). 0 is `style` itself.
+ */
+export function hatchVariant(style: HatchStyle, index: number): HatchStyle {
+  if (index === 0 || style.pattern === 'none' || style.pattern === 'solid') return style;
+  // Lines both ways look the same turned by a right angle.
+  const turns = style.pattern === 'iso-metal-cross' ? [0, 30] : [0, 90, 30, 120];
+  const spacings = [1, 1.6, 0.7];
+  const angle = style.angle + (turns[index % turns.length] as number);
+  const k = spacings[Math.floor(index / turns.length) % spacings.length] as number;
+  return { ...style, angle: angle % 180, spacing: style.spacing * k };
+}
+
+/** How many `hatchVariant`s there are at least. */
+export const HATCH_VARIANTS = 6;
+
 /** Hatch segments for closed polygons (sheet mm). `iso-metal-cross` adds lines at angle + 90°. */
 export function hatchLines(loops: readonly Vec2[][], style: HatchStyle): [Vec2, Vec2][] {
   if (style.pattern === 'none' || style.pattern === 'solid' || !(style.spacing > 0)) return [];

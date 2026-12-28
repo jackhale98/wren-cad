@@ -136,6 +136,36 @@
       ],
       "type": "string"
     },
+    "Balloon": {
+      "additionalProperties": false,
+      "description": "An item reference (ISO 6433): the number of a component's row in the parts list, in a circle with a leader to the component. The number is never stored. The leader ends at the point of the component's visible outline nearest to the circle, so it needs no topological reference; a component that is gone or not visible in the view is needs attention.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "offset": {
+          "$ref": "#/definitions/Vec2",
+          "description": "Centre of the circle from the centre of the component's box in the view, sheet mm."
+        },
+        "path": {
+          "description": "Which component: ids of instances from the drawing's assembly inwards, as `EntityRef.path`.",
+          "items": {
+            "$ref": "#/definitions/Id"
+          },
+          "type": "array"
+        },
+        "viewId": {
+          "$ref": "#/definitions/Id"
+        }
+      },
+      "required": [
+        "id",
+        "viewId",
+        "path",
+        "offset"
+      ],
+      "type": "object"
+    },
     "BaseView": {
       "additionalProperties": false,
       "properties": {
@@ -182,6 +212,10 @@
             }
           },
           "type": "object"
+        },
+        "explodedViewId": {
+          "$ref": "#/definitions/Id",
+          "description": "Of the assembly's exploded views, the one this view and what is derived from it show; absent = put together. A missing id is needs attention."
         },
         "id": {
           "$ref": "#/definitions/Id"
@@ -388,6 +422,13 @@
       "additionalProperties": false,
       "description": "A drawing (one file, `drawings/<slug>.drawing.json`). Flat, id-keyed collections reference their sheet or view by id, so moving a view between sheets or a placement between views is one leaf edit for the merge. Order carries meaning only for `sheets` (sheet numbering); every other collection is kept sorted by id. No derived data: HLR output, resolved values, the frame and title block and table rows are computed and cached in `.wren/` (PLAN §8A.1).",
       "properties": {
+        "balloons": {
+          "description": "Only in drawings of assemblies; absent when there are none.",
+          "items": {
+            "$ref": "#/definitions/Balloon"
+          },
+          "type": "array"
+        },
         "centerMarks": {
           "items": {
             "$ref": "#/definitions/CenterMark"
@@ -415,6 +456,23 @@
             "$ref": "#/definitions/SheetNote"
           },
           "type": "array"
+        },
+        "partsList": {
+          "additionalProperties": false,
+          "description": "What the balloons and the parts list count: `top` (absent) = a sub-assembly is one item, `parts` = the parts in it are. One for the drawing, so that both show the same numbers.",
+          "properties": {
+            "level": {
+              "enum": [
+                "top",
+                "parts"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "type": "object"
         },
         "placements": {
           "items": {
@@ -531,6 +589,51 @@
         "position",
         "sheetId",
         "viewId"
+      ],
+      "type": "object"
+    },
+    "DrawingPartsList": {
+      "additionalProperties": false,
+      "description": "The parts list of the drawing's assembly (ISO 7573, ADR-118): the rows are the document package's `partsList` at `Drawing.partsList.level`; never stored. With an anchor at the bottom the headings are at the bottom and the list grows upwards, as it does above a title block.",
+      "properties": {
+        "anchor": {
+          "$ref": "#/definitions/TableAnchor"
+        },
+        "columns": {
+          "items": {
+            "$ref": "#/definitions/PartsListColumn"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/Id"
+        },
+        "kind": {
+          "const": "partsList",
+          "type": "string"
+        },
+        "massUnit": {
+          "enum": [
+            "g",
+            "kg"
+          ],
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/definitions/Vec2",
+          "description": "The `anchor` corner's sheet position, sheet mm."
+        },
+        "sheetId": {
+          "$ref": "#/definitions/Id"
+        }
+      },
+      "required": [
+        "anchor",
+        "columns",
+        "id",
+        "kind",
+        "position",
+        "sheetId"
       ],
       "type": "object"
     },
@@ -742,22 +845,43 @@
       "type": "object"
     },
     "DrawingSubject": {
-      "additionalProperties": false,
-      "description": "M4 drawings show one part; M6 adds `{ kind: 'assembly' }`.",
-      "properties": {
-        "kind": {
-          "const": "part",
-          "type": "string"
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "part",
+              "type": "string"
+            },
+            "partId": {
+              "$ref": "#/definitions/Id"
+            }
+          },
+          "required": [
+            "kind",
+            "partId"
+          ],
+          "type": "object"
         },
-        "partId": {
-          "$ref": "#/definitions/Id"
+        {
+          "additionalProperties": false,
+          "properties": {
+            "assemblyId": {
+              "$ref": "#/definitions/Id"
+            },
+            "kind": {
+              "const": "assembly",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "assemblyId"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "kind",
-        "partId"
       ],
-      "type": "object"
+      "description": "What a drawing shows."
     },
     "DrawingTable": {
       "anyOf": [
@@ -766,6 +890,9 @@
         },
         {
           "$ref": "#/definitions/DrawingHoleTable"
+        },
+        {
+          "$ref": "#/definitions/DrawingPartsList"
         }
       ]
     },
@@ -962,6 +1089,17 @@
             }
           },
           "type": "object"
+        },
+        "explodedViewId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As `BaseView.explodedViewId`; absent = the parent's, `null` = put together."
         },
         "id": {
           "$ref": "#/definitions/Id"
@@ -1165,7 +1303,7 @@
     },
     "PartPropertiesTable": {
       "additionalProperties": false,
-      "description": "Part properties table (owner D3): one row for the drawing's configuration, or one row per listed configuration (`null` = Default) for tabulated drawings. Values come from the resolved configuration (mass from its background build, ADR-079); never stored. BOM: M6.",
+      "description": "Part properties table (owner D3): one row for the drawing's configuration, or one row per listed configuration (`null` = Default) for tabulated drawings. Values come from the resolved configuration (mass from its background build, ADR-079); never stored.",
       "properties": {
         "anchor": {
           "$ref": "#/definitions/TableAnchor"
@@ -1260,6 +1398,20 @@
         "material",
         "mass",
         "configuration"
+      ],
+      "type": "string"
+    },
+    "PartsListColumn": {
+      "enum": [
+        "item",
+        "quantity",
+        "partNumber",
+        "name",
+        "configuration",
+        "description",
+        "material",
+        "massEach",
+        "mass"
       ],
       "type": "string"
     },

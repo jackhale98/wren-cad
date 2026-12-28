@@ -49,6 +49,7 @@ export type ViewProblem =
   | { kind: 'scaleInvalid'; expr: Expr }
   | { kind: 'rotationInvalid'; expr: Expr }
   | { kind: 'cutInvalid'; message: string }
+  | { kind: 'explodedViewMissing'; explodedViewId: Id }
   | { kind: 'pointUnresolved'; path: string; ref: EntityRef };
 
 export interface SolvedView {
@@ -87,6 +88,8 @@ export interface SolveViewsInput {
   boundsOf?: (view: DrawingView) => { min: Vec3; max: Vec3 } | undefined;
   evaluate: ExprEvaluator;
   resolveRef?: RefResolver;
+  /** Drawings of assemblies: the exploded views there are. A view that names another one fails. */
+  explodedViewIds?: ReadonlySet<Id>;
 }
 
 const DEFAULT_DISPLAY: ViewDisplay = {
@@ -161,6 +164,9 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
     const problems: ViewProblem[] = [];
     const sheet = sheets.get(view.sheetId);
     if (!sheet) problems.push({ kind: 'sheetMissing', sheetId: view.sheetId });
+    const exploded = view.kind === 'base' || view.kind === 'iso' ? view.explodedViewId : undefined;
+    if (exploded && input.explodedViewIds && !input.explodedViewIds.has(exploded))
+      problems.push({ kind: 'explodedViewMissing', explodedViewId: exploded });
 
     let parent: SolvedView | undefined;
     if (view.kind !== 'base') {

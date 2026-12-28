@@ -1633,9 +1633,10 @@ export class Workbench {
       this.toast('Open the part to draw first', 'info');
       return;
     }
-    const subject = this.doc.drawings.find((d) => d.id === id)?.subject.partId;
+    const subject = this.doc.drawings.find((d) => d.id === id)?.subject;
+    const part = subject?.kind === 'part' ? subject.partId : undefined;
     // A part that is gone still opens its drawing, which says so.
-    if (this.doc.parts.some((p) => p.id === subject) && !this.openPart(subject as Id)) return;
+    if (this.doc.parts.some((p) => p.id === part) && !this.openPart(part as Id)) return;
     this.patchUi({ drawing: { id }, radial: null, bubble: null });
   }
 

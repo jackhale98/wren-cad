@@ -16,6 +16,7 @@ import { defineBuild } from '@libcascade/toolchain';
 const facadeSymbols = [
   'drawingInfo',
   'loadShape',
+  'composeShapes',
   'project',
   'configureThreads',
   'release',

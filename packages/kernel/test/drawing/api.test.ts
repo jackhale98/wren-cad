@@ -6,11 +6,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { ShapeForDrawing, ViewProjectionRequest } from '@wren-cad/contracts';
+import type { ComposedShape, ShapeForDrawing, ViewProjectionRequest } from '@wren-cad/contracts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDrawingKernelApi, type DrawingKernelDeps } from '../../src/drawing/api';
 import type {
   DrawingKernelModule,
+  FacadeComposeRequest,
   FacadeProjectRequest,
   RawProjection,
 } from '../../src/drawing/facade';
@@ -26,6 +27,7 @@ class FakeDrawingKernel implements DrawingKernelModule {
   readonly live = new Map<number, { edges: number; faces: number }>();
   readonly loads: string[] = [];
   readonly projects: { handle: number; request: FacadeProjectRequest }[] = [];
+  readonly composed: FacadeComposeRequest[] = [];
   readonly released: number[] = [];
   readonly threadsConfigured: number[] = [];
   next = 1;
@@ -76,6 +78,16 @@ class FakeDrawingKernel implements DrawingKernelModule {
     const handle = this.next++;
     this.live.set(handle, { edges, faces });
     return ok({ handle, edges, faces, solids: 1 });
+  }
+  composeShapes(requestJson: string) {
+    if (this.trap) throw new WebAssembly.RuntimeError('unreachable');
+    const request = JSON.parse(requestJson) as FacadeComposeRequest;
+    this.composed.push(request);
+    const parts = request.parts.map((p) => this.live.get(p.shape) ?? { edges: 0, faces: 0 });
+    const sum = (key: 'edges' | 'faces') => parts.reduce((n, p) => n + p[key], 0);
+    const handle = this.next++;
+    this.live.set(handle, { edges: sum('edges'), faces: sum('faces') });
+    return ok({ handle, edges: sum('edges'), faces: sum('faces'), parts });
   }
   project(handle: number, requestJson: string) {
     if (this.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -325,6 +337,110 @@ describe('createDrawingKernelApi', () => {
     await api.releaseShape('a');
     expect(k.released).toEqual([2, 1]);
     expect(k.liveHandleCount()).toBe(1);
+  });
+
+  describe('composeShape', () => {
+    const at = (x: number) => ({
+      origin: [x, 0, 0] as [number, number, number],
+      z: [0, 0, 1] as [number, number, number],
+      x: [1, 0, 0] as [number, number, number],
+    });
+    const assembly = (over: Partial<ComposedShape> = {}): ComposedShape => ({
+      key: 'asm',
+      bounds: { min: [0, 0, 0], max: [140, 30, 10] },
+      parts: [
+        { shapeKey: 'p1', path: ['I1'], placement: at(0) },
+        { shapeKey: 'p2', path: ['S', 'I2'], placement: at(50) },
+        { shapeKey: 'p1', path: ['I3'], placement: at(100) },
+      ],
+      ...over,
+    });
+
+    it('places loaded parts and says which component each curve is of', async () => {
+      const { api, instances } = setup();
+      await api.loadShape(shape('p1'));
+      await api.loadShape(shape('p2', { edgeNames: [], faceNames: [] }));
+      expect(await api.composeShape(assembly())).toEqual({ ok: true });
+      const k = instances[0] as FakeDrawingKernel;
+      expect(k.composed).toEqual([
+        {
+          parts: [
+            { shape: 1, frame: at(0) },
+            { shape: 2, frame: at(50) },
+            { shape: 1, frame: at(100) },
+          ],
+        },
+      ]);
+      const curve = (index: number) => ({
+        role: 'visible' as const,
+        edge: 'sharp' as const,
+        index,
+        curve: {
+          kind: 'line' as const,
+          a: [0, 0] as [number, number],
+          b: [1, 0] as [number, number],
+        },
+      });
+      k.result = { ...k.result, curves: [1, 2, 4].map(curve) };
+      const r = await api.project({ ...front, shapeKey: 'asm' });
+      expect(r.ok && r.value.curves.map((c) => [c.path, c.name])).toEqual([
+        [['I1'], 'F1:edge(b|c)'],
+        [['S', 'I2'], undefined], // a part without names keeps its place in the order
+        [['I3'], 'F1:edge(a|b)'],
+      ]);
+      // Once per key.
+      expect(await api.composeShape(assembly())).toEqual({ ok: true });
+      expect(k.composed).toHaveLength(1);
+    });
+
+    it('says which parts have to be loaded first', async () => {
+      const { api, instances } = setup();
+      await api.loadShape(shape('p2'));
+      const r = await api.composeShape(assembly());
+      expect(r).toMatchObject({ ok: false, error: { code: 'INVALID_HANDLE' }, missing: ['p1'] });
+      expect(instances[0]?.composed).toHaveLength(0);
+    });
+
+    it('validates before touching the kernel', async () => {
+      const { api, instances } = setup();
+      const part = assembly().parts[0] as ComposedShape['parts'][number];
+      for (const bad of [
+        assembly({ key: '' }),
+        assembly({ parts: [] }),
+        assembly({ parts: [{ ...part, shapeKey: '' }] }),
+        assembly({ parts: [{ ...part, placement: at(Number.NaN) }] }),
+        assembly({ bounds: { min: [0, 0, 0], max: [1, 1, Number.POSITIVE_INFINITY] } }),
+      ]) {
+        expect(await api.composeShape(bad)).toMatchObject({
+          ok: false,
+          error: { code: 'INVALID_INPUT' },
+        });
+      }
+      expect(instances).toHaveLength(0);
+    });
+
+    it('stays usable when a part it was made of is dropped', async () => {
+      const { api, instances } = setup();
+      await api.loadShape(shape('p1'));
+      await api.loadShape(shape('p2'));
+      await api.composeShape(assembly());
+      await api.releaseShape('p1');
+      const k = instances[0] as FakeDrawingKernel;
+      expect(k.released).toEqual([1]);
+      expect((await api.project({ ...front, shapeKey: 'asm' })).ok).toBe(true);
+    });
+
+    it('a crash drops everything, and the parts have to be loaded again', async () => {
+      const { api, instances } = setup();
+      await api.loadShape(shape('p1'));
+      await api.loadShape(shape('p2'));
+      (instances[0] as FakeDrawingKernel).trap = true;
+      expect(await api.composeShape(assembly())).toMatchObject({
+        ok: false,
+        error: { code: 'INTERNAL' },
+      });
+      expect(await api.composeShape(assembly())).toMatchObject({ missing: ['p1', 'p2'] });
+    });
   });
 
   it('projects: maps the request, names the curves, bounds and key', async () => {

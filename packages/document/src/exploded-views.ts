@@ -29,8 +29,15 @@ export function compileExplodedView(doc: WrenDoc, a: Assembly, base: string, cmd
   if (cmd.kind === 'removeExplodedView') {
     const k = views.findIndex((v) => v.id === cmd.viewId);
     if (k < 0) return err('That exploded view was not found');
+    const name = (views[k] as ExplodedView).name;
+    const users = doc.drawings.filter((d) =>
+      d.views.some((v) => 'explodedViewId' in v && v.explodedViewId === cmd.viewId),
+    );
+    if (users.length > 0) {
+      return err(`‘${name}’ is used by ${users.map((d) => `‘${d.name}’`).join(', ')}`);
+    }
     const op: JsonPatchOp = { op: 'remove', path: views.length === 1 ? path : `${path}/${k}` };
-    return { ok: true, label: `Delete ${(views[k] as ExplodedView).name}`, ops: [op] };
+    return { ok: true, label: `Delete ${name}`, ops: [op] };
   }
   const adding = cmd.kind === 'addExplodedView';
   const k = adding ? views.length : views.findIndex((v) => v.id === cmd.view.id);

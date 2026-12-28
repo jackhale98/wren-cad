@@ -53,6 +53,7 @@ export type ItemSource =
    * passes through along it (`ProjectedCurve.cutFace`); a pick on it refs that face.
    * `construction` (M4.1): a construction ref drawn as a thin chain line (`origin:Y`,
    * `S<id>:e(@x)`, `F<id>:pitch`...), the exact name a pick on it stores.
+   * `path`: in a view of an assembly, the component the item belongs to (`ProjectedCurve.path`).
    */
   | {
       kind: 'view';
@@ -62,11 +63,13 @@ export type ItemSource =
       cut?: string;
       construction?: string;
       on?: Id;
+      path?: Id[];
     }
   | { kind: 'placement'; placementId: Id; annotationId: Id; viewId?: Id }
   | { kind: 'centerMark'; viewId: Id; markId?: Id }
   | { kind: 'note'; noteId: Id }
   | { kind: 'table'; tableId: Id }
+  | { kind: 'balloon'; balloonId: Id; viewId: Id }
   | { kind: 'scaleBar' };
 
 export type TextAlign = 'left' | 'center' | 'right';

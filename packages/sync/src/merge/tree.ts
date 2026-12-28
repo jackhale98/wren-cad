@@ -20,6 +20,7 @@ export const DRAWING_SETS = [
   'centerMarks',
   'tables',
   'notes',
+  'balloons',
   'markup',
 ] as const;
 export type DrawingSet = (typeof DRAWING_SETS)[number];

@@ -126,8 +126,7 @@ describe('decodeProjection', () => {
         { role: 'visible', edge: 'outline', index: -1, curve: line },
         { role: 'visible', edge: 'outline', index: 0, curve: line },
       ]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(true);
@@ -146,8 +145,7 @@ describe('decodeProjection', () => {
   it('an unnamed shape gives unnamed curves', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'sharp', index: 7, curve: line }]),
-      [],
-      [],
+      { edges: [], faces: [] },
       false,
     );
     expect(r.ok && r.value.curves[0]?.name).toBeUndefined();
@@ -156,8 +154,7 @@ describe('decodeProjection', () => {
   it('never guesses: an index past the names is an INTERNAL error', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'sharp', index: 3, curve: line }]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(false);
@@ -173,8 +170,7 @@ describe('decodeProjection', () => {
         { role: 'visible', edge: 'outline', index: -1, face: -1, curve: line },
         { role: 'visible', edge: 'outline', index: -1, curve: line },
       ]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(true);
@@ -196,8 +192,7 @@ describe('decodeProjection', () => {
         { role: 'visible', edge: 'sharp', index: 0, face: 0, curve: line },
         { role: 'hidden', edge: 'sewn', index: 2, face: -1, curve: line },
       ]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(true);
@@ -211,8 +206,7 @@ describe('decodeProjection', () => {
   it('an unnamed shape gives unnamed outlines', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'outline', index: -1, face: 4, curve: line }]),
-      [],
-      [],
+      { edges: [], faces: [] },
       false,
     );
     expect(r.ok && r.value.curves[0]?.face).toBeUndefined();
@@ -221,8 +215,7 @@ describe('decodeProjection', () => {
   it('never guesses: a face past the names is an INTERNAL error', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'outline', index: -1, face: 3, curve: line }]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(false);
@@ -245,8 +238,7 @@ describe('decodeProjection', () => {
         ],
         [{ segment: 0, loops: [[line]] }],
       ),
-      names,
-      faces,
+      { edges: names, faces },
       true,
     );
     expect(r.ok).toBe(true);
@@ -281,8 +273,7 @@ describe('decodeProjection', () => {
   it('an unnamed shape gives cut edges without cutFace', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'sharp', index: -1, face: -1, cutFace: 5, curve: line }]),
-      [],
-      [],
+      { edges: [], faces: [] },
       false,
     );
     expect(r.ok).toBe(true);
@@ -292,8 +283,7 @@ describe('decodeProjection', () => {
   it('never guesses: a cut face past the names is an INTERNAL error', () => {
     const r = decodeProjection(
       raw([{ role: 'visible', edge: 'sharp', index: -1, face: -1, cutFace: 3, curve: line }]),
-      names,
-      faces,
+      { edges: names, faces },
       false,
     );
     expect(r.ok).toBe(false);
@@ -316,10 +306,47 @@ describe('decodeProjection', () => {
       { role: 'visible', edge: 'sharp', index: -1, cutFace: null, curve: line },
       { role: 'visible', edge: 'sharp', index: 0, curve: { kind: 'line', a: [0, 0] } },
     ]) {
-      const r = decodeProjection(raw([bad]), names, faces, false);
+      const r = decodeProjection(raw([bad]), { edges: names, faces }, false);
       expect(r.ok).toBe(false);
     }
-    expect(decodeProjection({ nope: true }, names, faces, false).ok).toBe(false);
+    expect(decodeProjection({ nope: true }, { edges: names, faces }, false).ok).toBe(false);
+  });
+
+  it('says which component of a composed shape a curve and a section face are of', () => {
+    const r = decodeProjection(
+      raw(
+        [
+          { role: 'visible', edge: 'sharp', index: 1, curve: line },
+          { role: 'visible', edge: 'sharp', index: 2, curve: line },
+          { role: 'visible', edge: 'outline', index: -1, face: 1, curve: line },
+          { role: 'visible', edge: 'sharp', index: -1, cutFace: 0, curve: line },
+          { role: 'visible', edge: 'sharp', index: -1, curve: line },
+        ],
+        [
+          { segment: 0, part: 1, loops: [] },
+          { segment: 0, part: 0, loops: [] },
+        ],
+      ),
+      {
+        edges: ['e0', 'e1', 'e0'],
+        faces: ['f0', 'f0'],
+        components: [
+          { path: ['A'], firstEdge: 0, firstFace: 0 },
+          { path: ['S', 'B'], firstEdge: 2, firstFace: 1 },
+        ],
+      },
+      true,
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.curves.map((c) => c.path)).toEqual([
+      ['A'],
+      ['S', 'B'],
+      ['S', 'B'],
+      ['A'],
+      undefined,
+    ]);
+    expect(r.value.sectionFaces?.map((f) => f.path)).toEqual([['S', 'B'], ['A']]);
   });
 
   it('names section faces section:<segment>#<k> in the kernel order', () => {
@@ -333,8 +360,7 @@ describe('decodeProjection', () => {
           { segment: 2, loops: [loop] },
         ],
       ),
-      names,
-      faces,
+      { edges: names, faces },
       true,
     );
     expect(r.ok).toBe(true);
@@ -350,8 +376,7 @@ describe('decodeProjection', () => {
   it('a malformed section loop fails', () => {
     const r = decodeProjection(
       raw([], [{ segment: 0, loops: [[{ kind: 'x' }]] }]),
-      names,
-      faces,
+      { edges: names, faces },
       true,
     );
     expect(r.ok).toBe(false);

@@ -10,6 +10,7 @@
  */
 
 export * from './attention';
+export * from './balloon';
 export * from './import';
 export * from './placement';
 export * from './sheet';
