@@ -34,7 +34,7 @@ import {
 import { flattenPrimitive } from '@wren-cad/drawing/annotation';
 import type { DrawingController } from './controller';
 import { host } from './host';
-import type { Built } from './pipeline';
+import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
 
 const TAU = Math.PI * 2;
@@ -94,8 +94,8 @@ export function pickEdge(
   at: Vec2,
   by: 'edge' | 'face' | 'cut' = 'edge',
 ): EdgePick | null {
-  const proj = c.built()?.projections.get(viewId);
-  const sv = c.built()?.build.views.get(viewId);
+  const proj = c.partBuilt()?.projections.get(viewId);
+  const sv = c.partBuilt()?.build.views.get(viewId);
   const roleOf = (x: ProjectedCurve): EdgePick['role'] | null => {
     if (!sv?.ok) return x.role === 'visible' ? 'visible' : null;
     const r = curveRole(x, sv);
@@ -173,7 +173,7 @@ export async function refAnchors(
   c: DrawingController,
   refs: readonly { ref: EntityRef; annotationKind?: Annotation['kind'] }[],
 ): Promise<(AnnotationAnchor | null)[] | null> {
-  const b = c.built();
+  const b = c.partBuilt();
   const modeling = c.wb.modeling;
   if (!b || !modeling?.port.annotationAnchors) return null;
   const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
@@ -222,7 +222,7 @@ export type DimensionPlan =
     }
   | { ok: false; message: string };
 
-function laneFor(b: Built, viewId: Id, side: 'top' | 'bottom' | 'left' | 'right'): number {
+function laneFor(b: PartBuilt, viewId: Id, side: 'top' | 'bottom' | 'left' | 'right'): number {
   const used = b.drawing.placements.filter(
     (p) => p.viewId === viewId && p.layout.kind === 'lane' && p.layout.side === side,
   );
@@ -250,7 +250,7 @@ export function planAngle(
   picks: EdgePick[],
   fromNormal = false,
 ): DimensionPlan {
-  const b = c.built();
+  const b = c.partBuilt();
   const first = picks[0];
   const second = picks[1];
   if (!b || !first || !second) return { ok: false, message: 'Pick two straight edges.' };
@@ -309,7 +309,7 @@ export function exactAxis(n: Vec2): 'x' | 'y' | null {
  * x or y, the extension lines at the circle's extremes, in a lane beside the view.
  */
 export function planAcross(c: DrawingController, pick: EdgePick, axis: 'x' | 'y'): DimensionPlan {
-  const b = c.built();
+  const b = c.partBuilt();
   const sv = b?.build.views.get(pick.viewId);
   if (!b || !sv?.ok) return { ok: false, message: 'That view is not available.' };
   if (pick.shape !== 'circle') return { ok: false, message: 'Pick a circle.' };
@@ -340,7 +340,7 @@ export function acrossAxis(pick: EdgePick, sv: SolvedView): 'x' | 'y' {
  * from the geometry when it is along neither.
  */
 export function laneBeside(
-  b: Built,
+  b: PartBuilt,
   sv: SolvedView,
   picks: readonly Pick<EdgePick, 'at'>[],
   measuredAxis: 'x' | 'y' | null,
@@ -369,7 +369,7 @@ export function planDimension(
   picks: EdgePick[],
   radius = false,
 ): DimensionPlan {
-  const b = c.built();
+  const b = c.partBuilt();
   const first = picks[0];
   if (!b || !first) return { ok: false, message: 'Pick an edge.' };
   const sv = b.build.views.get(first.viewId);
@@ -551,7 +551,7 @@ async function angleSectorPicked(
     c,
     refs.map((ref) => ({ ref, annotationKind: 'angle' as const })),
   );
-  const sv = c.built()?.build.views.get(plan.viewId);
+  const sv = c.partBuilt()?.build.views.get(plan.viewId);
   const [a, b] = anchors ?? [];
   if (!a || !b || !sv?.ok) return undefined;
   const at = 'at' in plan.annotation ? plan.annotation.at : undefined;
@@ -564,7 +564,7 @@ export async function createDimension(
   picks: EdgePick[],
   mode: boolean | DimensionMode = false,
 ): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   const m: DimensionMode = typeof mode === 'boolean' ? { radius: mode } : mode;
   const first = picks[0];
   const plan =
@@ -626,7 +626,7 @@ export async function createDimension(
  * read as one group (one `0`, the rest as coordinates).
  */
 export async function createOrdinate(c: DrawingController, picks: EdgePick[]): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   const origin = picks[0];
   const feature = picks[1];
   if (!b || !origin || !feature) return false;
@@ -711,7 +711,7 @@ export function chamferFaceName(name: string): { featureId: Id; face: string } |
  * feature; an edge no chamfer feature made is refused, never guessed at.
  */
 export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const found = chamferFaceName(pick.name);
   const feature = found
@@ -777,10 +777,10 @@ const LEADER: PlacementLayout = {
 async function addCallout(
   c: DrawingController,
   pick: EdgePick,
-  make: (b: Built, ref: EntityRef) => Annotation,
+  make: (b: PartBuilt, ref: EntityRef) => Annotation,
   label: string,
 ): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const ref = await refOf(c, pick.name);
   const annotation = make(b, ref);
@@ -848,7 +848,7 @@ export function updateAnnotation(
   label: string,
   key?: string,
 ): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   return c.apply(
     { kind: 'updateAnnotation', partId: b.part.id, annotationId: annotation.id, annotation },
@@ -859,7 +859,7 @@ export function updateAnnotation(
 
 /** Takes the annotation off this view only; the part annotation stays. */
 export function removePlacement(c: DrawingController, placementId: Id): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const ok = c.apply(
     { kind: 'removePlacements', drawingId: b.drawing.id, placementIds: [placementId] },
@@ -871,7 +871,7 @@ export function removePlacement(c: DrawingController, placementId: Id): boolean 
 
 /** Deletes the annotation from the part: every placement of it, in every drawing, goes too. */
 export function deleteAnnotation(c: DrawingController, annotationId: Id): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const ok = c.apply(
     { kind: 'removeAnnotation', partId: b.part.id, annotationIds: [annotationId] },
@@ -887,7 +887,7 @@ export function updatePlacement(
   label: string,
   key?: string,
 ): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   return c.apply(
     { kind: 'updatePlacements', drawingId: b.drawing.id, placements: [placement] },
@@ -898,7 +898,7 @@ export function updatePlacement(
 
 /** Starts picking replacement references for an annotation that needs attention. */
 export function startReattach(c: DrawingController, annotationId: Id): void {
-  const b = c.built();
+  const b = c.partBuilt();
   const a = b?.part.annotations?.find((x) => x.id === annotationId);
   if (!a) return;
   const needed = Math.max(a.refs.length, 1);
@@ -919,7 +919,7 @@ export function startReattach(c: DrawingController, annotationId: Id): void {
 /** One more edge for the reattach in progress; at the last one, one `reattachAnnotation` step. */
 export async function reattachPick(c: DrawingController, pick: EdgePick): Promise<void> {
   const st = c.ui.get().reattach;
-  const b = c.built();
+  const b = c.partBuilt();
   if (!st || !b) return;
   const picked = [...st.picked, pick];
   if (picked.length < st.needed) {
@@ -960,7 +960,7 @@ export async function reattachPick(c: DrawingController, pick: EdgePick): Promis
  * the drawing configuration's slot.
  */
 export async function openImport(c: DrawingController): Promise<void> {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return;
   const frames = new Map(b.main.result.sketches.map((s) => [s.featureId, s.frame] as const));
   const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
@@ -979,7 +979,7 @@ export async function openImport(c: DrawingController): Promise<void> {
     }
   }
   // The model may have changed while the worker answered: plan from what is shown now.
-  const now = c.built() ?? b;
+  const now = c.partBuilt() ?? b;
   const plan = planImport({
     drawing: now.drawing,
     part,
@@ -1006,7 +1006,7 @@ export async function openImport(c: DrawingController): Promise<void> {
 /** Places the checked candidates (and the view moves they need): one undo step. */
 export function commitImport(c: DrawingController): number {
   const { importPlan, importChecked } = c.ui.get();
-  const b = c.built();
+  const b = c.partBuilt();
   if (!importPlan || !b) return 0;
   const cmds = importCommands(importPlan, b.drawing.id, importChecked);
   const place = cmds.find((x) => x.kind === 'placeAnnotations');

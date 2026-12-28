@@ -148,6 +148,18 @@ export interface Extent {
   bounds: { min: [number, number]; max: [number, number] } | null;
 }
 
+/** A balloon as drawn (sheet mm). */
+export interface BalloonInfo {
+  id: string;
+  viewId: string;
+  path: string[];
+  number: string;
+  center: [number, number];
+  radius: number;
+  tip: [number, number] | null;
+  issues: number;
+}
+
 /** One candidate of the open import plan. */
 export interface ImportRow {
   key: string;
@@ -162,6 +174,8 @@ export interface ImportRow {
 
 type W = {
   __wrenDrawing: {
+    balloons(): BalloonInfo[];
+    component(viewId: string, path: string[]): [number, number][];
     extents(): Extent[];
     hit(at: [number, number], tol: number): { source: unknown; pick: unknown };
     importPlan(): ImportRow[] | null;
@@ -197,6 +211,14 @@ export const drawing = (page: Page) => ({
     page.evaluate(
       ([p, t]) => (window as unknown as W).__wrenDrawing.hit(p as [number, number], t as number),
       [at, tol] as const,
+    ),
+  balloons: (): Promise<BalloonInfo[]> =>
+    page.evaluate(() => (window as unknown as W).__wrenDrawing.balloons()),
+  /** Where a click picks a component in a view: points on its outline, clear of the others. */
+  component: (viewId: string, path: string[]): Promise<[number, number][]> =>
+    page.evaluate(
+      ([v, p]) => (window as unknown as W).__wrenDrawing.component(v as string, p as string[]),
+      [viewId, path] as const,
     ),
   extents: (): Promise<Extent[]> =>
     page.evaluate(() => (window as unknown as W).__wrenDrawing.extents()),

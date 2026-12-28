@@ -36,7 +36,7 @@ import {
   setAngleSector,
   setDiameterForm,
 } from './ops-forms';
-import type { Built } from './pipeline';
+import type { Built, PartBuilt } from './pipeline';
 import { type DrawingUiState, type EdgePick, initialDrawingUi } from './state';
 
 interface Fake {
@@ -101,6 +101,7 @@ function fake(
   const annotations = opts.annotations ?? [];
   const built = {
     drawing,
+    kind: 'part',
     part: { id: 'P', annotations },
     build: {
       views,
@@ -122,6 +123,7 @@ function fake(
   const answers = opts.answers ?? (() => null);
   const c = {
     built: () => built,
+    partBuilt: () => built,
     drawing: () => drawing,
     sheet: () => drawing.sheets[0],
     ui: {
@@ -623,7 +625,7 @@ describe('inspector forms', () => {
 
   it('Ø ↔ linear across: one annotation rewrite and one placement update, under one key', () => {
     const f = fake([], { annotations: [dia], placements });
-    const b = f.c.built() as Built;
+    const b = f.c.built() as PartBuilt;
     expect(diameterFormOf(b, dia, placements[0] as never)).toBe('diameter');
     expect(setDiameterForm(f.c, 'p', 'x')).toBe(true);
     expect(f.applied.map((x) => x.cmd.kind)).toEqual(['updateAnnotation', 'updatePlacements']);
@@ -661,7 +663,7 @@ describe('inspector forms', () => {
       { id: 'p', viewId: 'V', annotationId: 'A', layout: { kind: 'lane', side: 'left', lane: 0 } },
     ];
     const f = fake([], { annotations: [across], placements: lane });
-    expect(diameterFormOf(f.c.built() as Built, across, lane[0] as never)).toBe('y');
+    expect(diameterFormOf(f.c.built() as PartBuilt, across, lane[0] as never)).toBe('y');
     setDiameterForm(f.c, 'p', 'diameter');
     const next = (cmdAt(f, 0) as Extract<Command, { kind: 'updateAnnotation' }>).annotation;
     expect(next).toEqual({

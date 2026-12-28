@@ -13,9 +13,11 @@ export {
   type LeaderInfo,
 } from './AnnotationInspector';
 export { AttentionPanel, type AttentionPanelProps, type AttentionRow } from './AttentionPanel';
+export { BalloonInspector, type BalloonInspectorProps } from './BalloonInspector';
 export { DrawingList, type DrawingListItem, type DrawingListProps } from './DrawingList';
 export { type DrawingPanelDef, DrawingShell, type DrawingShellProps } from './DrawingShell';
 export {
+  type DrawingSubjectKind,
   DrawingToolbar,
   type DrawingToolbarProps,
   type DrawingToolId,
@@ -28,6 +30,7 @@ export {
 } from './ExportPanel';
 export { type HitRegion, type HitResult, hitTest, itemDistance, sourceKey } from './hit';
 export { ImportPanel, type ImportPanelProps, type ImportRow } from './ImportPanel';
+export { PartsListInspector, type PartsListInspectorProps } from './PartsListInspector';
 export { SHEET_SIZE_LABELS, SheetSettings, type SheetSettingsProps } from './SheetSettings';
 export { type SheetTab, SheetTabs, type SheetTabsProps } from './SheetTabs';
 export { SheetValueField, type SheetValueFieldProps } from './SheetValueField';

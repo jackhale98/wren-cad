@@ -21,7 +21,7 @@ import { partToSheet, projectCircle, type SolvedView } from '@wren-cad/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { laneBeside, refAnchors, refOf, updateAnnotation, updatePlacement } from './ops-annot';
-import { type Built, viewData } from './pipeline';
+import { type PartBuilt, viewData } from './pipeline';
 import type { EdgePick } from './state';
 
 export type DiameterForm = 'diameter' | 'x' | 'y';
@@ -32,7 +32,7 @@ const parallel = (a: Vec3, b: Vec3) => {
   return Math.abs(Math.abs((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb)) - 1) < 1e-6;
 };
 
-function viewOf(b: Built, placement: AnnotationPlacement): SolvedView | undefined {
+function viewOf(b: PartBuilt, placement: AnnotationPlacement): SolvedView | undefined {
   const sv = b.build.views.get(placement.viewId);
   return sv?.ok ? sv : undefined;
 }
@@ -43,7 +43,7 @@ function viewOf(b: Built, placement: AnnotationPlacement): SolvedView | undefine
  * for anything else (no form to offer).
  */
 export function diameterFormOf(
-  b: Built,
+  b: PartBuilt,
   a: Annotation,
   placement: AnnotationPlacement,
 ): DiameterForm | undefined {
@@ -68,7 +68,7 @@ export function setDiameterForm(
   placementId: Id,
   form: DiameterForm,
 ): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   const pl = b?.drawing.placements.find((p) => p.id === placementId);
   const a = pl ? (b?.part.annotations ?? []).find((x) => x.id === pl.annotationId) : undefined;
   if (!b || !pl || !a) return false;
@@ -137,7 +137,7 @@ export function fromNormalOf(a: Annotation): boolean | undefined {
 
 /** Measures an angle from its second face's normal (a draft angle), or between the faces. */
 export function setAngleFromNormal(c: DrawingController, annotationId: Id, on: boolean): boolean {
-  const a = (c.built()?.part.annotations ?? []).find((x) => x.id === annotationId);
+  const a = (c.partBuilt()?.part.annotations ?? []).find((x) => x.id === annotationId);
   if (!a || fromNormalOf(a) === undefined || fromNormalOf(a) === on) return false;
   return updateAnnotation(
     c,
@@ -169,7 +169,7 @@ export function setAngleSector(
   annotationId: Id,
   measure: 'between' | 'supplement',
 ): boolean {
-  const a = (c.built()?.part.annotations ?? []).find((x) => x.id === annotationId);
+  const a = (c.partBuilt()?.part.annotations ?? []).find((x) => x.id === annotationId);
   if (a?.kind !== 'angle' || (a.measure ?? 'between') === measure) return false;
   const { measure: _m, ...rest } = a;
   return updateAnnotation(
@@ -197,7 +197,7 @@ export async function addRadiusOnFace(
   pick: EdgePick,
   opts: { diameter?: boolean } = {},
 ): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   const face = pick.ref === 'face' ? pick.name : pick.face;
   if (!b || !face) {
     c.toast('That edge is curved: pick a straight edge or a circle.', 'error');
@@ -225,7 +225,7 @@ export async function addRadiusOnFace(
     );
     return false;
   }
-  const now = c.built() ?? b;
+  const now = c.partBuilt() ?? b;
   const sv = now.build.views.get(pick.viewId);
   // A torus: the meridian on the side that was picked (the leader angle points there).
   let angle = 45;

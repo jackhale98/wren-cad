@@ -27,7 +27,8 @@ const builtOf = (quality: 'draft' | 'exact', doc: unknown = {}): PipelineResult 
         id: 'D',
         sheets: [{ id: 'S' }],
       },
-      main: { doc },
+      kind: 'part',
+      doc,
     } as unknown as Built,
   }) as PipelineResult;
 
@@ -58,7 +59,10 @@ const regenOf = (doc: unknown, massKg?: number): View =>
   }) as unknown as View;
 
 function harness() {
-  const doc = { parts: [], drawings: [{ id: 'D', sheets: [{ id: 'S' }] }] };
+  const doc = {
+    parts: [],
+    drawings: [{ id: 'D', subject: { kind: 'part', partId: 'P' }, sheets: [{ id: 'S' }] }],
+  };
   const wb = {
     doc,
     regen: observable<View | null>(null),

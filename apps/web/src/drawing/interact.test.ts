@@ -49,11 +49,13 @@ function fixture(placements: Drawing['placements'] = []): {
   const view = views.get('V') as Extract<ViewSolution, { ok: true }>;
   const built = {
     drawing,
+    kind: 'part',
     part: { id: 'P', annotations: [] },
     build: { views, placed: [], attention: [], sheets: [] },
     projections: new Map<string, ViewProjection>(),
   } as unknown as Built;
-  return { c: { built: () => built } as unknown as DrawingController, view };
+  const c = { built: () => built, partBuilt: () => built };
+  return { c: c as unknown as DrawingController, view };
 }
 
 const line = (

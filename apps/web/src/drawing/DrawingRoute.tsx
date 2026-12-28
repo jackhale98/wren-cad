@@ -31,6 +31,7 @@ import { DrawingController } from './controller';
 import { beginInteraction, currentSheet, nudgeText, viewHit } from './interact';
 import { SheetOverlay } from './Overlay';
 import { openImport } from './ops-annot';
+import { addPartsList, balloonAll, nudgeBalloon } from './ops-balloons';
 import {
   addSheet,
   deleteSheet,
@@ -45,6 +46,7 @@ import { addPartPropertiesTable } from './ops-tables';
 import {
   AnnotationPanelBody,
   AttentionPanelBody,
+  BalloonPanelBody,
   ExportPanelBody,
   ImportPanelBody,
   SheetPanelBody,
@@ -54,6 +56,7 @@ import {
   ViewPanelBody,
   ViewsPanelBody,
 } from './panels';
+import { configurationsOf } from './pipeline';
 import { printDrawing } from './print';
 import { withSheetDrop } from './sheet-drop';
 import type { DrawingPanel, DrawingTool } from './state';
@@ -83,6 +86,7 @@ const TOOL_BY_ID: Partial<Record<DrawingToolId, DrawingTool>> = {
   gdt: 'gdt',
   finish: 'finish',
   note: 'note',
+  balloon: 'balloon',
 };
 
 const PROMPTS: Partial<Record<DrawingTool, string>> = {
@@ -97,12 +101,13 @@ const PROMPTS: Partial<Record<DrawingTool, string>> = {
   gdt: 'Pick the line of a surface, or a size dimension for its feature of size',
   finish: 'Pick the edge the surface finish is on',
   note: 'Pick the edge the note points at',
+  balloon: 'Pick a line of a component, or drag from it to where the balloon goes',
   reattach: 'Pick the geometry again',
 };
 
 export interface DrawingRouteProps {
   wb: Workbench;
-  /** The drawing to open; null = a new drawing of the part. */
+  /** The drawing to open; null = a new drawing of the open part or assembly. */
   id: string | null;
   /** Reporting only (`data-tier`). */
   tier: DeviceTier;
@@ -170,11 +175,13 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     if (s.kind === 'placement') return new Set([`placement:${s.id}`]);
     if (s.kind === 'note') return new Set([`note:${s.id}`]);
     if (s.kind === 'table') return new Set([`table:${s.id}`]);
+    if (s.kind === 'balloon') return new Set([`balloon:${s.id}`]);
     return new Set([`titleBlock:${s.slot}`]);
   }, [ui.selected]);
 
   // ---- choose / missing -------------------------------------------------------------------
   if (ui.phase === 'choose') {
+    const shown = c.subject();
     return (
       <div className="flex h-full flex-col bg-bg text-fg" data-testid="drawing-choose">
         <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-2">
@@ -185,7 +192,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
         <div className="flex min-h-0 flex-1 items-start justify-center overflow-y-auto p-4">
           <StandardChoice
             size={size}
-            {...(wb.part ? { partName: wb.part.name } : {})}
+            {...(shown ? { partName: shown.name } : {})}
             onConfirm={({ family, projection }) => {
               void c.create({ standard: standardPreset(family), projection });
             }}
@@ -213,7 +220,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   }
 
   const readOnly = reviewOnly;
-  const pendingNote = ui.pending ? 'Updating from the model…' : null;
+  const pendingNote = ui.pending ? (ui.progress ?? 'Updating from the model…') : null;
 
   // ---- panels ------------------------------------------------------------------------------
   const attentionN = b ? b.build.attention.filter((e) => e.severity === 'attention').length : 0;
@@ -222,10 +229,12 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   const inspector = b ? (
     ui.selected?.kind === 'view' ? (
       <ViewPanelBody c={c} b={b} size={size} />
-    ) : ui.selected?.kind === 'placement' ? (
+    ) : ui.selected?.kind === 'placement' && b.kind === 'part' ? (
       <AnnotationPanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'table' ? (
       <TablePanelBody c={c} b={b} size={size} />
+    ) : ui.selected?.kind === 'balloon' && b.kind === 'assembly' ? (
+      <BalloonPanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'cell' ? (
       <TitlePanelBody c={c} b={b} size={size} focusSlot={ui.selected.slot} />
     ) : (
@@ -233,7 +242,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
         className="flex flex-col gap-2 px-4 pb-4 text-xs text-fg-muted"
         data-testid="inspector-empty"
       >
-        <p>Select a view or an annotation to edit it.</p>
+        <p>Select a view or {b.kind === 'part' ? 'an annotation' : 'a balloon'} to edit it.</p>
         <p>
           Drag a view to move it. Select one and drag an arrow out of its edge to add a view that
           stays aligned.
@@ -250,7 +259,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           label: 'Views',
           content: <ViewsPanelBody c={c} b={b} size={size} reviewOnly={readOnly} />,
         },
-        ...(readOnly
+        ...(readOnly || b.kind !== 'part'
           ? []
           : [
               {
@@ -305,7 +314,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   const activeTool: DrawingToolId | null =
     ui.tool === 'reattach' ? null : ((ui.tool as DrawingToolId) ?? 'select');
   const disabledTools: Partial<Record<DrawingToolId, string>> = {};
-  if (!b || (b.drawing.views.length === 0 && true)) {
+  if (!b || b.drawing.views.length === 0) {
     for (const t of [
       'section',
       'detail',
@@ -317,13 +326,18 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       'gdt',
       'finish',
       'note',
+      'balloon',
+      'balloonAll',
     ] as const)
       disabledTools[t] = 'Add a view first';
   }
+  const toolsOf = (c.drawing() ?? b?.drawing)?.subject.kind ?? c.subject()?.subject.kind ?? 'part';
   const onTool = (t: DrawingToolId) => {
     if (t === 'views') c.patch({ panel: 'views' });
     else if (t === 'import') void openImport(c);
     else if (t === 'table') addPartPropertiesTable(c);
+    else if (t === 'partsList') addPartsList(c);
+    else if (t === 'balloonAll') balloonAll(c);
     else {
       const tool = TOOL_BY_ID[t];
       if (tool) c.setTool(ui.tool === tool && tool !== 'select' ? 'select' : tool);
@@ -342,7 +356,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     // The selected dimension's text moves with the arrow keys (ADR-094): along its line, or above,
     // inline and below it; Shift steps 5 mm.
     if (
-      ui.selected?.kind === 'placement' &&
+      (ui.selected?.kind === 'placement' || ui.selected?.kind === 'balloon') &&
       !readOnly &&
       !e.ctrlKey &&
       !e.metaKey &&
@@ -358,7 +372,8 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
               ? [0, 1]
               : [0, -1];
       e.preventDefault();
-      nudgeText(c, ui.selected.id, arrow, e.shiftKey);
+      if (ui.selected.kind === 'balloon') nudgeBalloon(c, ui.selected.id, arrow, e.shiftKey);
+      else nudgeText(c, ui.selected.id, arrow, e.shiftKey);
       return true;
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && ui.selected && !readOnly) {
@@ -377,9 +392,8 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       v: 'select',
       s: 'section',
       e: 'detail',
-      d: 'dimension',
-      i: 'import',
       w: 'views',
+      ...(toolsOf === 'part' ? { d: 'dimension', i: 'import' } : { b: 'balloon' }),
     };
     const t = map[e.key.toLowerCase()];
     if (t) {
@@ -432,12 +446,12 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             <ConfigBadge
               name={
                 b.drawing.configurationId
-                  ? (b.part.configurations?.find((k) => k.id === b.drawing.configurationId)?.name ??
+                  ? (configurationsOf(b).find((k) => k.id === b.drawing.configurationId)?.name ??
                     'Missing configuration')
                   : 'Default'
               }
               {...(b.drawing.configurationId &&
-              !b.part.configurations?.some((k) => k.id === b.drawing.configurationId)
+              !configurationsOf(b).some((k) => k.id === b.drawing.configurationId)
                 ? { missing: true }
                 : {})}
             />
@@ -450,6 +464,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             tools: (
               <DrawingToolbar
                 active={activeTool}
+                subject={toolsOf}
                 disabled={disabledTools}
                 onTool={onTool}
                 size={size}
@@ -466,7 +481,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           fitKey={sheet?.id ?? 'none'}
           label={
             b && sheet
-              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${b.drawing.placements.length} annotations, ${attentionN} needing attention`
+              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${b.kind === 'part' ? `${b.drawing.placements.length} annotations` : `${b.drawing.balloons?.length ?? 0} balloons`}, ${attentionN} needing attention`
               : 'Drawing sheet'
           }
           selected={selectedKeys}
@@ -560,7 +575,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
               data-testid="building-chip"
               className="pointer-events-auto rounded-full bg-surface px-3 py-1 text-xs text-fg-muted shadow-pop"
             >
-              Building the drawing…
+              {ui.progress ?? 'Building the drawing…'}
             </output>
           ) : null}
           {ui.error ? (

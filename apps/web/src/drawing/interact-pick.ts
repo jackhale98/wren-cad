@@ -27,6 +27,7 @@ import {
   pickEdge,
   reattachPick,
 } from './ops-annot';
+import { newBalloon } from './ops-balloons';
 import { addRadiusOnFace } from './ops-forms';
 import {
   addDatumOnSize,
@@ -36,6 +37,9 @@ import {
   dimensionAt,
 } from './ops-gdt';
 import type { DrawingTool, EdgePick } from './state';
+
+/** How far from a component's line a press still means it, screen px. */
+const BALLOON_REACH = 14;
 
 /** After a first circle: what the Dimension tool waits for. */
 export const CIRCLE_WAIT =
@@ -259,4 +263,15 @@ export async function onPick(
     default:
       return;
   }
+}
+
+/** The Balloon tool: a press on a line of a component. */
+export function balloonTool(c: DrawingController, p: SheetPointer): SheetDrag {
+  const s = viewHit(c, { at: p.at, tol: Math.max(p.tol, BALLOON_REACH * p.mm) })?.source;
+  if (s?.kind === 'view' && s.path) return newBalloon(c, s.viewId, s.path, p);
+  return {
+    up(_q, moved) {
+      if (!moved) c.patch({ hint: { text: 'Pick a line of a component on a view', picks: [] } });
+    },
+  };
 }

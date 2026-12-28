@@ -1,11 +1,13 @@
 /**
  * One build of a drawing: model data per configuration → solved views → projections → the
  * drawing package's `buildDrawing` (layout, display lists, needs attention). Async because the
- * projections come from the drawing kernel (a worker); everything else is synchronous data.
+ * projections come from the drawing kernel (a worker); everything else is synchronous data. Here
+ * for a drawing of a part; `pipeline-assembly.ts` has what differs for one of an assembly.
  */
 
 import type {
   Annotation,
+  Assembly,
   Drawing,
   DrawingTable,
   DrawingView,
@@ -15,10 +17,14 @@ import type {
   HoleFeature,
   Id,
   Part,
+  PartPropertiesTable,
+  ShapeForDrawing,
   Sheet,
+  Vec3,
   ViewProjection,
   WrenDoc,
 } from '@wren-cad/contracts';
+import type { PartsListRow } from '@wren-cad/document';
 import {
   buildDrawing,
   type ConfigurationModel,
@@ -29,6 +35,7 @@ import {
   solveViews,
   type TableData,
   type TitleBlockData,
+  type ViewSolution,
   viewConfiguration,
 } from '@wren-cad/drawing';
 import type { HoleCalloutData, HoleDepth } from '@wren-cad/drawing/annotation';
@@ -36,9 +43,9 @@ import { drawingDocument } from '../doc/drawing-support';
 import { featureIn } from '../model/parts';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
-import type { DrawingKernel } from './kernel';
+import type { Composition, DrawingKernel } from './kernel';
 
-const COLUMN_TITLES: Record<string, string> = {
+const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
   partNumber: 'PART NO.',
   description: 'DESCRIPTION',
   material: 'MATERIAL',
@@ -46,25 +53,52 @@ const COLUMN_TITLES: Record<string, string> = {
   configuration: 'CONFIGURATION',
 };
 
-export interface Built {
+interface BuiltBase {
   drawing: Drawing;
-  part: Part;
-  /** The drawing's own configuration. */
-  main: ConfigData;
-  data: ReadonlyMap<string, ConfigData>;
+  /** What its expressions are evaluated in, and what it was made from. */
+  doc: WrenDoc;
   build: DrawingBuild;
   projections: ReadonlyMap<Id, ViewProjection>;
   /** `draft` (PolyAlgo, shown first) or `exact` (HLRBRep_Algo: idle, and always for export). */
   quality: 'draft' | 'exact';
   /** Problems of the pipeline itself (a view's projection failed, with the kernel's message). */
   problems: { viewId: Id; message: string }[];
+  /** 3D box of what a view shows, or would show were it added. */
+  boundsOf(view: DrawingView): { min: Vec3; max: Vec3 };
   /** Evaluates an expression as the drawing's configuration sees it. */
   evalLength(expr: Expr): number | undefined;
   /** Table rows as the sheet shows them (import keeps lanes clear of tables). */
   tableData(table: DrawingTable): TableData | undefined;
+}
+
+export interface PartBuilt extends BuiltBase {
+  kind: 'part';
+  part: Part;
+  /** The drawing's own configuration. */
+  main: ConfigData;
+  data: ReadonlyMap<string, ConfigData>;
   /** Annotation expressions: lengths in mm, angles in rad. */
   evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
 }
+
+export interface AssemblyBuilt extends BuiltBase {
+  kind: 'assembly';
+  assembly: Assembly;
+  /** The parts list in the drawing's configuration, at its level. */
+  rows: readonly PartsListRow[];
+  /** Why the drawing does not show all of the assembly: it is not exported then. */
+  incomplete?: string;
+}
+
+export type Built = PartBuilt | AssemblyBuilt;
+
+/** The annotations of what a drawing shows; an assembly has none that a drawing uses. */
+export const annotationsOf = (b: Built): readonly Annotation[] =>
+  (b.kind === 'part' && b.part.annotations) || [];
+
+/** The configurations of the part or the assembly. */
+export const configurationsOf = (b: Built): readonly { id: Id; name: string }[] =>
+  (b.kind === 'part' ? b.part : b.assembly).configurations ?? [];
 
 export type PipelineResult =
   | { kind: 'ok'; built: Built }
@@ -72,7 +106,7 @@ export type PipelineResult =
   | { kind: 'missing'; message: string }
   | { kind: 'error'; message: string };
 
-const evalWith = (doc: WrenDoc) => {
+export const evalWith = (doc: WrenDoc) => {
   return (expr: Expr, expected: 'scalar' | 'length' | 'angle'): number | undefined => {
     const r: EvalResult = host.evaluate(expr, expected, doc);
     return r.ok && Number.isFinite(r.value) ? r.value : undefined;
@@ -171,11 +205,79 @@ export function holeCalloutData(
   };
 }
 
-/** The model data a view is drawn from: its own configuration's (audit 2.8). */
+/** The model data a view of a part is drawn from: its own configuration's (audit 2.8). */
 export function viewData(b: Built, viewId: Id): ConfigData | undefined {
+  if (b.kind !== 'part') return undefined;
   const v = b.drawing.views.find((x) => x.id === viewId);
   const id = v ? viewConfiguration(b.drawing, v) : null;
   return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
+}
+
+/**
+ * One projection per view that has a frame. `shapeOf`: what to project, or why that is not there:
+ * never another configuration's geometry in its place. `degraded`: the build is not exact.
+ */
+export async function projectViews(
+  solved: Iterable<ViewSolution>,
+  shapeOf: (view: DrawingView) => { key: string; shape: ShapeForDrawing | Composition } | string,
+  kernel: DrawingKernel,
+  quality: 'draft' | 'exact',
+): Promise<{
+  projections: Map<Id, ViewProjection>;
+  problems: BuiltBase['problems'];
+  degraded: boolean;
+}> {
+  const projections = new Map<Id, ViewProjection>();
+  const problems: BuiltBase['problems'] = [];
+  let degraded = false;
+  await Promise.all(
+    [...solved].map(async (s) => {
+      if (!s.ok) return;
+      const viewId = s.view.id;
+      const from = shapeOf(s.view);
+      if (typeof from === 'string') {
+        problems.push({ viewId, message: from });
+        degraded = true;
+        return;
+      }
+      const { key, shape } = from;
+      const r = await kernel.project(shape, projectionRequest(s, key, quality));
+      if (r.ok) {
+        projections.set(viewId, r.value);
+        return;
+      }
+      problems.push({ viewId, message: r.error.message });
+      if (quality === 'exact') {
+        // Show the draft rather than nothing; the build is then not exact (export refuses it).
+        const d = await kernel.project(shape, projectionRequest(s, key, 'draft'));
+        if (d.ok) {
+          projections.set(viewId, d.value);
+          degraded = true;
+        }
+      }
+    }),
+  );
+  return { projections, problems, degraded };
+}
+
+/** kg as a title block or a table has it. */
+export const massText = (kg: number, unit: 'g' | 'kg'): string =>
+  `${Number((unit === 'kg' ? kg : kg * 1000).toPrecision(4))} ${unit}`;
+
+/** The one row of a part properties table; it says what the title block says. */
+export function propertiesTable(
+  t: PartPropertiesTable,
+  tb: TitleBlockData,
+  kg?: number,
+): TableData {
+  const cells: Record<PartPropertiesTable['columns'][number], string> = {
+    partNumber: tb.partNumber,
+    description: tb.description ?? '',
+    material: tb.material ?? '',
+    mass: kg === undefined ? '' : massText(kg, t.massUnit ?? 'g'),
+    configuration: tb.configuration ?? 'Default',
+  };
+  return { header: t.columns.map((c) => COLUMN_TITLES[c]), rows: [t.columns.map((c) => cells[c])] };
 }
 
 export async function runPipeline(
@@ -188,9 +290,7 @@ export async function runPipeline(
   const drawing = wbDoc.drawings.find((d) => d.id === drawingId);
   if (!drawing) return { kind: 'missing', message: 'This drawing no longer exists' };
   const { subject } = drawing;
-  if (subject.kind === 'assembly')
-    return { kind: 'missing', message: 'Drawings of assemblies cannot be shown yet' };
-  const part = wbDoc.parts.find((p) => p.id === subject.partId);
+  const part = subject.kind === 'part' && wbDoc.parts.find((p) => p.id === subject.partId);
   if (!part) return { kind: 'missing', message: 'The part this drawing shows no longer exists' };
 
   const mainId = drawing.configurationId ?? null;
@@ -231,39 +331,17 @@ export async function runPipeline(
   const dataFor = (v: DrawingView) => data.get(host.keyOf(viewConfiguration(drawing, v)));
   const boundsOf = (v: DrawingView) => dataFor(v)?.shape.bounds;
   const solved = solveViews({ drawing, bounds, boundsOf, evaluate });
-  const projections = new Map<Id, ViewProjection>();
-  const problems: Built['problems'] = [];
-  let degraded = false;
-  await Promise.all(
-    [...solved.values()].map(async (s) => {
-      if (!s.ok) return;
-      const cfg = dataFor(s.view);
-      if (!cfg) {
-        // Never another configuration's geometry in its place; the build is not exact without it.
-        const l = lookups.get(host.keyOf(viewConfiguration(drawing, s.view)));
-        const message = l && !l.ok ? l.message : undefined;
-        problems.push({
-          viewId: s.view.id,
-          message: message ?? 'The configuration this view shows could not be built',
-        });
-        degraded = true;
-        return;
-      }
-      const r = await kernel.project(cfg.shape, projectionRequest(s, cfg.shape.key, quality));
-      if (r.ok) {
-        projections.set(s.view.id, r.value);
-        return;
-      }
-      problems.push({ viewId: s.view.id, message: r.error.message });
-      if (quality === 'exact') {
-        // Show the draft rather than nothing; the build is then not exact (export refuses it).
-        const d = await kernel.project(cfg.shape, projectionRequest(s, cfg.shape.key, 'draft'));
-        if (d.ok) {
-          projections.set(s.view.id, d.value);
-          degraded = true;
-        }
-      }
-    }),
+  const { projections, problems, degraded } = await projectViews(
+    solved.values(),
+    (v) => {
+      const cfg = dataFor(v);
+      if (cfg) return { key: cfg.shape.key, shape: cfg.shape };
+      const l = lookups.get(host.keyOf(viewConfiguration(drawing, v)));
+      const message = l && !l.ok ? l.message : undefined;
+      return message ?? 'The configuration this view shows could not be built';
+    },
+    kernel,
+    quality,
   );
 
   /** What the views of one configuration are drawn from: values, callouts, checks and box. */
@@ -312,23 +390,7 @@ export async function runPipeline(
   const tableData = (t: DrawingTable): TableData | undefined => {
     if (t.kind !== 'partProperties') return undefined;
     const tb = titleBlock(drawing.sheets[0] as Sheet, 1, drawing.sheets.length);
-    const kg = t.massUnit === 'kg';
-    const cells: Record<string, string> = {
-      partNumber: tb.partNumber,
-      description: tb.description ?? '',
-      material: tb.material ?? '',
-      mass:
-        typeof tb.mass === 'number'
-          ? kg
-            ? `${Number((tb.mass / 1000).toPrecision(4))} kg`
-            : `${Number(tb.mass.toPrecision(4))} g`
-          : '',
-      configuration: tb.configuration ?? 'Default',
-    };
-    return {
-      header: t.columns.map((c) => COLUMN_TITLES[c] ?? c),
-      rows: [t.columns.map((c) => cells[c] ?? '')],
-    };
+    return propertiesTable(t, tb, typeof main.mass === 'number' ? main.mass : undefined);
   };
   const build = buildDrawing({
     drawing,
@@ -346,10 +408,13 @@ export async function runPipeline(
   return {
     kind: 'ok',
     built: {
+      kind: 'part',
       drawing,
+      doc: main.doc,
       part,
       main,
       data,
+      boundsOf: (v) => boundsOf(v) ?? bounds,
       build,
       projections,
       quality: degraded ? 'draft' : quality,

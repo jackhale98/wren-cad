@@ -6,6 +6,7 @@
 import type {
   Drawing,
   DrawingDefaults,
+  DrawingSubject,
   DrawingView,
   Id,
   IsoCorner,
@@ -115,7 +116,7 @@ export interface NewDrawingInput {
   id: Id;
   sheetId: Id;
   name: string;
-  partId: Id;
+  subject: DrawingSubject;
   defaults: DrawingDefaults;
   scale: number;
   configurationId?: Id | null;
@@ -132,7 +133,7 @@ export function newDrawing(input: NewDrawingInput): Drawing {
   return {
     id: input.id,
     name: input.name,
-    subject: { kind: 'part', partId: input.partId },
+    subject: input.subject,
     ...(input.configurationId ? { configurationId: input.configurationId } : {}),
     standard: structuredClone(defaults.standard),
     projection: defaults.projection,

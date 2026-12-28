@@ -189,6 +189,10 @@ An annotation's owner is where it is stored (`Part.annotations` or `Assembly.ann
 refs carry a `path` when the owner is an assembly. No owner field is added. Balloons and the BOM
 table are drawing items (6.6), not model annotations.
 
+**As built in 6.6 (ADR-118):** the subject is `{ kind: 'assembly'; assemblyId }`. The configuration stays where a
+drawing and a view already have one, and the exploded view is a choice of a base or pictorial view, since one sheet
+shows an assembly both put together and apart.
+
 ## 7. Phase 1 leftovers taken by the same revision
 
 - `PmiIssueCode`: the union of the codes the façade already writes, replacing `string`.

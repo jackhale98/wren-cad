@@ -1,6 +1,8 @@
 import type {
   Annotation,
   AnnotationResolution,
+  ComposedShape,
+  Frame,
   ShapeForDrawing,
   ViewProjection,
   ViewProjectionRequest,
@@ -40,6 +42,7 @@ describe('the value a resolution shows (trap T1)', () => {
 describe('needs attention rows', () => {
   it('merge the entries of one annotation into one row, the worst severity first, and flag reattach', () => {
     const b = {
+      kind: 'part',
       part: { annotations: [dim('linear')], configurations: [], features: [] },
       drawing: { sheets: [{ id: 'S', name: 'Sheet 1' }], views: [] },
       build: {
@@ -107,12 +110,22 @@ describe('the drawing kernel wrapper', () => {
     ms: 1,
   };
 
+  type Api = Parameters<typeof drawingKernelOver>[0];
+  const kernelOver = (
+    api: Omit<Api, 'composeShape'> & Partial<Api>,
+    options: Parameters<typeof drawingKernelOver>[1] = { dispose: () => {} },
+  ) =>
+    drawingKernelOver(
+      { composeShape: vi.fn(async () => ({ ok: true as const })), ...api },
+      options,
+    );
+
   it('loads a shape once and caches projections by request', async () => {
     const api = {
       loadShape: vi.fn(async () => ({ ok: true as const })),
       project: vi.fn(async () => ({ ok: true as const, value: projection })),
     };
-    const k = drawingKernelOver(api, { dispose: () => {} });
+    const k = kernelOver(api, { dispose: () => {} });
     await Promise.all([k.project(shape, request()), k.project(shape, request({ hidden: true }))]);
     await k.project(shape, request());
     expect(api.loadShape).toHaveBeenCalledTimes(1);
@@ -128,7 +141,7 @@ describe('the drawing kernel wrapper', () => {
         value: r.quality === 'exact' ? exact : projection,
       })),
     };
-    const k = drawingKernelOver(api, { dispose: () => {} });
+    const k = kernelOver(api, { dispose: () => {} });
     // Before the exact edges exist, a draft is a draft.
     expect(await k.project(shape, request())).toEqual({ ok: true, value: projection });
     await k.project(shape, request({ quality: 'exact' }));
@@ -151,7 +164,7 @@ describe('the drawing kernel wrapper', () => {
       project: vi.fn(async () => ({ ok: true as const, value: projection })),
     };
     const own = { ...shape, brep: new Uint8Array([1, 2, 3, 4]) };
-    const k = drawingKernelOver(api, { transfer: true, dispose: () => {} });
+    const k = kernelOver(api, { transfer: true, dispose: () => {} });
     await k.project(own, request());
     expect(sent[0]).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(sent[0]?.buffer).not.toBe(own.brep.buffer);
@@ -198,11 +211,11 @@ describe('the drawing kernel wrapper', () => {
         return { ok: true as const, value: projection };
       }),
     };
-    const k = drawingKernelOver(api, { dispose: () => {} });
+    const k = kernelOver(api, { dispose: () => {} });
     const r = await k.project(shape, request());
     expect(r.ok).toBe(true);
     expect(api.loadShape).toHaveBeenCalledTimes(2);
-    const refused = drawingKernelOver(
+    const refused = kernelOver(
       {
         loadShape: async () => ({
           ok: false as const,
@@ -215,6 +228,81 @@ describe('the drawing kernel wrapper', () => {
     expect(await refused.project(shape, request())).toMatchObject({
       ok: false,
       error: { code: 'UNSUPPORTED_FEATURE' },
+    });
+  });
+
+  describe('several placed parts drawn as one', () => {
+    const at = (x: number): Frame => ({ origin: [x, 0, 0], z: [0, 0, 1], x: [1, 0, 0] });
+    const lid = { ...shape, key: 'k2' };
+    const composition = {
+      shape: {
+        key: 'both',
+        parts: [
+          { shapeKey: 'k1', path: ['i1'], placement: at(0) },
+          { shapeKey: 'k2', path: ['i2'], placement: at(20) },
+        ],
+        bounds: shape.bounds,
+      },
+      parts: [shape, lid],
+    };
+    /** A worker that drops what `evict` names. */
+    const worker = () => {
+      const has = new Set<string>();
+      const log: string[] = [];
+      const gone = { ok: false as const, error: { code: 'INVALID_HANDLE' as const, message: 'x' } };
+      return {
+        log,
+        evict: (...keys: string[]) => keys.forEach((k) => void has.delete(k)),
+        api: {
+          loadShape: async (s: ShapeForDrawing) => {
+            log.push(`load ${s.key}`);
+            has.add(s.key);
+            return { ok: true as const };
+          },
+          composeShape: async (s: ComposedShape) => {
+            const missing = s.parts.map((p) => p.shapeKey).filter((k) => !has.has(k));
+            log.push(`compose${missing.length > 0 ? ` without ${missing}` : ''}`);
+            if (missing.length > 0) return { ...gone, missing };
+            has.add(s.key);
+            return { ok: true as const };
+          },
+          project: async (r: ViewProjectionRequest) => {
+            if (!has.has(r.shapeKey)) return gone;
+            return { ok: true as const, value: projection };
+          },
+        },
+      };
+    };
+    const both = (extra: Partial<ViewProjectionRequest> = {}) =>
+      request({ shapeKey: 'both', ...extra });
+
+    it('loads each part once and composes them once', async () => {
+      const w = worker();
+      const k = kernelOver(w.api);
+      const views = [both(), both({ hidden: true }), both({ smooth: true })];
+      const r = await Promise.all(views.map((v) => k.project(composition, v)));
+      expect(r.every((x) => x.ok)).toBe(true);
+      expect(w.log).toEqual(['load k1', 'load k2', 'compose']);
+    });
+
+    it('loads again what the worker has dropped, and only that', async () => {
+      const w = worker();
+      const k = kernelOver(w.api);
+      await k.project(composition, both());
+      w.evict('both', 'k2');
+      w.log.length = 0;
+      expect((await k.project(composition, both({ hidden: true }))).ok).toBe(true);
+      expect(w.log).toEqual(['compose without k2', 'load k2', 'compose']);
+    });
+
+    it('gives up when a part cannot be loaded', async () => {
+      const w = worker();
+      const error = { code: 'UNSUPPORTED_FEATURE' as const, message: 'no' };
+      const loadShape = async (s: ShapeForDrawing) =>
+        s.key === 'k2' ? { ok: false as const, error } : { ok: true as const };
+      const k = kernelOver({ ...w.api, loadShape });
+      expect(await k.project(composition, both())).toEqual({ ok: false, error });
+      expect(w.log).toEqual([]);
     });
   });
 });

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
+  - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.
+  - **Parts list** puts the table on the title block, one row per item, and it follows the assembly. You choose the columns, and whether sub-assemblies or the parts in them are counted.
+  - **Balloons** (B): click a component, or drag to where the balloon goes. **Balloon all items** adds one for every row in one step. The numbers are those of the parts list and cannot go stale. A balloon whose component is gone says so.
+  - **Sections** hatch parts that touch differently.
+  - Not there yet: dimensions on views of an assembly, and bolts or shafts that stay uncut in a section.
 - **Assemblies: mass, parts list and exploded views** (preview, ADR-117).
   - **Mass and centre of mass** of the assembly, or of the components you select. Parts without a material are named, and the total is of the others.
   - **Parts list** (T): what the assembly is made of, with quantity, part number, material and mass. Press a row to see its components in the view, or a component to find its row. **Parts only** counts through sub-assemblies. **Save as CSV** writes it for a spreadsheet.

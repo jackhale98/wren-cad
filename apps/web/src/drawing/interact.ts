@@ -40,9 +40,10 @@ import type { DrawingController } from './controller';
 import { moveVertex } from './cutline';
 import { arcDrag, detailRadius, textDrag } from './drag-math';
 import { drawnLeaderLayout, handleNodes, leaderHandleDrag } from './interact-leader';
-import { pickTool, viewHit } from './interact-pick';
+import { balloonTool, pickTool, viewHit } from './interact-pick';
 import { dominantAxis, sideForDirection } from './model';
 import { updatePlacement } from './ops-annot';
+import { moveBalloon } from './ops-balloons';
 import { updateTable } from './ops-tables';
 import { addDetail, addProjectedView, addSection, updateView } from './ops-views';
 import {
@@ -52,7 +53,7 @@ import {
   textBoxOutline,
   textSideHint,
 } from './overlay-nodes';
-import { type Built, viewData } from './pipeline';
+import { annotationsOf, type Built, viewData } from './pipeline';
 import {
   type DragFrame,
   followersOf,
@@ -142,6 +143,7 @@ export function selectHit(c: DrawingController, hit: HitResult | null): void {
   else if (s.kind === 'view') c.select({ kind: 'view', id: s.viewId });
   else if (s.kind === 'note') c.select({ kind: 'note', id: s.noteId });
   else if (s.kind === 'table') c.select({ kind: 'table', id: s.tableId });
+  else if (s.kind === 'balloon') c.select({ kind: 'balloon', id: s.balloonId });
   else if (s.kind === 'titleBlock' && s.slot) c.select({ kind: 'cell', slot: s.slot });
   else c.select(null);
 }
@@ -525,7 +527,7 @@ function movePlacement(
   const sv = solvedView(c, pl.viewId);
   if (!sv) return {};
   const placed = b.build.placed.find((x) => x.placementId === placementId);
-  const ann = (b.part.annotations ?? []).find((a) => a.id === pl.annotationId);
+  const ann = annotationsOf(b).find((a) => a.id === pl.annotationId);
   const res = viewData(b, pl.viewId)?.resolutions.get(pl.annotationId);
   const anchor = res?.anchors?.[0];
   const circle =
@@ -664,7 +666,7 @@ export function nudgeText(
     box.reduce((s, v) => s + v[0], 0) / box.length,
     box.reduce((s, v) => s + v[1], 0) / box.length,
   ];
-  const ann = (b.part.annotations ?? []).find((a) => a.id === pl.annotationId);
+  const ann = annotationsOf(b).find((a) => a.id === pl.annotationId);
   const shifted = (shift: number): NonNullable<AnnotationPlacement['text']> => {
     const text = { ...(pl.text ?? {}) };
     if (Math.abs(shift) < 1e-9) delete text.shift;
@@ -860,6 +862,8 @@ export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDr
     case 'note':
     case 'reattach':
       return pickTool(c, p);
+    case 'balloon':
+      return balloonTool(c, p);
     default:
       break;
   }
@@ -900,6 +904,7 @@ export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDr
     return drag;
   }
   if (s.kind === 'table') return moveTable(c, s.tableId, p.at);
+  if (s.kind === 'balloon') return moveBalloon(c, s.balloonId, p.at);
   if (s.kind === 'titleBlock' && s.slot) {
     const slot = s.slot;
     return {

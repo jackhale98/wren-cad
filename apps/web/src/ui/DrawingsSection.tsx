@@ -49,11 +49,8 @@ export default function DrawingsSection({
         drawings={items}
         size={touch ? 'touch' : 'md'}
         reviewOnly={reviewOnly}
-        {...(doc.parts.length === 0
-          ? { newDisabled: 'Add a part first' }
-          : inAssembly
-            ? { newDisabled: 'Open the part to draw first' }
-            : {})}
+        subject={inAssembly ? 'assembly' : 'part'}
+        {...(doc.parts.length === 0 ? { newDisabled: 'Add a part first' } : {})}
         onOpen={(id) => wb.openDrawing(id)}
         onNew={() => wb.openDrawing(null)}
         onRename={(id, name) => {

@@ -43,7 +43,7 @@ import { hitTest, type SheetPointer } from '@wren-cad/ui/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { nextDatumLabel, refAnchors, refOf } from './ops-annot';
-import type { Built } from './pipeline';
+import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
 
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
@@ -62,7 +62,7 @@ const NOT_A_LINE =
 
 /** The face a picked edge line is the edge-on view of, in that view (never a guess). */
 export async function surfaceOfPick(c: DrawingController, pick: EdgePick): Promise<SurfacePick> {
-  const b = c.built();
+  const b = c.partBuilt();
   const sv = b?.build.views.get(pick.viewId);
   if (!b || !sv?.ok) return { ok: false, message: 'That view is not available.' };
   // A section's cut edge (M4.1) is its face seen edge-on: that face is the candidate.
@@ -88,7 +88,7 @@ export async function surfaceOfPick(c: DrawingController, pick: EdgePick): Promi
   );
   if (!anchors) return { ok: false, message: 'The model is still loading. Try again in a moment.' };
   // The view may have been rebuilt while the worker answered: measure in the view shown now.
-  const now = c.built()?.build.views.get(pick.viewId);
+  const now = c.partBuilt()?.build.views.get(pick.viewId);
   const v = now?.ok ? now : sv;
   const along = anchors
     .map((anchor, i) => ({ anchor, ref: refs[i] as EntityRef }))
@@ -136,7 +136,7 @@ export function dimensionAt(
   c: DrawingController,
   p: Pick<SheetPointer, 'at' | 'tol'>,
 ): SizePick | null {
-  const b = c.built();
+  const b = c.partBuilt();
   const sheetId = c.sheet()?.id;
   const composed = b?.build.sheets.find((s) => s.sheetId === sheetId);
   if (!b || !composed) return null;
@@ -174,7 +174,7 @@ export function notASize(a: Annotation): string | undefined {
 // Datums
 // ---------------------------------------------------------------------------------------------
 
-function datumBase(b: Built): Omit<DatumFeatureAnnotation, 'refs' | 'at'> {
+function datumBase(b: PartBuilt): Omit<DatumFeatureAnnotation, 'refs' | 'at'> {
   const used = (b.part.annotations ?? []).flatMap((a) =>
     a.kind === 'datumFeature' ? [a.label] : [],
   );
@@ -194,7 +194,7 @@ function place(
   layout: PlacementLayout,
   label: string,
 ): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const placement: AnnotationPlacement = {
     id: host.ulid(),
@@ -221,7 +221,7 @@ function place(
 /** A datum on the surface a picked edge line shows: the triangle on that line. One undo step. */
 export async function addDatumOnSurface(c: DrawingController, pick: EdgePick): Promise<boolean> {
   const s = await surfaceOfPick(c, pick);
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   if (!s.ok) {
     c.toast(s.message, 'error');
@@ -245,7 +245,7 @@ export async function addDatumOnSurface(c: DrawingController, pick: EdgePick): P
  * it. It sits in line with the dimension line, at the end nearer the pick.
  */
 export async function addDatumOnSize(c: DrawingController, size: SizePick): Promise<boolean> {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const why = notASize(size.annotation);
   if (why) {
@@ -304,7 +304,7 @@ export async function addDatumOnSize(c: DrawingController, size: SizePick): Prom
 // ---------------------------------------------------------------------------------------------
 
 function frameBase(
-  b: Built,
+  b: PartBuilt,
 ): Omit<GeometricToleranceAnnotation, 'refs' | 'characteristic' | 'zone'> {
   return {
     id: host.ulid(),
@@ -317,7 +317,7 @@ function frameBase(
 /** A frame on the surface a picked edge line shows: a leader with an arrow to that line. */
 export async function addFrameOnSurface(c: DrawingController, pick: EdgePick): Promise<boolean> {
   const s = await surfaceOfPick(c, pick);
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   if (!s.ok) {
     c.toast(s.message, 'error');
@@ -346,7 +346,7 @@ export async function addFrameOnSurface(c: DrawingController, pick: EdgePick): P
  * else the form of the axis or median plane (straightness, flatness), which needs no datum.
  */
 export function addFrameOnSize(c: DrawingController, size: SizePick): boolean {
-  const b = c.built();
+  const b = c.partBuilt();
   if (!b) return false;
   const why = notASize(size.annotation);
   if (why) {

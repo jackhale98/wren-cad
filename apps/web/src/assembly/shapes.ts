@@ -67,11 +67,29 @@ export function geometryIn(record: PartRecord): PartGeometry {
   return (ref) => at.get(`${ref.kind}|${ref.name}`)?.() ?? null;
 }
 
+/** `partKey` per part and configuration, worked out once for as long as nothing they read changes. */
+export class PartKeys {
+  private readonly keys = new Map<string, { part: unknown; params: unknown; key: string | null }>();
+
+  /** Null when the part or the configuration is gone. */
+  of(doc: WrenDoc, u: PartUse): string | null {
+    const id = shapeId(u);
+    const part = doc.parts.find((p) => p.id === u.partId);
+    const had = this.keys.get(id);
+    if (had && had.part === part && had.params === doc.params) return had.key;
+    const missing =
+      u.configurationId !== null && !part?.configurations?.some((c) => c.id === u.configurationId);
+    const at = missing ? null : resolveConfiguration(doc, u.partId, u.configurationId).doc;
+    const key = at && partKey(at, u.partId);
+    this.keys.set(id, { part, params: doc.params, key });
+    return key;
+  }
+}
+
 export class AssemblyShapes {
   private readonly shapes = new Map<string, PartShape>();
   private readonly geometry = new WeakMap<PartRecord, PartGeometry>();
-  /** `partKey` per shape id, while the part and the parameters are the same objects. */
-  private readonly keys = new Map<string, { part: unknown; params: unknown; key: string | null }>();
+  private readonly keys = new PartKeys();
   private building = false;
   private disposed = false;
 
@@ -123,7 +141,7 @@ export class AssemblyShapes {
       const id = shapeId(u);
       if (wanted.has(id)) continue;
       wanted.add(id);
-      const key = this.keyOf(doc, u);
+      const key = this.keys.of(doc, u);
       const known = this.shapes.get(id);
       if (known && known.key === (key ?? '')) continue;
       changed = true;
@@ -158,19 +176,6 @@ export class AssemblyShapes {
     this.shapes.clear();
   }
 
-  private keyOf(doc: WrenDoc, u: PartUse): string | null {
-    const id = shapeId(u);
-    const part = doc.parts.find((p) => p.id === u.partId);
-    const had = this.keys.get(id);
-    if (had && had.part === part && had.params === doc.params) return had.key;
-    const missing =
-      u.configurationId !== null && !part?.configurations?.some((c) => c.id === u.configurationId);
-    const at = missing ? null : resolveConfiguration(doc, u.partId, u.configurationId).doc;
-    const key = at && partKey(at, u.partId);
-    this.keys.set(id, { part, params: doc.params, key });
-    return key;
-  }
-
   private current(s: PartShape): boolean {
     return !this.disposed && this.shapes.get(shapeId(s)) === s;
   }
@@ -203,7 +208,9 @@ export class AssemblyShapes {
           (this.settled ? this.all().find((s) => this.lacksMass(s)) : undefined);
         if (!next || this.disposed) return;
         const shown = next.state === 'ready';
-        const failed = await this.buildOne(next).catch((e: unknown) => String(e));
+        const failed = await this.wb.partTurns
+          .run(() => this.buildOne(next))
+          .catch((e: unknown) => String(e));
         if (!this.current(next)) continue;
         if (failed !== null) console.warn('A part of the assembly could not be built:', failed);
         next.weighed = true;
@@ -231,7 +238,7 @@ export class AssemblyShapes {
     const { doc } = wb;
     const { partId, configurationId } = s;
     const part = doc.parts.find((p) => p.id === partId);
-    if (!part || this.keyOf(doc, s) !== s.key) return null;
+    if (!part || this.keys.of(doc, s) !== s.key) return null;
     const shown = resolveConfiguration(doc, partId, configurationId).doc;
     // As the part shows itself: the engine may still have it, or can keep it for when it is opened.
     const own = configurationId === (part.activeConfigurationId ?? null);

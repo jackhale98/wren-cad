@@ -24,6 +24,7 @@ import {
   AnnotationInspector,
   type AnnotationInspectorProps,
   AttentionPanel,
+  BalloonInspector,
   DrawingExportPanel,
   DrawingList,
   DrawingShell,
@@ -31,6 +32,7 @@ import {
   type DrawingToolId,
   ImportPanel,
   InlineCellEditor,
+  PartsListInspector,
   SheetSettings,
   SheetTabs,
   SheetViewer,
@@ -349,7 +351,7 @@ function Viewer() {
 function Toolbar() {
   const s = state();
   const [active, setActive] = useState<DrawingToolId>(s === 'dimension' ? 'dimension' : 'select');
-  const orientation = s === 'horizontal' || touch() ? 'horizontal' : 'vertical';
+  const orientation = s.endsWith('horizontal') || touch() ? 'horizontal' : 'vertical';
   return (
     <div className="p-3" data-testid="g-m4-toolbar">
       <div className="inline-block rounded-panel bg-surface shadow-pop">
@@ -358,6 +360,7 @@ function Toolbar() {
           onTool={setActive}
           orientation={orientation}
           size={size()}
+          {...(s.startsWith('assembly') ? { subject: 'assembly' as const } : {})}
           {...(s === 'disabled'
             ? {
                 disabled: {
@@ -525,7 +528,24 @@ function ViewInsp() {
                 }
               : s === 'dependents'
                 ? { dependents: 2, onDetachAndDelete: () => {} }
-                : {};
+                : s === 'exploded'
+                  ? {
+                      kind: 'iso',
+                      title: 'Isometric view',
+                      exploded: {
+                        value: 'e1',
+                        options: [
+                          { id: 'e1', name: 'Exploded view 1' },
+                          { id: 'e2', name: 'Service' },
+                        ],
+                        inherited: null,
+                        onChange: () => {},
+                      },
+                      balloons: { count: 6, onArrange: () => {} },
+                    }
+                  : s === 'exploded-follows'
+                    ? { exploded: { value: undefined, options: [], inherited: 'Exploded view 1' } }
+                    : {};
   const { distance, onDistance, ...rest } = base;
   const props = {
     ...rest,
@@ -853,18 +873,17 @@ function Title() {
 
 function List() {
   const s = state();
-  const items =
-    s === 'empty'
-      ? []
-      : [
-          { id: 'd1', name: 'Bracket drawing', summary: 'ISO · first angle · 1 sheet' },
-          {
-            id: 'd2',
-            name: 'Bracket, long variant',
-            summary: 'ASME · third angle · 2 sheets',
-            attention: s === 'attention' ? 3 : 0,
-          },
-        ];
+  const items = s.startsWith('empty')
+    ? []
+    : [
+        { id: 'd1', name: 'Bracket drawing', summary: 'ISO · first angle · 1 sheet' },
+        {
+          id: 'd2',
+          name: 'Bracket, long variant',
+          summary: 'ASME · third angle · 2 sheets',
+          attention: s === 'attention' ? 3 : 0,
+        },
+      ];
   return (
     <Frame id="g-m4-list">
       <div className="p-4">
@@ -873,12 +892,56 @@ function List() {
           size={size()}
           reviewOnly={s === 'review'}
           {...(s === 'disabled' ? { newDisabled: 'Add a part first' } : {})}
+          {...(s === 'empty-assembly' ? { subject: 'assembly' as const } : {})}
           onOpen={() => {}}
           onRename={() => {}}
           onDelete={() => {}}
           onNew={() => {}}
         />
       </div>
+    </Frame>
+  );
+}
+
+function PartsListInsp() {
+  const s = state();
+  return (
+    <Frame id="g-m4-parts-list">
+      <PartsListInspector
+        table={{
+          id: 't1',
+          sheetId: 's1',
+          kind: 'partsList',
+          position: [410, 60],
+          anchor: 'bottomRight',
+          columns: ['item', 'quantity', 'partNumber', 'name', s === 'mass' ? 'mass' : 'material'],
+        }}
+        level={s === 'default' ? 'top' : 'parts'}
+        onLevel={() => {}}
+        hasSubAssemblies={s !== 'default'}
+        evaluate={evalOk}
+        onChange={() => {}}
+        onDelete={() => {}}
+        size={size()}
+      />
+    </Frame>
+  );
+}
+
+function BalloonInsp() {
+  const s = state();
+  return (
+    <Frame id="g-m4-balloon">
+      <BalloonInspector
+        {...(s === 'missing'
+          ? { problem: 'The component this balloon points at is no longer in the assembly' }
+          : { item: '3', component: 'Hex bolt M6 1' })}
+        offset={[24.5, -12]}
+        evaluate={evalOk}
+        onOffset={() => {}}
+        onDelete={() => {}}
+        size={size()}
+      />
     </Frame>
   );
 }
@@ -1144,6 +1207,10 @@ export function M4Gallery({ section }: { section: string }) {
       return <Title />;
     case 'm4-list':
       return <List />;
+    case 'm4-parts-list':
+      return <PartsListInsp />;
+    case 'm4-balloon':
+      return <BalloonInsp />;
     case 'm4-export':
       return <Export />;
     case 'm4-settings':

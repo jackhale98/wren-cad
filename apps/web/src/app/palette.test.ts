@@ -38,6 +38,7 @@ describe('palette commands by capability', () => {
     expect(allowedCommands(commands, caps, true).map((c) => c.id)).toEqual([
       'settings',
       'full-editor',
+      'new-drawing',
       'new-part',
       'section',
       'undo',

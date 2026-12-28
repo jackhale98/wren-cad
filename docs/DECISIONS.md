@@ -4185,3 +4185,49 @@ All three work on the cached shapes; no part is loaded into the kernel for them.
   they are there on a device that may not edit.
 - **The phone's Assembly tab has what the inspector has elsewhere**: the assembly below its tree, what is selected above
   it, and the parts list or a view in its place.
+
+## ADR-118: Drawings of assemblies (M6 6.6, 2026-12-28, lead)
+
+**One drawing kernel call per view, several placed parts**
+- **The parts are drawn together** (`composeShape`: each part once, placed as often as it occurs), so what hides what is
+  exact. Every line comes back with the path of its component. Drawing the parts one by one and stacking the results
+  cannot know what is behind what.
+- **Each part is built by the modelling kernel, one at a time, and kept by its content.** Moving a component, exploding a
+  view or editing the sheet builds no part again; editing a part builds that part. The app and the drawing share one
+  queue (`app/turns.ts`), because the kernel builds one part at a time.
+- A part in the configuration that is active in the project is built where the part itself is built, so opening it later
+  is free. Another configuration gets a slot of its own that is closed afterwards.
+- Rejected: drawing from the meshes the assembly shows on screen. Their edges are polylines without names, and a hidden
+  line is only as good as the mesh.
+
+**A drawing has one subject**, a part or an assembly (file version 6, written only when a drawing needs it).
+- **An exploded view belongs to a view of the sheet, not to the drawing**: a sheet usually has the assembly put together
+  and apart. A base view has its own; a pictorial view has its own or follows the view it is made from; projected
+  views, sections and details always follow, because they would not line up otherwise.
+- An exploded view that a drawing uses cannot be deleted; the message names the drawing.
+- Hidden components are drawn, as they are in the parts list. Suppressed ones are in neither.
+
+**Balloons and the parts list**
+- **A balloon stores the component and where the circle is, never the number.** The number is that of the component's row,
+  so it cannot disagree with the list. Whether the list counts sub-assemblies or the parts in them is one setting of the
+  drawing (`partsList.level`), for the table and the balloons together.
+- **The leader finds its own end**: a point on the component's drawn outline near the circle, away from the lines of other
+  components when there is one. No edge is named, so an edit of the part cannot break it.
+- **A balloon whose component is gone, not visible in the view, or not in the list needs attention.** One without a
+  row shows `?`. It never moves to a similar component, even when another copy of the same part is there.
+- **Balloon all items** makes one per row that has none on the sheet, in the selected view, on the copy that shows
+  best. They stand around the view in the order of the components, so leaders do not cross. Where the edge of the sheet
+  leaves less than 4 mm for a leader, they go to another side.
+- **The parts list is a table on the sheet** that grows upwards from the title block, as drawings have it (ISO 7573).
+
+**What cannot be drawn is said**
+- A part that does not build, or whose source is gone, is left out by name, and the drawing is not exported until it is
+  fixed. A mesh part is left out by name too, but the rest can be exported: there is nothing to fix.
+- A mate that does not hold is named, since components may not be where they belong.
+
+**Hatching** of cut parts that touch differs in direction or spacing, and a part has the same one in every view.
+
+**Not done**
+- Dimensions and tolerances on views of an assembly. They need references with a component path in the drawing.
+- Parts that are not cut in a section (shafts, bolts), quantities in a balloon, one balloon for several items.
+- Lines where parts overlap. Parts that go through each other are drawn as they are, without the line between them.

@@ -66,9 +66,14 @@ function areaOf(c: DrawingController, sheet: Sheet): Rect {
   return usableArea(sheet.format, b.drawing.template);
 }
 
-/** Size (sheet mm) of a view of the part seen along `frame` at `scale`. */
-function sizeOf(b: Built, frame: SolvedView['frame'], scale: number): { w: number; h: number } {
-  const p = projectBounds(frame, b.main.shape.bounds);
+/** Size (sheet mm) of a new view seen along `frame` at `scale`. */
+function sizeOf(
+  b: Built,
+  view: DrawingView,
+  frame: SolvedView['frame'],
+  scale: number,
+): { w: number; h: number } {
+  const p = projectBounds(frame, b.boundsOf(view));
   return { w: (p.max[0] - p.min[0]) * scale, h: (p.max[1] - p.min[1]) * scale };
 }
 
@@ -85,18 +90,18 @@ export function addBaseView(c: DrawingController, name: NamedBase): Id | null {
   if (!b || !sheet) return null;
   const frame = orientationFrame({ kind: 'named', name });
   const scale = sheetScale(c, sheet);
-  const { w, h } = sizeOf(b, frame, scale);
   const area = areaOf(c, sheet);
   const centre: Vec2 = [(area.min[0] + area.max[0]) / 2, (area.min[1] + area.max[1]) / 2];
-  const at = freeSpot(takenRects(c, sheet.id), w, h, area, [centre]);
   const id = host.ulid();
   const view: BaseView = {
     id,
     sheetId: sheet.id,
     kind: 'base',
     orientation: { kind: 'named', name },
-    layout: { kind: 'free', position: at },
+    layout: { kind: 'free', position: centre },
   };
+  const { w, h } = sizeOf(b, view, frame, scale);
+  view.layout.position = freeSpot(takenRects(c, sheet.id), w, h, area, [centre]);
   if (!c.apply({ kind: 'addView', drawingId: b.drawing.id, view }, `Add ${name} view`)) return null;
   c.select({ kind: 'view', id });
   return id;
@@ -112,25 +117,28 @@ export function addProjectedView(
   const b = c.built();
   const parent = solved(c, parentId);
   if (!b || !parent) return null;
-  const distance = alignedDistance(
-    parent,
-    from,
-    b.main.shape.bounds,
-    b.drawing.projection,
-    dragged,
-  );
-  const id = host.ulid();
+  const view = projectedView(b, parent, from, dragged);
+  if (!c.apply({ kind: 'addView', drawingId: b.drawing.id, view }, `Add ${from} view`)) return null;
+  c.select({ kind: 'view', id: view.id });
+  return view.id;
+}
+
+function projectedView(
+  b: Built,
+  parent: SolvedView,
+  from: ViewSide,
+  dragged: number | null,
+): ProjectedView {
   const view: ProjectedView = {
-    id,
+    id: host.ulid(),
     sheetId: parent.view.sheetId,
     kind: 'projected',
-    parentId,
+    parentId: parent.view.id,
     from,
-    layout: { kind: 'aligned', distance },
+    layout: { kind: 'aligned', distance: 0 },
   };
-  if (!c.apply({ kind: 'addView', drawingId: b.drawing.id, view }, `Add ${from} view`)) return null;
-  c.select({ kind: 'view', id });
-  return id;
+  const distance = alignedDistance(parent, from, b.boundsOf(view), b.drawing.projection, dragged);
+  return { ...view, layout: { kind: 'aligned', distance } };
 }
 
 /** The standard top and side views of a base view, aligned to it. */
@@ -149,15 +157,7 @@ export function addStandardViews(c: DrawingController, parentId: Id): void {
   const side = sideForDirection([1, 0], b.drawing.projection);
   const list = (['top', side] as ViewSide[]).filter((s) => !existing.has(s));
   for (const from of list) {
-    const distance = alignedDistance(parent, from, b.main.shape.bounds, b.drawing.projection, null);
-    const view: ProjectedView = {
-      id: host.ulid(),
-      sheetId: parent.view.sheetId,
-      kind: 'projected',
-      parentId,
-      from,
-      layout: { kind: 'aligned', distance },
-    };
+    const view = projectedView(b, parent, from, null);
     c.apply({ kind: 'addView', drawingId: b.drawing.id, view }, 'Add standard views', key);
   }
   c.commit();
@@ -194,7 +194,7 @@ export function addIsoView(
   // Size it from the same frames the solver will use: probe with a trial placement.
   const area = areaOf(c, sheet);
   const scale = sheetScale(c, sheet);
-  const trial = sizeFor(b, parent, corner, scale);
+  const trial = sizeOf(b, view, isoFrame(parent.frame, corner), scale);
   const at = freeSpot(takenRects(c, sheet.id), trial.w, trial.h, area, [
     [area.max[0] - trial.w / 2 - 5, area.max[1] - trial.h / 2 - 5],
   ]);
@@ -203,10 +203,6 @@ export function addIsoView(
     return null;
   c.select({ kind: 'view', id });
   return id;
-}
-
-function sizeFor(b: Built, parent: SolvedView, corner: IsoCorner, scale: number) {
-  return sizeOf(b, isoFrame(parent.frame, corner), scale);
 }
 
 /**

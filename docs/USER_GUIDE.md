@@ -533,7 +533,7 @@ project's parameters, so one value can drive two parts.
 ### Assemblies (preview)
 
 An assembly shows several parts together, each as often as you need it. Turn on **Preview: assemblies** in
-Settings first. This is an early version: an assembly has no drawings or export yet.
+Settings first. This is an early version: an assembly cannot be exported as a 3D file yet.
 
 - **New assembly** is in the list above the feature tree, below the parts. The assembly takes the place of
   the open part on screen. The same list leads back to a part.
@@ -582,6 +582,7 @@ Settings first. This is an early version: an assembly has no drawings or export 
   - Every step has a direction and a distance in the inspector. The distance takes expressions and parameters.
   - **Delete** puts the selected components back. An assembly can have several views; the inspector lists them.
   - It is only a view. No component moves, and mates and mass stay as they are.
+- **New drawing** in the inspector puts the assembly on a sheet: see [Drawings of assemblies](#drawings-of-assemblies-preview).
 - On the phone, the **Parts** tab opens an assembly to look at. The **Assembly** tab has its components, mass,
   parts list and exploded views.
 
@@ -1075,6 +1076,29 @@ the app, your library and your documents without a connection. The first visit n
 When a new version is ready, a banner says **Update available · Reload**. If you have not touched the
 page yet, Wren updates by itself. If you update in one tab, other open tabs show the banner too. Wren checks for updates when you come back to the page and
 every 30 minutes. To check now, choose **Check for updates** in the palette.
+
+## Drawings of assemblies (preview)
+
+Open the assembly and choose **New drawing** in the inspector or the command palette. The first view shows every
+component where it is. The parts are prepared one after the other, so the first time takes a moment; after that only
+what you change is prepared again.
+
+- **Views, sections and details** work as on a drawing of a part. In a section, parts that touch are hatched
+  differently.
+- **Exploded view.** Select a base or isometric view and choose one under **Exploded view** in the inspector. You make
+  them in the assembly, with **Explode**. Projected views, sections and details show what the view they are made from
+  shows.
+- **Parts list** puts the table on the title block. Select it to choose its columns, the unit of the mass and its place.
+  If there are sub-assemblies, **Top level** counts them and **Parts only** counts the parts in them.
+- **Balloon** (B): click a line of a component, and the balloon goes where there is room. Or drag from the line to where
+  you want it. The number is that of the component's row in the parts list and changes with it.
+- **Balloon all items** adds a balloon for every row that has none yet, around the selected view.
+- **Move a balloon** by dragging it, with the arrow keys (hold Shift for larger steps), or by typing its place in the
+  inspector. **Arrange balloons** in the inspector of a view puts all its balloons in order again.
+- **What needs attention.** A balloon whose component is gone or cannot be seen in its view is listed in the
+  **Attention** panel. So is a part that could not be built; the drawing is not exported until that is fixed. A part that
+  is a mesh is left out, and the panel says so.
+- Dimensions and tolerances are for drawings of parts. A view of an assembly cannot have them yet.
 
 ## Drawings: tolerances and inspection dimensions
 

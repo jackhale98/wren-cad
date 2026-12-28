@@ -3,11 +3,13 @@ import type { Assembly, Instance, Part, WrenDoc } from '@wren-cad/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   addUpMass,
+  assemblyDetails,
   createDocumentStore,
   newDoc,
   newPart,
   partsList,
   partsListCsv,
+  partsListRowOf,
   validateDoc,
 } from '../src';
 import { ASM, sampleDoc } from './fixtures';
@@ -204,4 +206,36 @@ it('part number and description of an assembly: set, cleared, one undo step each
     ok: false,
     error: '‘weight’ is not an assembly property',
   });
+});
+
+describe('the row that counts a component', () => {
+  const inner = asm('Frame', [of('Post', { id: 'p1' }), of('Post', { id: 'p2' })]);
+  const sub = { id: 's1', of: { kind: 'assembly', assemblyId: 'Frame' } } as Partial<Instance>;
+  const d = doc([asm('Gate', [of('Bolt', { id: 'b1' }), of('', sub)]), inner]);
+
+  it('is its own, that of the sub-assembly it is in, or of the parts in it', () => {
+    const top = partsList(d, 'Gate', { level: 'top' });
+    expect(partsListRowOf(top, ['b1'])).toMatchObject({ row: { name: 'Bolt' }, path: ['b1'] });
+    expect(partsListRowOf(top, ['s1'])).toMatchObject({ row: { name: 'Frame' }, path: ['s1'] });
+    // A post inside it: the sub-assembly is what is counted.
+    expect(partsListRowOf(top, ['s1', 'p2'])).toMatchObject({
+      row: { name: 'Frame' },
+      path: ['s1'],
+    });
+    const parts = partsList(d, 'Gate', { level: 'parts' });
+    expect(partsListRowOf(parts, ['s1', 'p2'])).toMatchObject({
+      row: { name: 'Post' },
+      path: ['s1', 'p2'],
+    });
+    // The sub-assembly itself has no row there, and nothing stands in for it.
+    expect(partsListRowOf(parts, ['s1'])).toBeUndefined();
+    expect(partsListRowOf(parts, ['gone'])).toBeUndefined();
+  });
+});
+
+it('the part number of an assembly is its own, or made from the names, and says which', () => {
+  const properties = { partNumber: 'G-1', description: 'Garden gate' };
+  const d = doc([asm('Gate', [of('Post')], { properties }), asm('Plain', [of('Post')])]);
+  expect(assemblyDetails(d, 'Gate')).toEqual({ partNumber: 'G-1', description: 'Garden gate' });
+  expect(assemblyDetails(d, 'Plain')).toEqual({ partNumber: 'Gate-Plain', generated: true });
 });

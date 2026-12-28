@@ -13,22 +13,27 @@ import type {
   SectionView,
   SheetFormat,
 } from '@wren-cad/contracts';
-import { LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
+import { partsListRowOf, resolveInstancePath } from '@wren-cad/document';
+import { type AttentionEntry, LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
 import { missingCharacters } from '@wren-cad/drawing/annotation';
 import { Button } from '@wren-cad/ui';
 import {
   AnnotationInspector,
   AttentionPanel,
+  BalloonInspector,
   DrawingExportPanel,
   ImportPanel,
   type LeaderInfo,
+  PartsListInspector,
   SheetSettings,
   TableInspector,
   TitleBlockEditor,
   ViewInspector,
+  type ViewInspectorProps,
   ViewsPanel,
 } from '@wren-cad/ui/drawing';
 import { Ruler } from 'lucide-react';
+import { drawingDocument } from '../doc/drawing-support';
 import {
   attentionRows,
   characteristicChoices,
@@ -67,6 +72,12 @@ import {
   updatePlacement,
 } from './ops-annot';
 import {
+  arrangeViewBalloons,
+  removeBalloon,
+  setPartsListLevel,
+  updateBalloon,
+} from './ops-balloons';
+import {
   angleSectorOf,
   type DiameterForm,
   diameterFormOf,
@@ -85,16 +96,23 @@ import {
   removeView,
   updateView,
 } from './ops-views';
-import { type Built, viewData } from './pipeline';
+import {
+  type AssemblyBuilt,
+  annotationsOf,
+  type Built,
+  configurationsOf,
+  type PartBuilt,
+  viewData,
+} from './pipeline';
 import { printDrawing } from './print';
-import type { DrawingUiState } from './state';
+import type { DrawingUiState, Selected } from './state';
 
 type Touch = 'md' | 'touch';
 
 /** Evaluates a scale as typed (`1:2`, `2`, `1/4`) against the drawing's configuration. */
 export function evalRatio(b: Built, text: string): EvalResult {
   const t = scaleFromInput(text) ?? text;
-  const r = host.evaluate(t, 'scalar', b.main.doc);
+  const r = host.evaluate(t, 'scalar', b.doc);
   if (r.ok && !(r.value > 0))
     return { ok: false, error: { message: 'A scale must be above zero' } };
   return r;
@@ -110,6 +128,37 @@ function derivedLabel(v: DrawingView, scale: number | undefined, asme: boolean):
   return '';
 }
 
+/** Which exploded view of the assembly a view shows, and what it could show. */
+function explodedChoice(
+  c: DrawingController,
+  b: AssemblyBuilt,
+  view: DrawingView,
+): NonNullable<ViewInspectorProps['exploded']> {
+  const options = (b.assembly.explodedViews ?? []).map((v) => ({ id: v.id, name: v.name }));
+  const nameOf = (id: Id | undefined): string | null =>
+    id === undefined ? null : (options.find((o) => o.id === id)?.name ?? 'missing');
+  const parent = 'parentId' in view ? view.parentId : undefined;
+  const from =
+    parent === undefined
+      ? undefined
+      : nameOf(drawingDocument().explodedViewOf(b.drawing.views, parent));
+  if (view.kind !== 'base' && view.kind !== 'iso')
+    return { value: undefined, options, inherited: from ?? null };
+  const value = view.kind === 'base' ? (view.explodedViewId ?? null) : view.explodedViewId;
+  return {
+    value,
+    options,
+    ...(view.kind === 'iso' ? { inherited: from ?? null } : {}),
+    ...(value && !options.some((o) => o.id === value) ? { missing: true } : {}),
+    onChange: (v) => {
+      const next = { ...view } as { explodedViewId?: Id | null };
+      if (v === undefined || (v === null && view.kind === 'base')) delete next.explodedViewId;
+      else next.explodedViewId = v;
+      updateView(c, next as DrawingView, 'Change exploded view');
+    },
+  };
+}
+
 export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; size: Touch }) {
   const sel = c.ui.get().selected;
   const view = sel?.kind === 'view' ? b.drawing.views.find((v) => v.id === sel.id) : undefined;
@@ -121,7 +170,7 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
   const put = (next: DrawingView, label: string) => updateView(c, next, label);
   const configs = [
     { id: null as Id | null, name: 'Default' },
-    ...(b.part.configurations ?? []).map((k) => ({ id: k.id as Id | null, name: k.name })),
+    ...configurationsOf(b).map((k) => ({ id: k.id as Id | null, name: k.name })),
   ];
   const drawingCfg = b.drawing.configurationId ?? null;
   const cfgName = (id: Id | null) =>
@@ -293,6 +342,15 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
             },
           }
         : {})}
+      {...(b.kind === 'assembly'
+        ? {
+            exploded: explodedChoice(c, b, view),
+            balloons: {
+              count: (b.drawing.balloons ?? []).filter((x) => x.viewId === view.id).length,
+              onArrange: () => arrangeViewBalloons(c, view.id),
+            },
+          }
+        : {})}
       dependents={children}
       onDelete={() => removeView(c, view.id, 'remove')}
       onDetachAndDelete={() => removeView(c, view.id, 'detach')}
@@ -308,16 +366,14 @@ export function AnnotationPanelBody({
   size,
 }: {
   c: DrawingController;
-  b: Built;
+  b: PartBuilt;
   size: Touch;
 }) {
   const sel = c.ui.get().selected;
   const placement =
     sel?.kind === 'placement' ? b.drawing.placements.find((p) => p.id === sel.id) : undefined;
   if (!placement) return null;
-  const a: Annotation | undefined = (b.part.annotations ?? []).find(
-    (x) => x.id === placement.annotationId,
-  );
+  const a: Annotation | undefined = annotationsOf(b).find((x) => x.id === placement.annotationId);
   if (!a) return null;
   const res = viewData(b, placement.viewId)?.resolutions.get(a.id);
   const state = res?.state ?? 'needsAttention';
@@ -412,7 +468,7 @@ function appliesToInfo(
 ): { dimension: string; feature?: string; missing?: boolean } | undefined {
   if ((a.kind !== 'datumFeature' && a.kind !== 'geometricTolerance') || !a.appliesTo)
     return undefined;
-  const dim = (b.part.annotations ?? []).find((x) => x.id === a.appliesTo);
+  const dim = annotationsOf(b).find((x) => x.id === a.appliesTo);
   if (!dim) return { dimension: '', missing: true };
   const res = viewData(b, viewId)?.resolutions.get(dim.id);
   const value = res?.state === 'ok' ? res.value : undefined;
@@ -443,7 +499,7 @@ function leaderInfo(b: Built, placementId: Id): LeaderInfo | undefined {
       : len;
   }
   const other = b.drawing.placements.find((p) => p.id === at.placementId);
-  const dim = (b.part.annotations ?? []).find((a) => a.id === other?.annotationId);
+  const dim = annotationsOf(b).find((a) => a.id === other?.annotationId);
   const what = dim ? `the ${dim.kind} dimension` : 'a dimension';
   return at.kind === 'dimensionLine'
     ? { target: `${what}’s line (feature of size)`, ...len }
@@ -453,6 +509,19 @@ function leaderInfo(b: Built, placementId: Id): LeaderInfo | undefined {
 export function TablePanelBody({ c, b, size }: { c: DrawingController; b: Built; size: Touch }) {
   const sel = c.ui.get().selected;
   const table = sel?.kind === 'table' ? b.drawing.tables.find((t) => t.id === sel.id) : undefined;
+  if (table?.kind === 'partsList' && b.kind === 'assembly')
+    return (
+      <PartsListInspector
+        table={table}
+        level={b.drawing.partsList?.level ?? 'top'}
+        onLevel={(level) => setPartsListLevel(c, level)}
+        hasSubAssemblies={b.assembly.instances.some((i) => i.of.kind === 'assembly')}
+        evaluate={(e) => c.wb.evaluate(e)}
+        onChange={(next, label) => updateTable(c, next, label)}
+        onDelete={() => removeTable(c, table.id)}
+        size={size}
+      />
+    );
   if (table?.kind !== 'partProperties') return null;
   return (
     <TableInspector
@@ -460,6 +529,37 @@ export function TablePanelBody({ c, b, size }: { c: DrawingController; b: Built;
       evaluate={(e) => c.wb.evaluate(e)}
       onChange={(next, label) => updateTable(c, next, label)}
       onDelete={() => removeTable(c, table.id)}
+      size={size}
+    />
+  );
+}
+
+export function BalloonPanelBody({
+  c,
+  b,
+  size,
+}: {
+  c: DrawingController;
+  b: AssemblyBuilt;
+  size: Touch;
+}) {
+  const sel = c.ui.get().selected;
+  const own = sel?.kind === 'balloon' && b.drawing.balloons?.find((x) => x.id === sel.id);
+  if (!own) return null;
+  const row = partsListRowOf(b.rows, own.path)?.row;
+  const component = resolveInstancePath(b.doc, b.assembly.id, own.path);
+  const problem = b.build.attention.find(
+    (e) => e.subject.kind === 'balloon' && e.subject.balloonId === own.id,
+  )?.message;
+  return (
+    <BalloonInspector
+      {...(row ? { item: String(row.item) } : {})}
+      {...(component.ok ? { component: component.value.instance.name } : {})}
+      {...(problem ? { problem } : {})}
+      offset={own.offset}
+      evaluate={(e) => evalLen(c, e)}
+      onOffset={(offset) => updateBalloon(c, { ...own, offset }, 'Move balloon')}
+      onDelete={() => removeBalloon(c, own.id)}
       size={size}
     />
   );
@@ -511,7 +611,7 @@ export function ImportPanelBody({
   size,
 }: {
   c: DrawingController;
-  b: Built;
+  b: PartBuilt;
   ui: DrawingUiState;
   size: Touch;
 }) {
@@ -564,6 +664,22 @@ export function ImportPanelBody({
   );
 }
 
+/** What on the sheet a needs-attention entry is about; null for the drawing as a whole. */
+function selectionOf(of: AttentionEntry['subject']): Selected {
+  switch (of.kind) {
+    case 'annotation':
+      return of.placementId ? { kind: 'placement', id: of.placementId } : null;
+    case 'view':
+      return { kind: 'view', id: of.viewId };
+    case 'balloon':
+      return { kind: 'balloon', id: of.balloonId };
+    case 'table':
+      return { kind: 'table', id: of.tableId };
+    default:
+      return null;
+  }
+}
+
 export function AttentionPanelBody({
   c,
   b,
@@ -588,18 +704,8 @@ export function AttentionPanelBody({
         const e = entries.find((x) => x.key === key);
         if (!e) return;
         if (e.sheetId && e.sheetId !== c.sheet()?.id) c.patch({ sheetId: e.sheetId });
-        if (e.subject.kind === 'annotation' && e.subject.placementId)
-          c.ui.set((s) => ({
-            ...s,
-            selected: { kind: 'placement', id: (e.subject as { placementId: Id }).placementId },
-            panel: 'attention',
-          }));
-        else if (e.subject.kind === 'view')
-          c.ui.set((s) => ({
-            ...s,
-            selected: { kind: 'view', id: (e.subject as { viewId: Id }).viewId },
-            panel: 'attention',
-          }));
+        const selected = selectionOf(e.subject);
+        if (selected) c.ui.set((s) => ({ ...s, selected, panel: 'attention' }));
       }}
       onReattach={(key) => {
         const e = entries.find((x) => x.key === key);
@@ -661,7 +767,7 @@ export function SheetPanelBody({ c, b, size }: { c: DrawingController; b: Built;
   const d = b.drawing;
   const configs = [
     { id: null as Id | null, name: 'Default' },
-    ...(b.part.configurations ?? []).map((k) => ({ id: k.id as Id | null, name: k.name })),
+    ...configurationsOf(b).map((k) => ({ id: k.id as Id | null, name: k.name })),
   ];
   const cfg = d.configurationId ?? null;
   const missing = cfg !== null && !configs.some((k) => k.id === cfg);

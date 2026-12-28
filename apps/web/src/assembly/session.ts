@@ -45,6 +45,7 @@ import {
   type PartsListRow,
   partsList,
   partsListCsv,
+  partsListRowOf,
   type SolvedAssembly,
   safeFileName,
   ulid,
@@ -1120,9 +1121,7 @@ export class AssemblySession {
 
   /** The row a component is in. */
   private rowAt(path: readonly Id[] | undefined): string | null {
-    if (!path) return null;
-    const holds = (p: readonly Id[]) => p.every((id, k) => path[k] === id);
-    return this.partsRows().find((r) => r.paths.some(holds))?.id ?? null;
+    return (path && partsListRowOf(this.partsRows(), path)?.row.id) ?? null;
   }
 
   /** Marks the components of a row in the view. */

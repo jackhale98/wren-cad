@@ -39,6 +39,8 @@ export interface Arranged {
 /** From what the view shows to the circles, sheet mm. */
 const GAP = 12;
 const BETWEEN = 2;
+/** The least of it, where the edge of the sheet is in the way: a leader has to be seen. */
+const LEAST_GAP = 4;
 
 export function arrangeBalloons(input: ArrangeInput): Arranged {
   const { ctx, wanted } = input;
@@ -78,7 +80,9 @@ export function arrangeBalloons(input: ArrangeInput): Arranged {
   const done: { center: Vec2; radius: number }[] = [...input.taken];
   const blocked = (c: Vec2, strict: boolean) =>
     done.some((o) => dist2(o.center, c) < o.radius + r + BETWEEN - 1e-6) ||
-    (strict && isOccupied(c, r, ctx.view.view.id, input.obstacles ?? []));
+    (strict &&
+      (outside(all, c) < LEAST_GAP + r ||
+        isOccupied(c, r, ctx.view.view.id, input.obstacles ?? [])));
   const balloons = at.map((s) => {
     let center = nearestFree(ring, s.t, blocked);
     // No room left around the view (the sheet's edge is in the way): further out.
@@ -91,6 +95,12 @@ export function arrangeBalloons(input: ArrangeInput): Arranged {
     return { path: s.path, offset: sub2(center, s.from) };
   });
   return { balloons, notVisible };
+}
+
+/** How far a point is outside a box; 0 inside it. */
+function outside(box: Box2, p: Vec2): number {
+  const d = (i: 0 | 1) => Math.max(box.min[i] - p[i], p[i] - box.max[i], 0);
+  return Math.hypot(d(0), d(1));
 }
 
 /** A circle over another view, a label, the title block or a table (the view's own box is not one). */

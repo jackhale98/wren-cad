@@ -18,7 +18,10 @@ This file is the single state file: update it at every merge; a new session star
   **6.4** (ADR-115): all six mates, freedom, dragging through it, and the merge of placements that mates
   determine.
   **6.5** (ADR-117, on main): mass and centre of mass, the parts list with CSV, exploded views, and
-  the phone's Assembly tab with all of it. Next: 6.6, drawings of assemblies.
+  the phone's Assembly tab with all of it.
+  **6.6** (ADR-118, on the session branch): drawings of assemblies, with exploded views, balloons and a parts list.
+  Next: an independent review of the app by a "professional engineer" who builds a part and an assembly (asked for by
+  the owner on 2026-12-28), then 6.7.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
@@ -332,9 +335,11 @@ first failure (`fail-fast: true`), so a local run is the quickest way to see eve
 - 6.4 Mate solver in: revolute, slider, cylindrical, planar, ball; DOF display; drag through DOF. **Done**
   (ADR-115). Left out: limits of a motion (P2), arrows that show the free directions in the view.
 - 6.5 Mass and centre of mass, BOM, exploded views. **Done** (ADR-117). Left out: an automatic explosion, and
-  inertia of an assembly. `ViewSource.explodedViewId` is in the contract; drawings use it in 6.6. Not measured with
+  inertia of an assembly. Not measured with
   hundreds of components (6.8).
-- 6.6 Assembly drawings (balloons, BOM table).
+- 6.6 Assembly drawings (exploded views, balloons, BOM table). **Done** (ADR-118). Left out: dimensions and tolerances
+  on views of an assembly, parts that stay uncut in a section, quantities in balloons, the line between parts that
+  overlap. Not measured with hundreds of components (6.8).
 - 6.7 Assembly STEP export and import with per-part PMI (the façade's XCAF builder takes a
   product tree).
 - 6.8 Assembly configurations, folders; the 500-instance test; certification assembly cases.

@@ -8,12 +8,14 @@ import {
   AnnotationInspector,
   type AnnotationInspectorProps,
   AttentionPanel,
+  BalloonInspector,
   DrawingExportPanel,
   DrawingList,
   DrawingShell,
   DrawingToolbar,
   ImportPanel,
   InlineCellEditor,
+  PartsListInspector,
   SheetSettings,
   SheetTabs,
   SheetViewer,
@@ -422,6 +424,36 @@ describe('SheetViewer', () => {
   });
 });
 
+describe('DrawingToolbar by what is drawn', () => {
+  const tools = () =>
+    within(screen.getByRole('toolbar'))
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label')?.replace(/ \(.*/, ''));
+
+  it('a part has dimensions, an assembly balloons and a parts list', async () => {
+    const onTool = vi.fn();
+    const { rerender } = renderUI(<DrawingToolbar active="select" onTool={onTool} />);
+    expect(tools()).toContain('Dimension');
+    expect(tools()).not.toContain('Balloon');
+    rerender(<DrawingToolbar active="balloon" onTool={onTool} subject="assembly" />);
+    expect(tools()).toEqual([
+      'Select and move',
+      'Add view',
+      'Section view',
+      'Detail view',
+      'Balloon',
+      'Balloon all items',
+      'Parts list',
+    ]);
+    expect(screen.getByRole('button', { name: /^Balloon(?! all)/ })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await userEvent.click(screen.getByRole('button', { name: /^Parts list/ }));
+    expect(onTool).toHaveBeenCalledWith('partsList');
+  });
+});
+
 describe('DrawingToolbar', () => {
   it('has one tab stop, marks the active tool, and explains a disabled one', async () => {
     const onTool = vi.fn();
@@ -616,6 +648,37 @@ describe('ViewInspector', () => {
       {...over}
     />
   );
+
+  it('of an assembly: which exploded view it shows, or the view it follows', async () => {
+    const onChange = vi.fn();
+    const options = [{ id: 'e1', name: 'Apart' }];
+    const { rerender } = renderUI(base({ exploded: { value: null, options, onChange } }));
+    const choice = () => screen.getByRole('combobox', { name: /^Exploded view/ });
+    expect(choice()).toHaveDisplayValue('Put together');
+    expect(within(choice()).getAllByRole('option')).toHaveLength(2);
+    await userEvent.selectOptions(choice(), 'Apart');
+    expect(onChange).toHaveBeenLastCalledWith('e1');
+    // A pictorial view follows the view it is made from until it gets its own.
+    rerender(base({ exploded: { value: 'e1', options, inherited: null, onChange } }));
+    await userEvent.selectOptions(choice(), 'As the view it is made from (put together)');
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+    await userEvent.selectOptions(choice(), 'Put together');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    rerender(base({ exploded: { value: 'gone', options, missing: true, onChange } }));
+    expect(choice()).toHaveDisplayValue('Missing exploded view');
+    rerender(base({ exploded: { value: undefined, options, inherited: 'Apart' } }));
+    expect(screen.queryByRole('combobox', { name: /^Exploded view/ })).toBeNull();
+    expect(screen.getByText('As the view it is made from: Apart.')).toBeVisible();
+  });
+
+  it('arranges its balloons, when it has any', async () => {
+    const onArrange = vi.fn();
+    const { rerender } = renderUI(base({ balloons: { count: 0, onArrange } }));
+    expect(screen.queryByTestId('arrange-balloons')).toBeNull();
+    rerender(base({ balloons: { count: 4, onArrange } }));
+    await userEvent.click(screen.getByRole('button', { name: 'Arrange balloons' }));
+    expect(onArrange).toHaveBeenCalledOnce();
+  });
 
   it('a section’s cut line: bend a straight cut, type a vertex, add and remove vertices', async () => {
     const cut = {
@@ -816,6 +879,108 @@ describe('TableInspector', () => {
     );
     await userEvent.click(screen.getByRole('switch', { name: 'Mass' }));
     expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('PartsListInspector', () => {
+  const table = {
+    id: 'T1',
+    sheetId: 'S1',
+    kind: 'partsList' as const,
+    position: [410, 60] as [number, number],
+    anchor: 'bottomRight' as const,
+    columns: ['item', 'quantity', 'name'] as ('item' | 'quantity' | 'name' | 'mass')[],
+  };
+  const inspector = (over: Partial<React.ComponentProps<typeof PartsListInspector>> = {}) => (
+    <PartsListInspector
+      table={table}
+      level="top"
+      onLevel={() => {}}
+      hasSubAssemblies={false}
+      evaluate={evalOk}
+      onChange={() => {}}
+      onDelete={() => {}}
+      {...over}
+    />
+  );
+
+  it('switches columns in their order, keeps the last one, and moves', async () => {
+    const onChange = vi.fn();
+    const { rerender } = renderUI(inspector({ onChange }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Part number' }));
+    expect(onChange).toHaveBeenLastCalledWith(
+      { ...table, columns: ['item', 'quantity', 'partNumber', 'name'] },
+      'Edit parts list',
+    );
+    const x = screen.getByRole('textbox', { name: 'Table position X (mm)' });
+    await userEvent.clear(x);
+    await userEvent.type(x, '400{Enter}');
+    expect(onChange).toHaveBeenLastCalledWith({ ...table, position: [400, 60] }, 'Move table');
+    onChange.mockClear();
+    rerender(inspector({ onChange, table: { ...table, columns: ['name'] } }));
+    await userEvent.click(screen.getByRole('switch', { name: 'Name' }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('asks for the unit of a mass only when there is one', async () => {
+    const onChange = vi.fn();
+    const { rerender } = renderUI(inspector({ onChange }));
+    expect(screen.queryByRole('radio', { name: 'kg' })).toBeNull();
+    const heavy = { ...table, columns: ['name', 'mass'] as ('name' | 'mass')[] };
+    rerender(inspector({ onChange, table: heavy }));
+    await userEvent.click(screen.getByRole('radio', { name: 'kg' }));
+    expect(onChange).toHaveBeenLastCalledWith({ ...heavy, massUnit: 'kg' }, 'Edit parts list');
+  });
+
+  it('offers what to count only where it makes a difference', async () => {
+    const onLevel = vi.fn();
+    const { rerender } = renderUI(inspector({ onLevel }));
+    expect(screen.queryByRole('radio', { name: 'Parts only' })).toBeNull();
+    rerender(inspector({ onLevel, hasSubAssemblies: true }));
+    await userEvent.click(screen.getByRole('radio', { name: 'Parts only' }));
+    expect(onLevel).toHaveBeenCalledWith('parts');
+    // The last sub-assembly went: the way back stays.
+    rerender(inspector({ onLevel, level: 'parts' }));
+    expect(screen.getByRole('radio', { name: 'Top level' })).toBeVisible();
+  });
+});
+
+describe('BalloonInspector', () => {
+  const balloon = (over: Partial<React.ComponentProps<typeof BalloonInspector>> = {}) => (
+    <BalloonInspector
+      item="3"
+      component="Bolt 1"
+      offset={[20, -10]}
+      evaluate={evalOk}
+      onOffset={() => {}}
+      onDelete={() => {}}
+      {...over}
+    />
+  );
+
+  it('says what it points at, and moves by typed values', async () => {
+    const onOffset = vi.fn();
+    const onDelete = vi.fn();
+    renderUI(balloon({ onOffset, onDelete }));
+    expect(screen.getByRole('heading', { name: 'Balloon 3' })).toBeVisible();
+    expect(screen.getByText('Bolt 1')).toBeVisible();
+    const x = screen.getByRole('textbox', { name: 'Right of the component (mm)' });
+    await userEvent.clear(x);
+    await userEvent.type(x, '35{Enter}');
+    expect(onOffset).toHaveBeenLastCalledWith([35, -10]);
+    const y = screen.getByRole('textbox', { name: 'Above the component (mm)' });
+    await userEvent.clear(y);
+    await userEvent.type(y, '12{Enter}');
+    expect(onOffset).toHaveBeenLastCalledWith([20, 12]);
+    await userEvent.click(screen.getByRole('button', { name: 'Delete balloon' }));
+    expect(onDelete).toHaveBeenCalledOnce();
+  });
+
+  it('one without a component says so, and never a number', () => {
+    renderUI(balloon({ item: undefined, component: undefined, problem: 'It is gone' }));
+    expect(screen.getByRole('status')).toHaveTextContent('It is gone');
+    expect(screen.getByText('Missing component')).toBeVisible();
+    expect(screen.getAllByRole('heading', { name: 'Balloon' })).toHaveLength(2);
   });
 });
 

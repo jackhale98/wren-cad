@@ -18,6 +18,8 @@ export interface DrawingListProps {
   onDelete(id: string): void;
   onDuplicate?(id: string): void;
   onNew(): void;
+  /** What a new drawing would show. */
+  subject?: 'part' | 'assembly';
   /** Phone: review only, no new drawings or deletes. */
   reviewOnly?: boolean;
   size?: 'md' | 'touch';
@@ -36,6 +38,7 @@ export function DrawingList({
   onDelete,
   onDuplicate,
   onNew,
+  subject = 'part',
   reviewOnly,
   size = 'md',
   newDisabled,
@@ -50,7 +53,9 @@ export function DrawingList({
           No drawings yet.
           {reviewOnly
             ? ''
-            : ' A drawing shows this part on a sheet, with dimensions that follow the model.'}
+            : subject === 'part'
+              ? ' A drawing shows this part on a sheet, with dimensions that follow the model.'
+              : ' A drawing shows this assembly on a sheet, with balloons and a parts list that follow it.'}
         </p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-1 p-0">

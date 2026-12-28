@@ -627,6 +627,8 @@ export function Gallery({
       case 'm4-attention':
       case 'm4-title':
       case 'm4-list':
+      case 'm4-parts-list':
+      case 'm4-balloon':
       case 'm4-export':
       case 'm4-settings':
       case 'm4-shell':

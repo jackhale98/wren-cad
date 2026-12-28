@@ -1,4 +1,4 @@
-import type { EvalResult, Expr, PartPropertiesTable, TableAnchor } from '@wren-cad/contracts';
+import type { EvalResult, Expr, PartPropertiesTable, TableAnchor, Vec2 } from '@wren-cad/contracts';
 import { Trash2 } from 'lucide-react';
 import { Section, Segmented, Switch } from '../components/controls';
 import { Button } from '../components/primitives';
@@ -88,28 +88,56 @@ export function TableInspector({
           </div>
         ) : null}
       </Section>
+      <TablePlace
+        table={table}
+        evaluate={evaluate}
+        onChange={(place) => onChange({ ...table, ...place }, 'Move table')}
+        onDelete={onDelete}
+        size={sz}
+      />
+    </div>
+  );
+}
+
+/** Where a table sits (a corner and typed sheet coordinates), and deleting it. */
+export function TablePlace({
+  table,
+  evaluate,
+  onChange,
+  onDelete,
+  size,
+}: {
+  table: { anchor: TableAnchor; position: Vec2 };
+  evaluate(expr: Expr): EvalResult;
+  onChange(place: { anchor?: TableAnchor; position?: Vec2 }): void;
+  onDelete(): void;
+  size: 'md' | 'touch';
+}) {
+  const [x, y] = table.position;
+  return (
+    <>
       <Section title="Place on the sheet">
         <Segmented
           label="Corner the position refers to"
-          size={sz}
+          size={size}
           value={table.anchor}
-          onChange={(anchor) => onChange({ ...table, anchor }, 'Move table')}
+          onChange={(anchor) => onChange({ anchor })}
           options={ANCHORS.map((a) => ({ value: a.value, label: a.label }))}
         />
         <div className="mt-2 flex flex-col gap-2">
           <SheetValueField
             label="Table position X (mm)"
-            value={table.position[0]}
+            value={x}
             evaluate={evaluate}
-            onCommit={(x) => onChange({ ...table, position: [x, table.position[1]] }, 'Move table')}
-            size={sz}
+            onCommit={(to) => onChange({ position: [to, y] })}
+            size={size}
           />
           <SheetValueField
             label="Table position Y (mm)"
-            value={table.position[1]}
+            value={y}
             evaluate={evaluate}
-            onCommit={(y) => onChange({ ...table, position: [table.position[0], y] }, 'Move table')}
-            size={sz}
+            onCommit={(to) => onChange({ position: [x, to] })}
+            size={size}
           />
         </div>
         <p className="mt-2 text-2xs text-fg-subtle">Or drag the table on the sheet.</p>
@@ -117,7 +145,7 @@ export function TableInspector({
       <Section title="Table">
         <Button
           variant="secondary"
-          size={sz}
+          size={size}
           icon={<Trash2 className="size-4" />}
           onClick={onDelete}
           data-testid="delete-table"
@@ -125,6 +153,6 @@ export function TableInspector({
           Delete table
         </Button>
       </Section>
-    </div>
+    </>
   );
 }

@@ -29,7 +29,6 @@ const OF_A_PART: ReadonlySet<string> = new Set([
   'plane',
   'boolean',
   'flat-history',
-  'new-drawing',
   'duplicate-part',
   'origin-planes',
   'view-normal', // nothing in an assembly selects a face; its ring and the 8 key do it

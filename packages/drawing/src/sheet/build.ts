@@ -74,6 +74,8 @@ export interface DrawingBuildInput {
   configurationIds: ReadonlySet<Id>;
   /** Part bounds (`ShapeForDrawing.bounds`). */
   bounds: { min: Vec3; max: Vec3 };
+  /** The box of what one view shows, where that is not all of its configuration as it stands. */
+  boundsOf?: (view: DrawingView) => { min: Vec3; max: Vec3 };
   /** Drawing expressions: scales (`ratio`) and rotations (`angle`). */
   evaluate: ExprEvaluator;
   /** Annotation expressions: lengths in mm, angles in rad. */
@@ -141,7 +143,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
   const views = solveViews({
     drawing,
     bounds: input.bounds,
-    boundsOf: (v) => modelOf(v).bounds,
+    boundsOf: (v) => input.boundsOf?.(v) ?? modelOf(v).bounds,
     evaluate: input.evaluate,
     ...(input.resolveRef ? { resolveRef: input.resolveRef } : {}),
     ...(input.assembly ? { explodedViewIds: input.assembly.explodedViewIds } : {}),

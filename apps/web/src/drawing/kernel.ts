@@ -5,7 +5,7 @@
  * never touches Wasm. The worker picks the threaded variant itself when cross-origin isolated,
  * as the modelling worker does.
  *
- * Shapes come from `ModelingApi.shapeForDrawing` (see `ConfigDataSource`). The BREP's bytes are
+ * Shapes come from `ModelingApi.shapeForDrawing` (see `ConfigDataSource`, `AssemblySource`). The BREP's bytes are
  * transferred to the worker. The route keeps its own copy (a transferred copy is sent), because a
  * shape the worker has evicted from its LRU must be loadable again, and the modelling slot it came
  * from may be closed by then (other configurations are regenerated in a slot that is closed at
@@ -13,6 +13,7 @@
  */
 
 import type {
+  ComposedShape,
   DrawingKernelApi,
   KernelError,
   ShapeForDrawing,
@@ -21,9 +22,15 @@ import type {
 } from '@wren-cad/contracts';
 import { type Remote, transfer, wrap } from 'comlink';
 
+/** Placed parts drawn as one (ADR-118), with the shapes to load for it. */
+export interface Composition {
+  shape: ComposedShape;
+  parts: readonly ShapeForDrawing[];
+}
+
 export interface DrawingKernel {
   project(
-    shape: ShapeForDrawing,
+    shape: ShapeForDrawing | Composition,
     request: ViewProjectionRequest,
   ): Promise<{ ok: true; value: ViewProjection } | { ok: false; error: KernelError }>;
   dispose(): void;
@@ -33,7 +40,7 @@ const MAX_CACHE = 240;
 
 /** Wraps any `DrawingKernelApi` with load-once and a projection cache. */
 export function drawingKernelOver(
-  api: Pick<DrawingKernelApi, 'loadShape' | 'project'>,
+  api: Pick<DrawingKernelApi, 'loadShape' | 'composeShape' | 'project'>,
   options: {
     dispose(): void;
     /** Hand a copy of the BREP's buffer to the worker instead of cloning it through the channel. */
@@ -62,25 +69,51 @@ export function drawingKernelOver(
         .finally(() => waiting.delete(none));
     });
   const loaded = new Set<string>();
-  const loading = new Map<string, Promise<{ ok: true } | { ok: false; error: KernelError }>>();
+  type Loaded = { ok: true } | { ok: false; error: KernelError };
+  const loading = new Map<string, Promise<Loaded>>();
   const cache = new Map<string, ViewProjection>();
-  const load = (shape: ShapeForDrawing) => {
-    if (loaded.has(shape.key)) return Promise.resolve({ ok: true as const });
-    let p = loading.get(shape.key);
+  /** Runs `job` once per key for as long as it is on its way, and never when the worker has it. */
+  const once = (key: string, job: () => Promise<Loaded>): Promise<Loaded> => {
+    if (loaded.has(key)) return Promise.resolve({ ok: true });
+    let p = loading.get(key);
     if (!p) {
+      p = job().then((r) => {
+        if (r.ok) loaded.add(key);
+        return r;
+      });
+      loading.set(key, p);
+      const done = () => void loading.delete(key);
+      p.then(done, done);
+    }
+    return p;
+  };
+  const loadPart = (shape: ShapeForDrawing) =>
+    once(shape.key, () => {
       let arg: ShapeForDrawing = shape;
       if (options.transfer) {
         const copy = { ...shape, brep: shape.brep.slice() };
         arg = transfer(copy, [copy.brep.buffer as ArrayBuffer]);
       }
-      p = answer(() => api.loadShape(arg)).then((r) => {
-        if (r.ok) loaded.add(shape.key);
-        loading.delete(shape.key);
-        return r;
-      });
-      loading.set(shape.key, p);
-    }
-    return p;
+      return answer(() => api.loadShape(arg));
+    });
+  const loadAll = async (parts: readonly ShapeForDrawing[]): Promise<Loaded> =>
+    (await Promise.all(parts.map(loadPart))).find((r) => !r.ok) ?? { ok: true };
+  const load = (shape: ShapeForDrawing | Composition): Promise<Loaded> => {
+    if (!('parts' in shape)) return loadPart(shape);
+    const { shape: composed, parts } = shape;
+    return once(composed.key, async () => {
+      const ready = await loadAll(parts);
+      if (!ready.ok) return ready;
+      const r = await answer<Awaited<ReturnType<typeof api.composeShape>>>(() =>
+        api.composeShape(composed),
+      );
+      const gone = !r.ok && 'missing' in r ? (r.missing ?? []) : [];
+      if (r.ok || gone.length === 0) return r;
+      // The worker evicted some of the parts: load those again, once.
+      for (const key of gone) loaded.delete(key);
+      const again = await loadAll(parts.filter((p) => gone.includes(p.key)));
+      return again.ok ? answer(() => api.composeShape(composed)) : again;
+    });
   };
   return {
     async project(shape, request) {
@@ -97,8 +130,8 @@ export function drawingKernelOver(
       if (!l.ok) return l;
       let r = await answer(() => api.project(request));
       if (!r.ok && r.error.code === 'INVALID_HANDLE') {
-        // The worker evicted the shape (its LRU is small): load it again, once.
-        loaded.delete(shape.key);
+        // The worker evicted the shape (its LRU is bounded): load it again, once.
+        loaded.delete('parts' in shape ? shape.shape.key : shape.key);
         const again = await load(shape);
         if (!again.ok) return again;
         r = await answer(() => api.project(request));

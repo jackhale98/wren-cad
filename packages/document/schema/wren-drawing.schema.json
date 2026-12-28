@@ -138,7 +138,7 @@
     },
     "Balloon": {
       "additionalProperties": false,
-      "description": "An item reference (ISO 6433): the number of a component's row in the parts list, in a circle with a leader to the component. The number is never stored. The leader ends at the point of the component's visible outline nearest to the circle, so it needs no topological reference; a component that is gone or not visible in the view is needs attention.",
+      "description": "An item reference (ISO 6433): the number of a component's row in the parts list, in a circle with a leader to the component. The number is never stored. The leader ends on the component's visible outline, near the circle and where no other component is if there is such a place, so it needs no topological reference; a component that is gone or not visible in the view is needs attention.",
       "properties": {
         "id": {
           "$ref": "#/definitions/Id"

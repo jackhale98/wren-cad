@@ -86,7 +86,7 @@ describe('a new drawing follows the standard (D10)', () => {
       id: 'D',
       sheetId: 'S',
       name: 'Bracket',
-      partId: 'P',
+      subject: { kind: 'part', partId: 'P' },
       defaults,
       scale: 0.5,
     });
@@ -117,7 +117,7 @@ describe('a new drawing follows the standard (D10)', () => {
       id: 'D',
       sheetId: 'S',
       name: 'x',
-      partId: 'P',
+      subject: { kind: 'part', partId: 'P' },
       defaults: asme,
       scale: 1,
       configurationId: 'C',
@@ -130,7 +130,7 @@ describe('a new drawing follows the standard (D10)', () => {
       id: 'E',
       sheetId: 'T',
       name: 'y',
-      partId: 'P',
+      subject: { kind: 'part', partId: 'P' },
       defaults: asme,
       scale: 1,
     });

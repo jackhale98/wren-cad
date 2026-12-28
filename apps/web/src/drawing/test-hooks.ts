@@ -127,6 +127,20 @@ export interface DrawingHooks {
       role?: string;
     } | null;
   };
+  /** The balloons of the drawing of an assembly as they are drawn (sheet mm). */
+  balloons(): {
+    id: string;
+    viewId: string;
+    path: string[];
+    number: string;
+    center: [number, number];
+    radius: number;
+    /** Where the leader ends. */
+    tip: [number, number] | null;
+    issues: number;
+  }[];
+  /** Points on the drawn outline of a component in a view that nothing else is near. */
+  component(viewId: string, path: string[]): [number, number][];
   /** The open import plan (Import panel), one row per candidate; null when the panel is closed. */
   importPlan():
     | {
@@ -256,6 +270,23 @@ export function installDrawingHooks(c: DrawingController): void {
         })),
         sectionFaces: (p.sectionFaces ?? []).map((f) => ({ face: f.face, loops: f.loops.length })),
       };
+    },
+    balloons() {
+      const b = c.ui.get().built;
+      return (b?.build.balloons ?? []).map((p) => ({
+        id: p.balloonId,
+        viewId: p.viewId,
+        path: [...(b?.drawing.balloons?.find((x) => x.id === p.balloonId)?.path ?? [])],
+        number: p.items.flatMap((i) => (i.kind === 'text' ? [i.text] : [])).join(' '),
+        center: p.circle.center,
+        radius: p.circle.radius,
+        tip: p.tip ?? null,
+        issues: p.issues.length,
+      }));
+    },
+    component(viewId, path) {
+      const outlines = c.ui.get().built?.build.balloonContext(viewId)?.outlines;
+      return (outlines?.pointsOf(path) ?? []).filter((p) => outlines?.isClear(p, path));
     },
     placements() {
       const b = c.ui.get().built;
@@ -506,7 +537,7 @@ export function installDrawingHooks(c: DrawingController): void {
             ),
           ),
         ],
-        resolutions: [...(b?.main.resolutions.values() ?? [])].map((r) => ({
+        resolutions: [...((b?.kind === 'part' && b.main.resolutions.values()) || [])].map((r) => ({
           id: r.annotationId,
           state: r.state,
           value: r.value ?? null,

@@ -12,11 +12,9 @@ import {
   constructionItems,
   constructionKind,
   constructionShapes,
-  viewConfiguration,
 } from '@wren-cad/drawing';
 import type { DisplayItem } from '@wren-cad/drawing/annotation';
-import { host } from './host';
-import type { Built } from './pipeline';
+import { type Built, viewData } from './pipeline';
 import type { DrawingTool, EdgePick } from './state';
 
 /** The tools that offer construction geometry: the ones that measure (and reattach). */
@@ -41,10 +39,7 @@ export function constructionOf(b: Built, viewId: Id): ConstructionShape[] {
   if (hit) return hit;
   const sv = b.build.views.get(viewId);
   let out: ConstructionShape[] = [];
-  if (sv?.ok) {
-    const cfg = b.data.get(host.keyOf(viewConfiguration(b.drawing, sv.view))) ?? b.main;
-    out = constructionShapes(sv, cfg.construction ?? []);
-  }
+  if (sv?.ok) out = constructionShapes(sv, viewData(b, viewId)?.construction ?? []);
   m.set(viewId, out);
   return out;
 }
@@ -78,12 +73,7 @@ export function pickConstruction(b: Built, viewId: Id, name: string, at: Vec2): 
     // A used ref drawn by the sheet but not offered (another configuration's view, say): its
     // geometry is that of the drawn item.
     const sv = b.build.views.get(viewId);
-    const cfg = sv?.ok
-      ? (b.data.get(host.keyOf(viewConfiguration(b.drawing, sv.view))) ?? b.main)
-      : b.main;
-    const anchor = sv?.ok
-      ? (cfg.construction ?? []).find((c) => c.name === name)?.anchor
-      : undefined;
+    const anchor = viewData(b, viewId)?.construction?.find((c) => c.name === name)?.anchor;
     if (sv?.ok && anchor) s = constructionShapes(sv, [{ name, anchor }])[0];
   }
   if (!s) return null;

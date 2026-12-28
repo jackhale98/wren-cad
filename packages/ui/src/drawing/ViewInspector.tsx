@@ -76,6 +76,22 @@ export interface ViewInspectorProps {
   };
   onConfiguration(value: Id | null | undefined): void;
   /**
+   * A view of an assembly: which exploded view it shows. A base view has its own, a pictorial view
+   * may (`undefined` = as the view it is made from), and the others follow that view.
+   */
+  exploded?: {
+    /** `null` = put together. */
+    value: Id | null | undefined;
+    options: readonly { id: Id; name: string }[];
+    /** What the view it is made from shows, by name; null = put together. */
+    inherited?: string | null;
+    missing?: boolean;
+    /** Absent: it follows the view it is made from. */
+    onChange?(value: Id | null | undefined): void;
+  };
+  /** A view of an assembly with balloons: lay them out again around it. */
+  balloons?: { count: number; onArrange(): void };
+  /**
    * The sheet the view is on. Moving it takes the views aligned to it along (ADR-094); `note`
    * says what moves with it, or why it cannot move on its own.
    */
@@ -413,6 +429,25 @@ export function ViewInspector(p: ViewInspectorProps) {
         ) : null}
       </Section>
 
+      {p.exploded ? <ExplodedSection exploded={p.exploded} touch={touch} /> : null}
+
+      {p.balloons && p.balloons.count > 0 ? (
+        <Section title="Balloons">
+          <Button
+            variant="secondary"
+            size={sz}
+            onClick={p.balloons.onArrange}
+            data-testid="arrange-balloons"
+          >
+            Arrange balloons
+          </Button>
+          <p className="text-2xs text-fg-subtle">
+            Puts {p.balloons.count === 1 ? 'it' : `all ${p.balloons.count}`} around the view, in
+            order and clear of each other.
+          </p>
+        </Section>
+      ) : null}
+
       {p.position && p.onPosition ? (
         <Section title="Position">
           <div className="grid grid-cols-2 gap-2">
@@ -491,6 +526,57 @@ export function ViewInspector(p: ViewInspectorProps) {
         ) : null}
       </Section>
     </div>
+  );
+}
+
+/** The exploded view a view shows, or how it gets it. */
+function ExplodedSection({
+  exploded: { value, options, inherited, missing, onChange },
+  touch,
+}: {
+  exploded: NonNullable<ViewInspectorProps['exploded']>;
+  touch: boolean;
+}) {
+  const from = inherited ?? 'put together';
+  return (
+    <Section title="Exploded view">
+      {onChange ? (
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-fg-muted">Components are drawn</span>
+          <select
+            aria-label="Exploded view that this view shows"
+            data-testid="view-exploded"
+            value={value === undefined ? 'inherit' : (value ?? 'together')}
+            onChange={(e) => {
+              const v = e.target.value;
+              onChange(v === 'inherit' ? undefined : v === 'together' ? null : v);
+            }}
+            className={cn(
+              'rounded-control bg-surface-2 px-2 text-ui outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
+              touch ? 'h-11 text-sm' : 'h-8',
+            )}
+          >
+            {inherited !== undefined ? (
+              <option value="inherit">As the view it is made from ({from})</option>
+            ) : null}
+            <option value="together">Put together</option>
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.name}
+              </option>
+            ))}
+            {missing && value ? <option value={value}>Missing exploded view</option> : null}
+          </select>
+          {options.length === 0 ? (
+            <span className="text-2xs text-fg-subtle">
+              This assembly has no exploded view. Make one with Explode in the assembly.
+            </span>
+          ) : null}
+        </label>
+      ) : (
+        <p className="text-xs text-fg-muted">As the view it is made from: {from}.</p>
+      )}
+    </Section>
   );
 }
 

@@ -119,6 +119,7 @@ import * as hooks from './test-hooks';
 import { failBoot, mark, markOnce } from './timing';
 import * as tools from './tools';
 import * as tree from './tree-actions';
+import { Turns } from './turns';
 import * as view from './view-actions';
 import * as docView from './view-doc';
 import { freshDocument, readLastDoc, writeLastDoc } from './workbench-util';
@@ -592,6 +593,8 @@ export class Workbench {
   partBefore: Id | null = null;
   /** Parts the engine holds shapes of, least recently built first. */
   readonly builtParts = new Set<Id>();
+  /** What builds a part for an assembly, reads it and closes it again: one part at a time. */
+  readonly partTurns = new Turns();
 
   /** The part being shown and edited; null while an assembly is. */
   get part(): Part | null {
@@ -1627,17 +1630,19 @@ export class Workbench {
     return fileOps.newDocument(this);
   }
 
-  /** Opens the drawing route (M4) and the part it draws; `null` starts a new one of the open part. */
+  /** Opens the drawing route (M4) and what it draws; `null` starts a new one of what is open. */
   openDrawing(id: Id | null = null): void {
-    if (id === null && this.openAssemblyId.get() !== null) {
-      this.toast('Open the part to draw first', 'info');
-      return;
-    }
+    const show = () => this.patchUi({ drawing: { id }, radial: null, bubble: null });
     const subject = this.doc.drawings.find((d) => d.id === id)?.subject;
-    const part = subject?.kind === 'part' ? subject.partId : undefined;
-    // A part that is gone still opens its drawing, which says so.
-    if (this.doc.parts.some((p) => p.id === part) && !this.openPart(part as Id)) return;
-    this.patchUi({ drawing: { id }, radial: null, bubble: null });
+    const { parts, assemblies } = this.doc;
+    // A part or an assembly that is gone still opens its drawing, which says so.
+    if (subject?.kind === 'part') {
+      if (!parts.some((p) => p.id === subject.partId) || this.openPart(subject.partId)) show();
+    } else if (subject && assemblies?.some((a) => a.id === subject.assemblyId)) {
+      void this.openAssembly(subject.assemblyId).then((ok) => ok && show());
+    } else if (id === null && this.assembly?.assembly?.instances.length === 0) {
+      this.toast('Insert a component first: this assembly is still empty', 'info');
+    } else show();
   }
 
   closeDrawing(): void {

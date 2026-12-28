@@ -35,7 +35,7 @@ function makeDoc(f: object, views = 1): WrenDoc {
     id: 'D',
     sheetId: 'S1',
     name: 'd',
-    partId: 'P',
+    subject: { kind: 'part', partId: 'P' },
     defaults: {
       standard: { family: 'iso', gps: 'ISO 1101:2017', surfaceFinish: 'ISO 21920-1:2021' },
       projection: 'first',

@@ -35,6 +35,8 @@ export async function exactSheets(c: DrawingController, scope: 'sheet' | 'all') 
     throw new Error(
       `The exact edges could not be computed${b?.problems[0] ? `: ${b.problems[0].message}` : '.'}`,
     );
+  if (b.kind === 'assembly' && b.incomplete)
+    throw new Error(`${b.incomplete}, so the drawing does not show the whole assembly.`);
   const current = c.sheet()?.id;
   const sheets = b.build.sheets.filter((s) => scope === 'all' || s.sheetId === current);
   if (sheets.length === 0) throw new Error('There is no sheet to export.');

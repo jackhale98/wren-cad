@@ -212,7 +212,7 @@ describe('the parts list', () => {
     const drawing = newDrawing({
       id: 'D1',
       name: 'Pin sheet',
-      partId: B,
+      subject: { kind: 'part', partId: B },
       sheetId: 'S1',
       scale: 1,
       defaults: { standard: standardPreset('iso'), projection: 'first' },

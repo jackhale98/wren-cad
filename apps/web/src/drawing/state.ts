@@ -16,6 +16,7 @@ export type DrawingTool =
   | 'gdt'
   | 'finish'
   | 'note'
+  | 'balloon'
   | 'reattach';
 
 export type DrawingPanel = 'inspector' | 'views' | 'import' | 'attention' | 'sheet' | 'export';
@@ -25,6 +26,7 @@ export type Selected =
   | { kind: 'placement'; id: Id }
   | { kind: 'note'; id: Id }
   | { kind: 'table'; id: Id }
+  | { kind: 'balloon'; id: Id }
   | { kind: 'cell'; slot: string }
   | null;
 
@@ -98,6 +100,8 @@ export interface DrawingUiState {
   /** The model changed and its regen has not arrived: values are shown dimmed, never as current. */
   pending: boolean;
   error: string | null;
+  /** What a build waits for, when that can take a while: the parts of an assembly. */
+  progress: string | null;
   hint: ToolHint | null;
   ghost: Ghost;
   hover: string | null;
@@ -126,6 +130,7 @@ export const initialDrawingUi: DrawingUiState = {
   built: null,
   pending: false,
   error: null,
+  progress: null,
   hint: null,
   ghost: null,
   hover: null,

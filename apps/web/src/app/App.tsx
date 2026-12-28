@@ -255,7 +255,7 @@ export function App({ wb }: { wb: Workbench }) {
       {
         id: 'new-drawing',
         label: 'New drawing',
-        hint: 'Put this part on a sheet',
+        hint: `Put this ${assemblyId === null ? 'part' : 'assembly'} on a sheet`,
         run: () => wb.openDrawing(null),
       },
       { id: 'new-part', label: 'New part', hint: 'In this project', run: () => wb.addPart() },

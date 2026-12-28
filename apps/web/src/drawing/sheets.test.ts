@@ -109,7 +109,11 @@ function fake(d: Drawing) {
     bounds: { min: [0, 0, 0], max: [80, 50, 40] },
     evaluate: (e) => (e === '1/2' ? 0.5 : 1),
   });
-  const built = { drawing: d, build: { views, placed: [], sheets: [] } } as unknown as Built;
+  const built = {
+    kind: 'part',
+    drawing: d,
+    build: { views, placed: [], sheets: [] },
+  } as unknown as Built;
   const c = {
     ui: { get: () => ui, set: (f: (s: DrawingUiState) => DrawingUiState) => (ui = f(ui)) },
     patch: (p: Partial<DrawingUiState>) => {
@@ -118,6 +122,7 @@ function fake(d: Drawing) {
     drawing: () => d,
     sheet: () => d.sheets.find((s) => s.id === ui.sheetId),
     built: () => built,
+    partBuilt: () => built,
     apply: (command: Command, label: string, key?: string) => {
       applied.push({ command, label, ...(key ? { key } : {}) });
       return true;
@@ -474,6 +479,7 @@ describe('leader handle drags are previews (ADR-094)', () => {
     } as unknown as Built;
     const c = {
       built: () => built,
+      partBuilt: () => built,
       drawing: () => d,
       ui: { get: () => ({ ...initialDrawingUi, tool: 'select' }) },
       hold: () => log.push('hold'),

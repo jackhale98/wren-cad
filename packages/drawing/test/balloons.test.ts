@@ -267,6 +267,22 @@ describe('arrangeBalloons', () => {
     expect(placed.every((p) => p?.issues.length === 0)).toBe(true);
   });
 
+  it('goes to another side where the edge of the sheet leaves no room for a leader', () => {
+    const { b, ctx } = context();
+    // The view fills [140, 170] to [240, 210]: 2 mm are left above it, then 5 at its left.
+    const frame: Box2 = { min: [135, 20], max: [400, 212] };
+    const r = arrangeBalloons({ ctx, wanted: rows, taken: [], frame });
+    expect(r.balloons).toHaveLength(3);
+    for (const x of r.balloons) {
+      const c = b.relayoutBalloon({ id: 'N', viewId: 'V1', ...x })?.circle;
+      if (!c) throw new Error('not placed');
+      const dx = Math.max(140 - c.center[0], c.center[0] - 240, 0);
+      const dy = Math.max(170 - c.center[1], c.center[1] - 210, 0);
+      expect(Math.hypot(dx, dy) - c.radius).toBeGreaterThanOrEqual(4 - 0.01);
+      expect(c.center[1] + c.radius).toBeLessThan(212);
+    }
+  });
+
   it('leaves the ones that are there alone, and says what the view does not show', () => {
     const { b, ctx } = context();
     const first = arrangeBalloons({ ctx, wanted: [[['block']]], taken: [] });

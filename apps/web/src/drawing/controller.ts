@@ -8,23 +8,34 @@ import type {
   Command,
   Drawing,
   DrawingDefaults,
+  DrawingSubject,
   DrawingView,
   Id,
   Sheet,
+  WrenDoc,
 } from '@wren-cad/contracts';
 import type { SheetTransient, SheetTransientSpec } from '@wren-cad/ui/drawing';
 import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
+import type { Bounds } from '../model/faces';
+import type { AssemblySource } from './assembly-source';
 import { ConfigDataSource, modelKey } from './config-data';
 import { host } from './host';
 import { createDrawingKernel, type DrawingKernel } from './kernel';
 import { newDrawing, ratioExpr, suggestScale, usableArea } from './model';
 import { removePlacement } from './ops-annot';
+import { removeBalloon } from './ops-balloons';
 import { recallSheet } from './ops-sheets';
 import { removeTable } from './ops-tables';
 import { removeView } from './ops-views';
-import { type Built, runPipeline } from './pipeline';
+import {
+  type AssemblyBuilt,
+  type Built,
+  type PartBuilt,
+  type PipelineResult,
+  runPipeline,
+} from './pipeline';
 import { type DrawingTool, type DrawingUiState, initialDrawingUi, type Selected } from './state';
 
 /** How long the sheet must be left alone before the exact edges are computed. */
@@ -56,6 +67,7 @@ export class DrawingController {
   readonly ui: Observable<DrawingUiState> = observable(initialDrawingUi);
   kernel: DrawingKernel;
   readonly source: ConfigDataSource;
+  private assemblies: AssemblySource | null = null;
   private token = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsub: Array<() => void> = [];
@@ -176,6 +188,30 @@ export class DrawingController {
     return this.ui.get().built;
   }
 
+  /** Null for a drawing of an assembly: dimensions and annotations belong to a part. */
+  partBuilt(): PartBuilt | null {
+    const b = this.built();
+    return b?.kind === 'part' ? b : null;
+  }
+
+  assemblyBuilt(): AssemblyBuilt | null {
+    const b = this.built();
+    return b?.kind === 'assembly' ? b : null;
+  }
+
+  /** What a new drawing shows: the open part as it is configured, or the open assembly. */
+  subject(): { name: string; subject: DrawingSubject; configurationId?: Id } | null {
+    const { part, doc } = this.wb;
+    if (part) {
+      const configurationId = part.activeConfigurationId;
+      const subject = { kind: 'part' as const, partId: part.id };
+      return { name: part.name, subject, ...(configurationId ? { configurationId } : {}) };
+    }
+    const open = this.wb.openAssemblyId.get();
+    const a = doc.assemblies?.find((x) => x.id === open);
+    return a ? { name: a.name, subject: { kind: 'assembly', assemblyId: a.id } } : null;
+  }
+
   view(id: Id): DrawingView | undefined {
     return this.drawing()?.views.find((v) => v.id === id);
   }
@@ -213,7 +249,7 @@ export class DrawingController {
     this.schedule(0);
   }
 
-  /** A new drawing of the part: straight away with the project's standard, else the choice first. */
+  /** A new drawing of what is open: straight away with the project's standard, else the choice first. */
   async openNew(): Promise<void> {
     await ensureDrawingSupport();
     if (this.doc.drawingDefaults) {
@@ -229,17 +265,19 @@ export class DrawingController {
     if (sel?.kind === 'view') removeView(this, sel.id);
     else if (sel?.kind === 'placement') removePlacement(this, sel.id);
     else if (sel?.kind === 'table') removeTable(this, sel.id);
+    else if (sel?.kind === 'balloon') removeBalloon(this, sel.id);
   }
 
   /**
-   * Creates the first drawing of the part with the project's standard and projection (D10: the
+   * Creates a drawing of the open part or assembly with the project's standard and projection (D10: the
    * choice is explicit and remembered), a template and sheet from the standard, and a front view.
    */
   async create(defaults: DrawingDefaults | null = null): Promise<Id | null> {
     await ensureDrawingSupport();
     const wb = this.wb;
-    const { doc, part } = wb;
-    if (!part) {
+    const { doc } = wb;
+    const shown = this.subject();
+    if (!shown) {
       this.toast('There is no part to draw yet.', 'error');
       return null;
     }
@@ -248,21 +286,22 @@ export class DrawingController {
       this.patch({ phase: 'choose' });
       return null;
     }
+    const bounds = await this.boundsOfNew(shown.subject);
+    if (!bounds) return null;
     const key = `drawing:new:${host.ulid()}`;
     if (!doc.drawingDefaults || defaults) {
       if (!wb.apply({ kind: 'setDrawingDefaults', defaults: chosen }, 'Set drawing standard', key))
         return null;
     }
-    const bounds = this.regenBounds();
     const id = host.ulid();
     const draft = newDrawing({
       id,
       sheetId: host.ulid(),
-      name: `${part.name} drawing`,
-      partId: part.id,
+      name: `${shown.name} drawing`,
+      subject: shown.subject,
       defaults: chosen,
       scale: 1,
-      ...(part.activeConfigurationId ? { configurationId: part.activeConfigurationId } : {}),
+      ...(shown.configurationId ? { configurationId: shown.configurationId } : {}),
     });
     const area = usableArea((draft.sheets[0] as Sheet).format, draft.template);
     const scale = suggestScale(bounds, area);
@@ -291,7 +330,40 @@ export class DrawingController {
     return id;
   }
 
-  regenBounds(): { min: [number, number, number]; max: [number, number, number] } {
+  /**
+   * The box of what a new drawing shows: its scale follows from it. An assembly's parts are made
+   * ready for the drawing first, so this can take a while. Null: say nothing more, it cannot be.
+   */
+  private async boundsOfNew(subject: DrawingSubject): Promise<Bounds | null> {
+    if (subject.kind === 'part') return this.regenBounds();
+    const my = this.token;
+    // The sheet's own screen, still empty, says what is being prepared.
+    this.patch({ phase: 'drawing', drawingId: null, built: null, error: null });
+    let message = 'The assembly kept changing while it was read. Try again.';
+    try {
+      const { source } = await this.assembly();
+      for (let i = 0; i < 5; i++) {
+        const r = await source.get(this.doc, subject.assemblyId, [null]);
+        if (my !== this.token) return null; // the drawing was closed meanwhile
+        if (r.ok) {
+          const pose = r.data.pose(null);
+          if (pose?.composition) return pose.bounds;
+          message = 'No component of this assembly has anything to draw yet.';
+          break;
+        }
+        if (r.reason !== 'pending') {
+          message = r.message ?? message;
+          break;
+        }
+      }
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    if (my === this.token) this.patch({ phase: 'missing', error: message });
+    return null;
+  }
+
+  regenBounds(): Bounds {
     const r = this.wb.regen.get()?.result;
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
@@ -305,6 +377,22 @@ export class DrawingController {
   }
 
   // ------------------------------------------------------------------ building
+
+  /** What drawings of assemblies need, loaded with the first one. */
+  private async assembly() {
+    const m = await import('./pipeline-assembly').catch(() => null);
+    if (!m) throw new Error('It could not be loaded. Check the connection and try again.');
+    this.assemblies ??= new m.AssemblySource(this.wb, (progress) => this.patch({ progress }));
+    return { run: m.runAssemblyPipeline, source: this.assemblies };
+  }
+
+  private async build(doc: WrenDoc, id: Id, quality: 'draft' | 'exact'): Promise<PipelineResult> {
+    const d = doc.drawings.find((x) => x.id === id);
+    if (d?.subject.kind !== 'assembly')
+      return runPipeline(doc, id, this.source, this.kernel, quality);
+    const { run, source } = await this.assembly();
+    return run(doc, d, d.subject.assemblyId, source, this.kernel, quality);
+  }
 
   /** Rebuilds soon (coalesced). */
   schedule(delay = 16, exact = false): void {
@@ -378,7 +466,7 @@ export class DrawingController {
     try {
       await ensureDrawingSupport();
       const doc = this.doc;
-      const r = await runPipeline(doc, id, this.source, this.kernel, asked);
+      const r = await this.build(doc, id, asked);
       if (my !== this.token) return;
       if (this.held) {
         // A drag began while this was being built: the sheet under its preview must not change.
@@ -417,6 +505,8 @@ export class DrawingController {
       } else if (r.kind === 'pending') {
         // Keep showing the last build, marked as not current, and try again when the regen lands.
         this.ui.set((s) => ({ ...s, pending: s.built !== null }));
+        // No regen follows for an assembly: its parts are built for the drawing.
+        if (this.drawing()?.subject.kind === 'assembly') this.again = true;
       } else if (r.kind === 'missing') {
         this.ui.set((s) => ({ ...s, phase: 'missing', error: r.message, built: null }));
       } else {
@@ -481,17 +571,22 @@ export class DrawingController {
   private markStale(): void {
     const b = this.ui.get().built;
     if (!b || this.ui.get().pending) return;
-    const cfg = b.drawing.configurationId ?? null;
-    const active = this.wb.part?.activeConfigurationId ?? null;
-    if (cfg !== active) return;
-    if (modelKey(b.main.doc) !== modelKey(this.wb.viewDoc())) this.patch({ pending: true });
+    if (b.kind === 'part') {
+      const cfg = b.drawing.configurationId ?? null;
+      if (cfg !== (this.wb.part?.activeConfigurationId ?? null)) return;
+    }
+    if (!this.isOfModel(b)) this.patch({ pending: true });
+  }
+
+  /** Whether `b` was made from the model as it is now. */
+  private isOfModel(b: Built): boolean {
+    const now = b.kind === 'part' ? this.wb.viewDoc() : this.wb.doc;
+    return modelKey(b.doc) === modelKey(now);
   }
 
   /** Whether the model behind the last build is the model as it is now. */
   isCurrent(): boolean {
     const b = this.ui.get().built;
-    return (
-      b !== null && !this.ui.get().pending && modelKey(b.main.doc) === modelKey(this.wb.viewDoc())
-    );
+    return b !== null && !this.ui.get().pending && this.isOfModel(b);
   }
 }

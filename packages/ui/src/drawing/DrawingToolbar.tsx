@@ -32,7 +32,10 @@ export type DrawingToolId =
   | 'finish'
   | 'note'
   | 'table'
-  | 'import';
+  | 'import'
+  | 'balloon'
+  | 'balloonAll'
+  | 'partsList';
 
 interface ToolDef {
   id: DrawingToolId;
@@ -43,9 +46,44 @@ interface ToolDef {
   group: 'select' | 'views' | 'annotate';
   /** A mode that stays active (pressed) until another is chosen; others are one-shot actions. */
   mode: boolean;
+  /** Only on a drawing of one of these; absent: on both. */
+  of?: DrawingSubjectKind;
 }
 
+export type DrawingSubjectKind = 'part' | 'assembly';
+
 const ic = 'size-5';
+
+/** A number in a circle with a leader; `both`: two of them. In the style of the other icons. */
+function BalloonIcon({ both }: { both?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={ic}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      {both ? (
+        <>
+          <circle cx="7" cy="6.5" r="4" />
+          <circle cx="17" cy="6.5" r="4" />
+          <path d="M8 10.5 10.5 20" />
+          <path d="M16 10.5 13.5 20" />
+        </>
+      ) : (
+        <>
+          <circle cx="15" cy="9" r="6" />
+          <path d="M10.8 13.2 4 20" />
+          <path d="M14 7.8 15.5 7v4.5" />
+        </>
+      )}
+    </svg>
+  );
+}
 
 export const drawingTools: readonly ToolDef[] = [
   {
@@ -92,6 +130,7 @@ export const drawingTools: readonly ToolDef[] = [
     shortcut: 'D',
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'angle',
@@ -100,6 +139,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Angle className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'ordinate',
@@ -108,6 +148,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <ListOrdered className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'chamfer',
@@ -116,6 +157,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Slice className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'datum',
@@ -124,6 +166,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Flag className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'gdt',
@@ -132,6 +175,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Frame className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'finish',
@@ -140,6 +184,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Waves className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'note',
@@ -148,6 +193,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <StickyNote className={ic} />,
     group: 'annotate',
     mode: true,
+    of: 'part',
   },
   {
     id: 'table',
@@ -156,6 +202,7 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Table2 className={ic} />,
     group: 'annotate',
     mode: false,
+    of: 'part',
   },
   {
     id: 'import',
@@ -165,11 +212,42 @@ export const drawingTools: readonly ToolDef[] = [
     shortcut: 'I',
     group: 'annotate',
     mode: false,
+    of: 'part',
+  },
+  {
+    id: 'balloon',
+    label: 'Balloon',
+    hint: 'Pick a line of a component',
+    icon: <BalloonIcon />,
+    shortcut: 'B',
+    group: 'annotate',
+    mode: true,
+    of: 'assembly',
+  },
+  {
+    id: 'balloonAll',
+    label: 'Balloon all items',
+    hint: 'A balloon for every item in the parts list',
+    icon: <BalloonIcon both />,
+    group: 'annotate',
+    mode: false,
+    of: 'assembly',
+  },
+  {
+    id: 'partsList',
+    label: 'Parts list',
+    hint: 'Add the parts list above the title block',
+    icon: <Table2 className={ic} />,
+    group: 'annotate',
+    mode: false,
+    of: 'assembly',
   },
 ];
 
 export interface DrawingToolbarProps {
   active: DrawingToolId | null;
+  /** What the drawing shows: dimensions are for parts, balloons for assemblies. */
+  subject?: DrawingSubjectKind;
   /** Tools that cannot be used right now, with the reason (shown on focus and hover). */
   disabled?: Partial<Record<DrawingToolId, string>>;
   onTool(id: DrawingToolId): void;
@@ -181,6 +259,7 @@ export interface DrawingToolbarProps {
 /** The drawing's tools. One tab stop; arrows move between tools (Radix toolbar). */
 export function DrawingToolbar({
   active,
+  subject = 'part',
   disabled,
   onTool,
   orientation = 'vertical',
@@ -213,7 +292,7 @@ export function DrawingToolbar({
           )}
         >
           {drawingTools
-            .filter((t) => t.group === g)
+            .filter((t) => t.group === g && (t.of === undefined || t.of === subject))
             .map((t) => {
               const why = disabled?.[t.id];
               const on = active === t.id;

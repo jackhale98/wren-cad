@@ -150,7 +150,7 @@ reused.
     "partNumber": "BR-001"                // optional
   },
   "parts": [{ "file": "parts/bracket.part.json", "id": "01J…", "name": "Bracket" }],
-  "schemaVersion": 4,                  // 5 when there are assemblies (§7)
+  "schemaVersion": 4,                  // 5 or 6 when something needs it (§7)
   "units": { "angle": "deg", "length": "mm" }
 }
 ```
@@ -354,7 +354,7 @@ resolved values, the frame and title block and table rows are derived and cached
 ```jsonc
 {
   "id": "01J…", "name": "Bracket drawing",
-  "subject": { "kind": "part", "partId": "01J…" },
+  "subject": { "kind": "part", "partId": "01J…" },   // v6: or { "kind": "assembly", "assemblyId" }
   "configurationId": "01J…",            // optional: absent = Default
   "standard": { "family": "iso", "gps": "ISO 1101:2017", "surfaceFinish": "ISO 21920-1:2021" },
   "projection": "third",                // explicit, never implied
@@ -384,6 +384,18 @@ resolved values, the frame and title block and table rows are derived and cached
   annotation). The drawing never copies an annotation.
 - **Tables** `partProperties` and `holeTable`; **notes** are free sheet text; **markup** is
   review strokes pinned to a version, never exported.
+- **Drawings of assemblies (v6).** `subject` may be `{ "kind": "assembly", "assemblyId" }`; such a drawing has no
+  `placements` or `centerMarks`.
+  - A `base` or `iso` view may have `explodedViewId`, one of the assembly's `explodedViews`. Absent on a base view means
+    put together; absent on an `iso` view means as its parent, and `null` put together. Other views follow their parent.
+  - `balloons` (optional, sorted by id) = `[{ id, viewId, path, offset }]`: `path` is the instance path from the
+    drawing's assembly inwards (as in an `EntityRef`), `offset` the centre of the circle from the centre of the
+    component's box in the view, in sheet mm. At most one per (view, path). The number is derived, never stored.
+  - `partsList` (optional) = `{ "level": "top" | "parts" }`: whether sub-assemblies or the parts in them are counted, by
+    balloons and tables alike; absent = `top`.
+  - The table kind `partsList` has `columns` (`item`, `quantity`, `partNumber`, `name`, `configuration`,
+    `description`, `material`, `massEach`, `mass`; at least one) and `massUnit?` (`g` | `kg`). With an anchor at the
+    bottom it grows upwards. Its rows are derived.
 - `template.version` pins the layout generator and is at most the app's latest version
   (`LATEST_TEMPLATE_VERSION`).
 
@@ -574,7 +586,7 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
 
 ## 7. Versioning and migrations
 
-`schemaVersion` (manifest and in-memory document) is an integer, currently **5**.
+`schemaVersion` (manifest and in-memory document) is an integer, currently **6**.
 
 - Readers **must** reject a `schemaVersion` greater than they understand, with a message telling
   the user to update ("This file uses document version N, but this copy of Wren understands up
@@ -584,8 +596,8 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
 - From version 4 on, readers **must** migrate older versions forward in memory, one step at a time
   (`n → n+1`), then validate. Every bump ships with a migration function in
   `packages/document/src/migrations.ts` and a test with a fixture of the old shape.
-- Writers write the **lowest version that can hold the document**: 4 when `assemblies` is empty,
-  otherwise 5. A project that uses nothing new therefore keeps its bytes and still opens in a copy
+- Writers write the **lowest version that can hold the document**: 4 when `assemblies` is empty, 6 when a drawing
+  uses something of version 6, otherwise 5. A project that uses nothing new therefore keeps its bytes and still opens in a copy
   of Wren that has not updated.
 - **Version history.**
   - **v1 to v3 (pre-release):** baseline, folders and sketch visibility (M3.6), configurations
@@ -596,6 +608,8 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
   - **v5 (M6):** assemblies hold instances and mates (§4.5), and an `EntityRef` in one carries
     `path`. The migration gives an assembly that was only `id` and `name` empty `instances` and
     `mates`; nothing else changes.
+  - **v6 (M6):** drawings of assemblies: the `assembly` subject, `explodedViewId` on views, `balloons`, `partsList` and
+    the `partsList` table (§4.4). The migration changes nothing but the number.
 - Within a version, readers ignore unknown *files* but treat unknown *properties* in the files
   above as invalid (the schemas set `additionalProperties: false`); additive changes therefore
   bump the version.
@@ -634,7 +648,7 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
    standards are bought; they refuse and explain and never convert.
    `Configuration.annotations` has non-empty keys and values like feature overrides; a key whose
    annotation was deleted is not an error (resolution reports it, ADR-074).
-6. Drawings (v4). *Structure* always fails a load: `subject.kind` is `part`; `standard.family` is
+6. Drawings (v4, v6). *Structure* always fails a load: `subject.kind` is `part` or `assembly`; `standard.family` is
    `iso` or `asme` and `gps` belongs to it; `projection` is `first` or `third`; `units` is `mm`;
    `style` numbers are finite and positive (precisions are integers 0 to 6; hatch angles may be
    any finite number); `template.id` is known and `template.version` is a positive integer at
@@ -642,15 +656,16 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
    note and markup has the shape above and a layout kind its view kind allows; `section.cut` has at
    least two points and `detail` has a positive `radius` and a `scale`. Ids (drawings, sheets,
    views, placements, marks, tables, notes, markup) share the document-wide id space.
-7. Dangling references inside a drawing never fail a load. A missing subject part, a missing
-   configuration, or a missing or cyclic parent view are kept and shown as needs attention.
+7. Dangling references inside a drawing never fail a load. A missing subject, a missing exploded view, the missing
+   component of a balloon, a missing configuration, or a missing or cyclic parent view are kept and shown as needs attention.
    Everything else is repaired deterministically by `normalizeDrawings` on load and after a merge
    (the repairs are reported once as notes):
    - a placement whose view, or whose annotation in the subject part, is missing is dropped (only
      when the subject part exists; otherwise the drawing is left intact);
    - of two placements with the same (view, annotation) the smaller id stays;
    - a view, table, note or markup whose sheet is missing moves to the first sheet, layout kept;
-   - a centre mark or hole table whose view is missing is dropped;
+   - a centre mark, balloon or hole table whose view is missing is dropped;
+   - of two balloons on the same component in a view the smaller id stays;
    - a markup anchor to a missing placement or view is cleared (the markup stays);
    - unordered collections and `Part.annotations` are sorted by id; sheet quantities are rounded
      to 0.001 mm.

@@ -110,7 +110,6 @@ function Tree({ wb, session, caps }: PaneProps) {
 /** Right panel: the section view, or else the assembly with the drawings and the document. */
 export function InspectorPane({ section, ...props }: PaneProps & { section?: SectionPanelProps }) {
   const { wb, caps } = props;
-  const doc = useDoc(wb);
   const ui = useObservable(wb.ui);
   const touch = caps.density === 'touch';
   if (ui.section.open && section) {
@@ -122,11 +121,9 @@ export function InspectorPane({ section, ...props }: PaneProps & { section?: Sec
   }
   return (
     <Details {...props}>
-      {doc.drawings.length > 0 ? (
-        <Suspense fallback={null}>
-          <DrawingsSection wb={wb} touch={touch} reviewOnly={!caps.editDrawings} />
-        </Suspense>
-      ) : null}
+      <Suspense fallback={null}>
+        <DrawingsSection wb={wb} touch={touch} reviewOnly={!caps.editDrawings} />
+      </Suspense>
       <DocumentSection wb={wb} />
     </Details>
   );

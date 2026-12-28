@@ -76,6 +76,17 @@ export function partsList(
   return [...rows.values()];
 }
 
+/** The row that counts the component at `path`, with the component it counts there (`path` or above it). */
+export function partsListRowOf(
+  rows: readonly PartsListRow[],
+  path: readonly Id[],
+): { row: PartsListRow; path: Id[] } | undefined {
+  for (const row of rows)
+    for (const p of row.paths)
+      if (p.length <= path.length && p.every((id, k) => path[k] === id)) return { row, path: p };
+  return undefined;
+}
+
 const idOf = (of: InstanceSource): Id => (of.kind === 'part' ? of.partId : of.assemblyId);
 const text = (s: string | undefined): string | undefined => s?.trim() || undefined;
 
@@ -90,6 +101,24 @@ export function generatedAssemblyNumber(
   return [doc.meta.name, a?.name, configuration].filter(Boolean).join('-');
 }
 
+/** What a parts list or a title block says about an assembly in a configuration (`null` = Default). */
+export function assemblyDetails(
+  doc: Pick<WrenDoc, 'meta' | 'assemblies'>,
+  assemblyId: Id,
+  configurationId: Id | null = null,
+): { partNumber: string; generated?: true; description?: string } {
+  const a = findAssembly(doc, assemblyId);
+  const own = a?.configurations?.find((c) => c.id === configurationId)?.properties;
+  const properties = { ...a?.properties, ...own };
+  const number = text(properties.partNumber);
+  const description = text(properties.description);
+  return {
+    partNumber: number ?? generatedAssemblyNumber(doc, assemblyId, configurationId),
+    ...(number ? {} : { generated: true }),
+    ...(description ? { description } : {}),
+  };
+}
+
 function describe(
   doc: WrenDoc,
   i: Instance,
@@ -102,18 +131,7 @@ function describe(
   const configuration = source.configurations?.find((c) => c.id === configurationId)?.name;
   const named = { ...same, name: source.name, ...(configuration ? { configuration } : {}) };
   if (of.kind === 'assembly') {
-    const own = findAssembly(doc, of.assemblyId)?.configurations?.find(
-      (c) => c.id === configurationId,
-    )?.properties;
-    const properties = { ...source.properties, ...own };
-    const number = text(properties.partNumber);
-    const description = text(properties.description);
-    return {
-      ...named,
-      partNumber: number ?? generatedAssemblyNumber(doc, of.assemblyId, configurationId),
-      ...(number ? {} : { generated: true }),
-      ...(description ? { description } : {}),
-    };
+    return { ...named, ...assemblyDetails(doc, of.assemblyId, configurationId) };
   }
   const part = resolveConfiguration(doc, of.partId, configurationId).doc.parts.find(
     (p) => p.id === of.partId,

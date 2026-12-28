@@ -23,15 +23,15 @@ import type {
 import { drawingDocument } from '../doc/drawing-support';
 import { host } from './host';
 import { scaleLabel, viewName } from './model';
-import type { Built } from './pipeline';
+import { annotationsOf, type Built, configurationsOf, type PartBuilt } from './pipeline';
 
-const nameOfConfig = (part: Part, id: Id | null): string =>
+const nameOfConfig = (b: Built, id: Id | null): string =>
   id === null
     ? 'Default'
-    : (part.configurations?.find((c) => c.id === id)?.name ?? 'Missing configuration');
+    : (configurationsOf(b).find((c) => c.id === id)?.name ?? 'Missing configuration');
 
-const configMissing = (part: Part, id: Id | null): boolean =>
-  id !== null && !(part.configurations ?? []).some((c) => c.id === id);
+const configMissing = (b: Built, id: Id | null): boolean =>
+  id !== null && !configurationsOf(b).some((c) => c.id === id);
 
 /** The sheet's views, parents first, each followed by the views derived from it. */
 export function viewRows(b: Built, sheetId: Id): ViewRow[] {
@@ -59,8 +59,8 @@ export function viewRows(b: Built, sheetId: Id): ViewRow[] {
         ...(v.configurationId !== undefined
           ? {
               configuration: {
-                name: nameOfConfig(b.part, v.configurationId),
-                ...(configMissing(b.part, v.configurationId) ? { missing: true } : {}),
+                name: nameOfConfig(b, v.configurationId),
+                ...(configMissing(b, v.configurationId) ? { missing: true } : {}),
               },
             }
           : {}),
@@ -79,7 +79,7 @@ export function annotationTitle(a: Annotation | undefined): string {
 
 /** One row per annotation or view: its entries (several can describe one problem) merge. */
 export function attentionRows(b: Built): AttentionRow[] {
-  const annotations = new Map((b.part.annotations ?? []).map((a) => [a.id, a]));
+  const annotations = new Map(annotationsOf(b).map((a) => [a.id, a]));
   const sheets = new Map(b.drawing.sheets.map((s) => [s.id, s.name]));
   const order = { attention: 0, warning: 1, info: 2 } as const;
   const rows = new Map<string, AttentionRow & { reattach: boolean }>();
@@ -109,7 +109,17 @@ export function attentionRows(b: Built): AttentionRow[] {
       message: e.message,
       ...(e.zone ? { zone: e.zone } : {}),
       ...(e.sheetId && b.drawing.sheets.length > 1 ? { sheet: sheets.get(e.sheetId) ?? '' } : {}),
-      title: a ? host.describeAnnotation(a) : v ? viewName(v) : 'drawing',
+      title: a
+        ? host.describeAnnotation(a)
+        : v
+          ? viewName(v)
+          : e.subject.kind === 'balloon'
+            ? 'balloon'
+            : e.subject.kind === 'table'
+              ? 'parts list'
+              : b.kind === 'assembly'
+                ? b.assembly.name
+                : 'drawing',
       reattach,
     });
   }
@@ -143,11 +153,11 @@ function sourceName(part: Part, a: Annotation): string {
 }
 
 /** Why a candidate is not placed; a duplicate names what it repeats. */
-function reasonText(plan: ImportPlan, b: Built, c: ImportPlan['candidates'][number]): string {
+function reasonText(plan: ImportPlan, b: PartBuilt, c: ImportPlan['candidates'][number]): string {
   if (c.reason !== 'duplicate') return REASON[c.reason ?? ''] ?? c.reason ?? '';
   const of = c.duplicateOf;
   const repeated = of?.startsWith('annotation:')
-    ? (b.part.annotations ?? []).find((a) => a.id === of.slice('annotation:'.length))
+    ? annotationsOf(b).find((a) => a.id === of.slice('annotation:'.length))
     : plan.candidates.find((x) => x.key === of)?.annotation;
   const placed = of?.startsWith('annotation:') ? ' (already on the drawing)' : '';
   return repeated
@@ -155,7 +165,7 @@ function reasonText(plan: ImportPlan, b: Built, c: ImportPlan['candidates'][numb
     : 'Measures the same as another annotation';
 }
 
-export function importRows(plan: ImportPlan, b: Built): ImportRow[] {
+export function importRows(plan: ImportPlan, b: PartBuilt): ImportRow[] {
   return plan.candidates.map((c) => {
     const view = c.viewId ? b.drawing.views.find((v) => v.id === c.viewId) : undefined;
     return {
@@ -249,7 +259,7 @@ export function characteristicChoices(b: Built): CharacteristicChoice[] {
 }
 
 export function datumChoices(b: Built): { id: Id; label: string }[] {
-  return (b.part.annotations ?? []).flatMap((a) =>
+  return annotationsOf(b).flatMap((a) =>
     a.kind === 'datumFeature' ? [{ id: a.id, label: a.label }] : [],
   );
 }
@@ -257,7 +267,7 @@ export function datumChoices(b: Built): { id: Id; label: string }[] {
 export function labelProblem(b: Built, label: string, own: Id): string | undefined {
   const base = drawingDocument().datumLabelProblem(label);
   if (base) return base;
-  const dup = (b.part.annotations ?? []).some(
+  const dup = annotationsOf(b).some(
     (a) => a.kind === 'datumFeature' && a.id !== own && a.label === label,
   );
   return dup ? `Datum ${label} is already used` : undefined;
