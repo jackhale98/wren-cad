@@ -91,9 +91,9 @@ function engine() {
   const open = new Set<string>();
   return {
     regenerate: vi.fn(async ({ doc, partId, slot = 'main' }: RegenRequest) => {
+      during?.(partId);
       expect(++running, 'one part at a time').toBe(1);
       built.push(`${partId} ${slot}`);
-      during?.(partId);
       await Promise.resolve();
       running--;
       open.add(`${partId} ${slot}`);
@@ -378,6 +378,19 @@ describe('parts that cannot be drawn', () => {
     });
     b.wb.boot = { modeling: Promise.resolve({ port }), dispose() {} } as never;
     expect(await source.get(b.wb.doc, here().id, [null])).toMatchObject({ ok: true });
+  });
+
+  it('an engine that breaks off is named, and the part is tried again with the next change', async () => {
+    during = (partId) => {
+      if (partId === CUBE) throw new Error('The worker stopped');
+    };
+    await create();
+    expect(problems()).toEqual(['Cube is not drawn, as it was not built: The worker stopped']);
+    during = undefined;
+    await edit(() => setView({ label: 'Front' }));
+    expect(problems()).toEqual([]);
+    expect(drawn.at(-1)?.shape.parts).toHaveLength(3);
+    expect(built).toEqual([`${LID} main`, `${CUBE} main`]);
   });
 
   it('a part that changes while it is waited for is asked for again', async () => {

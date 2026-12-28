@@ -48,6 +48,8 @@ export interface DrawnPart {
   /** kg; undefined without a material, or when it is not known. */
   mass?: number;
   problem?: { kind: 'failed' | 'mesh' | 'gone'; message: string };
+  /** The engine itself failed, which says nothing about the part: it is tried again next time. */
+  retry?: true;
 }
 
 /** What a view shows: the parts where it has them. */
@@ -98,6 +100,7 @@ export class AssemblySource {
       for (const leaf of stored.leaves(assemblyId, c)) uses.set(shapeId(leaf), leaf);
 
     const parts = new Map<string, DrawnPart>();
+    let retry = false;
     let n = 0;
     try {
       for (const [id, use] of uses) {
@@ -118,9 +121,10 @@ export class AssemblySource {
           if (typeof r === 'string') return { ok: false, reason: 'error', message: r };
           part = r;
         }
-        this.parts.delete(key);
-        this.parts.set(key, part);
         parts.set(id, part);
+        this.parts.delete(key);
+        if (part.retry) retry = true;
+        else this.parts.set(key, part);
       }
     } finally {
       this.onProgress(null);
@@ -129,8 +133,9 @@ export class AssemblySource {
       if (this.parts.size <= uses.size + SPARE) break;
       this.parts.delete(key);
     }
-    this.last = new AssemblyData(doc, assembly, configurations, parts);
-    return { ok: true, data: this.last };
+    const data = new AssemblyData(doc, assembly, configurations, parts);
+    this.last = retry ? null : data;
+    return { ok: true, data };
   }
 
   /** Null: ask again. A text: the kernel is not there. */
@@ -188,7 +193,7 @@ export class AssemblySource {
         ...(mass === undefined ? {} : { mass }),
       };
     } catch (e) {
-      return failed(e instanceof Error ? e.message : String(e));
+      return { ...failed(e instanceof Error ? e.message : String(e)), retry: true };
     } finally {
       if (own) wb.partBuilt(partId);
       else void port.closePart(partId, slot).catch(() => undefined);
