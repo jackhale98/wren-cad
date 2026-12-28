@@ -20,8 +20,10 @@ This file is the single state file: update it at every merge; a new session star
   **6.5** (ADR-117, on main): mass and centre of mass, the parts list with CSV, exploded views, and
   the phone's Assembly tab with all of it.
   **6.6** (ADR-118, on the session branch): drawings of assemblies, with exploded views, balloons and a parts list.
-  Next: an independent review of the app by a "professional engineer" who builds a part and an assembly (asked for by
-  the owner on 2026-12-28), then 6.7.
+- **Engineer review** (asked for by the owner, 2026-12-28): a bearing block, shaft, cap and screws, their assembly and both
+  drawings, then a late change, through the UI only. 80 findings, 7 of them blockers:
+  `docs/ux-research/reports/2026-12-28-engineer-review.md`. **Nothing of it is fixed yet**; the owner decides whether it
+  goes before 6.7.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the
