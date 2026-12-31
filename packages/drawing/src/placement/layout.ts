@@ -813,7 +813,8 @@ function leaderGeometry(
       attach = attachPoint(v, anchor, l.attach.t);
       const seg = projectedSegment(v, anchor);
       if (seg && dist2(seg[0], seg[1]) > 1e-9) on = seg;
-      const target = a.kind === 'chamfer' || a.kind === 'surfaceFinish' ? a.refs : [];
+      const target =
+        a.kind === 'chamfer' || a.kind === 'surfaceFinish' || a.kind === 'note' ? a.refs : [];
       const pointed = target[l.attach.index];
       const face = pointed?.kind === 'face' ? pointed.name : undefined;
       const profile = face ? faceProfile(v, ctx.projection, face, anchor, pointed?.path) : [];

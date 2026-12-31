@@ -80,6 +80,8 @@ export interface AnnotationInspectorProps {
   onChange(next: Annotation): void;
   onPlacement(next: AnnotationPlacement): void;
   onRemoveFromView(): void;
+  /** Whose annotation it is, for the words of Delete. */
+  owner?: 'part' | 'assembly';
   onDelete(): void;
   /** Needs attention: pick the geometry again. */
   onReattach?(): void;
@@ -727,7 +729,7 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
           onClick={p.onDelete}
           data-testid="delete-annotation"
         >
-          Delete annotation from the part
+          Delete annotation from the {p.owner ?? 'part'}
         </Button>
       </Section>
     </div>

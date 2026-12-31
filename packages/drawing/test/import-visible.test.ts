@@ -134,6 +134,32 @@ describe('a callout goes only where what it points at is seen (5, 58)', () => {
     expect(middles).toContainEqual(at);
   });
 
+  it('a note on a face ends on its outline too', () => {
+    const projection = cut(second);
+    const note = { ...chamfer, id: 'N1', kind: 'note', text: 'NOTE' } as never;
+    const placement = {
+      id: 'P1',
+      annotationId: 'N1',
+      viewId: second.view.id,
+      layout: { kind: 'leader', attach: { kind: 'ref', index: 0 }, text: [10, 8] },
+    };
+    const laid = layoutPlacement(placement as never, note, {
+      view: second,
+      style: d.style,
+      standard: d.standard.gps,
+      evaluate: () => undefined,
+      annotations: new Map([['N1', note]]),
+      resolutions: new Map([['N1', { ...res, annotationId: 'N1' }]]),
+      projection,
+      placed: new Map(),
+    });
+    const middles = faceProfile(second, projection, FACE).map(([a, b]) => [
+      (a[0] + b[0]) / 2,
+      (a[1] + b[1]) / 2,
+    ]);
+    expect(middles).toContainEqual(laid.leader?.at);
+  });
+
   it('stays in the list with the reason when no view shows it', () => {
     const hidden = proj(cut(second).curves.map((k) => ({ ...k, role: 'hidden' as const })));
     const [c] = planImport(input(new Map(none).set(second.view.id, hidden))).candidates;

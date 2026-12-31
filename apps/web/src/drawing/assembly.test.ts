@@ -33,7 +33,13 @@ import { DrawingController } from './controller';
 import { buildExport } from './exports';
 import { beginInteraction } from './interact';
 import type { Composition, DrawingKernel } from './kernel';
-import { createDimension, deleteAnnotation, pickEdge } from './ops-annot';
+import {
+  createDimension,
+  deleteAnnotation,
+  pickEdge,
+  reattachPick,
+  startReattach,
+} from './ops-annot';
 import {
   addPartsList,
   arrangeViewBalloons,
@@ -755,6 +761,13 @@ describe('dimensions between components (7)', () => {
       message: expect.stringContaining('The component it was on is no longer there'),
       reattachable: true,
     });
+    // Put on another component by hand, it measures again.
+    startReattach(c, own().id);
+    await reattachPick(c, pick('Cube 1', 'e3'));
+    await reattachPick(c, pick('Cube 1', 'e1'));
+    await edit(() => {});
+    expect(own().refs.map((r) => r.path)).toEqual([[b.id('Cube 1')], [b.id('Cube 1')]]);
+    expect(said()).toMatchObject({ state: 'ok', value: 10 });
   });
 
   it('a reference the part no longer has is never put on another edge', async () => {

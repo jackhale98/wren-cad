@@ -450,6 +450,7 @@ export function AnnotationPanelBody({
   const sector = angleSectorOf(a, res);
   return (
     <AnnotationInspector
+      owner={b.kind}
       {...(form !== undefined
         ? {
             diameterForm: {

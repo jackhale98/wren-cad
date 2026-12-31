@@ -312,6 +312,14 @@ test('dimensions between components follow the assembly; a datum, a frame, a fin
   const s = await built(page);
   expect(s.attention).toEqual([]);
   expect(s.texts).toEqual(expect.arrayContaining(['20', 'A', 'NOTE']));
+  await expect(page.getByTestId('delete-annotation')).toHaveText(
+    'Delete annotation from the assembly',
+  );
+  await drawing(page).exact();
+  // The note's arrow is on an outline of the pin, not on its axis.
+  const sides = (await linesOf(page, front.id, PIN2)).filter(upright).map((e) => e.at[0]);
+  const note = (await drawing(page).placements()).at(-1)?.leader?.at[0] ?? Number.NaN;
+  expect(Math.min(...sides.map((x) => Math.abs(x - note)))).toBeLessThan(0.01);
   await shot(page, 'assembly-dimensions');
 
   // The pin moves: so does the dimension.
