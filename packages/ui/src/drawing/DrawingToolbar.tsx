@@ -208,7 +208,7 @@ export const drawingTools: readonly ToolDef[] = [
   {
     id: 'note',
     label: 'Note',
-    hint: 'Click an edge for a leader, or a free place on the sheet',
+    hint: 'Text on the sheet, or on a leader to an edge of a part',
     icon: <StickyNote className={ic} />,
     group: 'annotate',
     mode: true,

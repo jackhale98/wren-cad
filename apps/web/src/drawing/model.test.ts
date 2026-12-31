@@ -4,7 +4,9 @@ import {
   DEFAULT_FORMAT,
   detailScale,
   dominantAxis,
+  drawingName,
   freeSpot,
+  lettersInUse,
   newDrawing,
   nextLetter,
   ratioExpr,
@@ -12,6 +14,7 @@ import {
   SCALE_SERIES,
   scaleFromInput,
   scaleLabel,
+  scaleText,
   sideForDirection,
   suggestScale,
   usableArea,
@@ -27,7 +30,29 @@ const iso = {
   surfaceFinish: 'ISO 21920-1:2021' as const,
 };
 
+describe('names', () => {
+  it('a second drawing of a part gets a number (80)', () => {
+    expect(drawingName('Plate', [])).toBe('Plate drawing');
+    expect(drawingName('Plate', ['Plate drawing'])).toBe('Plate drawing 2');
+    expect(drawingName('Plate', ['Plate drawing', 'Plate drawing 2'])).toBe('Plate drawing 3');
+  });
+  it('sections, details and datums do not share letters (76)', () => {
+    const used = lettersInUse({
+      drawing: { views: [{ kind: 'base' }, { kind: 'section', letter: 'A' }] },
+      part: { annotations: [{ kind: 'datumFeature', label: 'B' }] },
+    } as never);
+    expect(nextLetter(used)).toBe('C');
+  });
+});
+
 describe('scales', () => {
+  it('shows a scale as it was typed, 1:1 included (61)', () => {
+    expect(scaleText('1/1')).toBe('1:1');
+    expect(scaleText('1/2')).toBe('1:2');
+    expect(scaleText('1')).toBe('1:1');
+    expect(scaleText('s * 2')).toBe('s * 2');
+  });
+
   it('writes ratios as expressions and labels', () => {
     expect(ratioExpr(1)).toBe('1');
     expect(ratioExpr(0.5)).toBe('1/2');

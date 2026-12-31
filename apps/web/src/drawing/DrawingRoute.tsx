@@ -374,7 +374,13 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     }
   };
 
-  const hintText = ui.hint?.text ?? (ui.tool !== 'select' ? PROMPTS[ui.tool] : undefined);
+  const hintText =
+    ui.hint?.text ??
+    (ui.tool === 'note' && b?.kind === 'assembly'
+      ? 'Click where the note goes on the sheet'
+      : ui.tool !== 'select'
+        ? PROMPTS[ui.tool]
+        : undefined);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>): boolean | undefined => {
     if (e.key === 'Escape') {

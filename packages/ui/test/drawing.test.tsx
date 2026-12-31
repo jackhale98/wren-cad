@@ -15,6 +15,7 @@ import {
   DrawingToolbar,
   ImportPanel,
   InlineCellEditor,
+  NoteInspector,
   PartsListInspector,
   SheetSettings,
   SheetTabs,
@@ -441,6 +442,7 @@ describe('DrawingToolbar by what is drawn', () => {
       'Add view',
       'Section view',
       'Detail view',
+      'Note',
       'Balloon',
       'Balloon all items',
       'Parts list',
@@ -1356,6 +1358,101 @@ describe('what a dimension shows', () => {
   });
 });
 
+describe('review of 2026-12-28', () => {
+  it('keeps undo and redo in place, greyed when there is nothing to do (25)', () => {
+    const undo = vi.fn();
+    renderUI(
+      <DrawingShell
+        title="Bracket"
+        onBack={() => {}}
+        sheets={[]}
+        sheetId=""
+        onSheet={() => {}}
+        panels={[]}
+        panel=""
+        onPanel={() => {}}
+        tier="desktop"
+        layout="full"
+        density="compact"
+        canvas={null}
+        history={{ canUndo: true, canRedo: false, undo, redo: () => {} }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('drawing-undo'));
+    expect(undo).toHaveBeenCalled();
+    expect(screen.getByTestId('drawing-redo')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the line above Create when a projection is chosen (75)', async () => {
+    renderUI(<StandardChoice onConfirm={() => {}} />);
+    await userEvent.click(screen.getByRole('radio', { name: /^First angle/ }));
+    const line = screen.getByText('Pick one to continue.');
+    expect(line).toHaveClass('invisible');
+    expect(line).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('says why the drawing is not up to date instead of "Everything resolves" (10)', () => {
+    renderUI(
+      <AttentionPanel
+        rows={[]}
+        onSelect={() => {}}
+        onReattach={() => {}}
+        notBuilt="The part has no solid bodies to draw"
+      />,
+    );
+    expect(screen.getByText('The part has no solid bodies to draw')).toBeVisible();
+    expect(screen.queryByText('Everything resolves')).toBeNull();
+  });
+
+  it('an imported callout can go on another view that shows it (58)', async () => {
+    const onView = vi.fn();
+    renderUI(
+      <ImportPanel
+        rows={[
+          {
+            key: 'k',
+            kind: 'promote',
+            title: 'Ø40 H7',
+            detail: 'Bore sketch: diameter',
+            views: [
+              { id: 'front', name: 'Front view' },
+              { id: 'top', name: 'Top view' },
+            ],
+            viewId: 'front',
+          },
+        ]}
+        checked={new Set(['k'])}
+        onToggle={() => {}}
+        onAll={() => {}}
+        onView={onView}
+        alreadyPlaced={0}
+        notPromotable={[]}
+        onPlace={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText('View for Ø40 H7'), 'Top view');
+    expect(onView).toHaveBeenCalledWith('k', 'top');
+  });
+
+  it('a note on the sheet is edited in place, never emptied, and deleted (7)', async () => {
+    const onText = vi.fn();
+    const onDelete = vi.fn();
+    const note = { id: 'n', sheetId: 's', position: [20, 40] as [number, number], text: 'NOTE' };
+    renderUI(<NoteInspector note={note} onText={onText} onDelete={onDelete} />);
+    const text = screen.getByRole('textbox', { name: 'Note text' });
+    await userEvent.clear(text);
+    await userEvent.type(text, '{Enter}');
+    expect(onText).not.toHaveBeenCalled();
+    expect(text).toHaveValue('NOTE');
+    await userEvent.clear(text);
+    await userEvent.type(text, 'Break edges{Enter}');
+    expect(onText).toHaveBeenCalledWith('Break edges');
+    await userEvent.click(screen.getByTestId('delete-note'));
+    expect(onDelete).toHaveBeenCalled();
+  });
+});
+
 describe('ImportPanel', () => {
   const rows = [
     {
@@ -1514,7 +1611,10 @@ describe('TitleBlockEditor', () => {
     renderUI(<TitleBlockEditor rows={rows} onEdit={onEdit} />);
     expect(screen.getByTestId('slot-badge-material')).toHaveTextContent('From the model');
     expect(screen.getByTestId('slot-badge-partNumber')).toHaveTextContent('Overrides the model');
-    expect(screen.getByText('The model says: Demo bracket')).toBeVisible();
+    // On the caption's own line, so an override moves no field below it (60).
+    const says = screen.getByText('The model says: Demo bracket');
+    expect(says).toBeVisible();
+    expect(says.parentElement).toContainElement(screen.getByText('Identification number'));
     await userEvent.click(
       screen.getByRole('button', { name: /Use the model’s value for Identification number/ }),
     );

@@ -6,12 +6,12 @@ import { EmptyState } from './EmptyState';
 export interface AttentionRow {
   key: string;
   severity: 'attention' | 'warning' | 'info';
-  /** Plain language: what is wrong and what it means. Never a stale value. */
+  /** Plain language: what is wrong, why, and what it means. */
   message: string;
   /** The grid zone on the sheet (`C4`). */
   zone?: string;
   sheet?: string;
-  /** The annotation or view it is about, for the title. */
+  /** The annotation or view it is about, with the value it had: `linear dimension, was 120 mm`. */
   title?: string;
   /** Whether "Reattach…" applies. */
   reattachable?: boolean;
@@ -48,7 +48,7 @@ const SEVERITY = { attention: 'Needs attention', warning: 'Check', info: 'Note' 
 /**
  * The drawing's needs-attention list: every dimension, frame or view that no longer resolves,
  * with where it is on the sheet and why. Search filters it; "Reattach…" lets the user pick the
- * geometry again (never a guess). An attention item never shows a value.
+ * geometry again (never a guess). A value that is lost is only ever told as past ("was 120 mm").
  */
 export function AttentionPanel({
   rows,
