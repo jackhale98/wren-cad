@@ -55,13 +55,10 @@ This file is the single state file: update it at every merge; a new session star
   keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
   Firefox, WebKit and stress jobs are `continue-on-error`, so a green run can hide failures: read
   the job summaries. Open: once a run has no failing test, drop that flag from `browsers`.
-  Runs of 2026-12-26 (`8934c74`) and 2026-12-27 (`ca9b48d`): Firefox clean in all shards. WebKit had two real
-  faults, both fixed with tests that fail without the fix (ADR-116), but **not yet seen green in WebKit** (it runs only
-  in the Soak on main, so read the first run after the release):
-  - New drawings that never finished building: refused kernel threads.
-  - `params-discoverability.spec.ts:84`: Enter took `dia2` where `dia` was highlighted.
-  Still to watch: `update.spec.ts:91` (new service worker "activating" after 5 s; failed on the 26th, passed on the
-  27th), and `app.spec.ts:109` and a `boot` timeout in `m4-drawings.spec.ts:1678`, each once and green on the retry.
+  Runs of 2026-12-28, 29 and 30 (`183b47b`): Firefox clean in all shards, and the two WebKit faults of ADR-116 (a
+  new drawing that never finished, Enter taking the wrong parameter) are gone. One WebKit test fails in all three: the
+  file name of a parts list, where WebKit writes underscores for spaces. The test is fixed on the session branch, so the
+  first run after the release should be clean.
   CI runs
   `scripts/check-workflow-permissions.mjs` (a caller that does not grant what a reusable workflow
   asks for); `actionlint` was not added and is in the backlog (§6).
