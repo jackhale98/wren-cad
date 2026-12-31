@@ -806,9 +806,7 @@ export class Workbench {
   undo(): void {
     const run = () => {
       this.changePreview.clear();
-      const before = this.doc;
-      if (this.store.undo()) parts.followStep(this, before);
-      else this.toast('Nothing to undo', 'info');
+      parts.step(this, 'undo');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));
@@ -818,9 +816,7 @@ export class Workbench {
   redo(): void {
     const run = () => {
       this.changePreview.clear();
-      const before = this.doc;
-      if (this.store.redo()) parts.followStep(this, before);
-      else this.toast('Nothing to redo', 'info');
+      parts.step(this, 'redo');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));

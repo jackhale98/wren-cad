@@ -115,6 +115,25 @@ describe('AppShell', () => {
     expect(screen.getByTestId('right-panel')).toBeInTheDocument();
   });
 
+  it('the part switcher stays on the Params tab', async () => {
+    const user = userEvent.setup();
+    const partBar = <button type="button">Plate</button>;
+    render(<AppShell tier="desktop" layout="full" density="compact" {...base} partBar={partBar} />);
+    await user.click(screen.getByRole('tab', { name: 'Params' }));
+    expect(screen.getByRole('button', { name: 'Plate' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['Undo', { onUndo: () => {}, undoStep: 'Move Shaft 1' }, /^Undo: Move Shaft 1/],
+    ['Redo', { onRedo: () => {}, redoStep: 'Edit view' }, /^Redo: Edit view/],
+    ['Redo', { redoStep: 'Edit view' }, /^Redo(?!:)/], // there is nothing to redo
+  ])('%s names its step in the tooltip and keeps its short name', async (name, steps, tip) => {
+    const user = userEvent.setup();
+    render(<AppShell tier="desktop" layout="full" density="compact" {...base} {...steps} />);
+    await user.hover(screen.getByRole('button', { name }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(tip);
+  });
+
   it('opens the command palette with Ctrl+K and closes it with Escape', async () => {
     const user = userEvent.setup();
     render(<AppShell tier="desktop" layout="full" density="compact" {...base} />);

@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PartSwitcher, type PartSwitcherProps, PartsPanel } from '../src';
@@ -85,6 +85,23 @@ describe('PartSwitcher', () => {
     await user.click(within(list()).getByRole('button', { name: 'Delete Pin' }));
     await user.click(screen.getByTestId('part-delete-confirm'));
     expect(edit.onDelete).toHaveBeenCalledExactlyOnceWith('b');
+  });
+
+  it('says at once why a part that is used stays, instead of asking', async () => {
+    const onDelete = vi.fn();
+    const kept = '‘Pin’ is used by ‘Hinge’. Before you delete it, remove it there.';
+    const { edit, user } = setup();
+    cleanup();
+    setup({ edit: { ...edit, onDelete, keptBecause: (id) => (id === 'b' ? kept : null) } });
+    await user.click(trigger());
+    await user.click(within(list()).getByRole('button', { name: 'Delete Pin' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(kept);
+    expect(screen.queryByTestId('part-delete-confirm')).toBeNull();
+    // Another row asks as before, and the reason goes.
+    await user.click(within(list()).getByRole('button', { name: 'Delete Plate' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByTestId('part-delete-confirm'));
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith('a');
   });
 
   it('adds and duplicates; the only part cannot be deleted', async () => {

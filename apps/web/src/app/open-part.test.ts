@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 import { newDrawing } from '../drawing/model';
 import type { RegenLoop } from '../model/modeling';
-import { followDocument, SPARE_PARTS } from './open-part';
+import { followDocument, keptBecause, SPARE_PARTS } from './open-part';
 import type { RegenView } from './state';
 import type { Workbench as WorkbenchClass } from './workbench';
 
@@ -186,6 +186,64 @@ describe('undo and redo across parts', () => {
   });
 });
 
+describe('undo and redo of what is not on screen', () => {
+  const said = () => wb.ui.get().toast?.text ?? null;
+  const drawingOf = (id: Id, name: string, partId: Id) =>
+    newDrawing({
+      id,
+      name,
+      subject: { kind: 'part', partId },
+      sheetId: `${id}S`,
+      scale: 1,
+      defaults: { standard: standardPreset('iso'), projection: 'first' },
+    });
+
+  it('say what and where; a step that is visible says nothing', () => {
+    resize(B, 'XB', '20 mm');
+    wb.undo();
+    expect(said()).toBe('Undid: Edit Box XB in Pin'); // opened, but it was not on screen
+    wb.dismissToast();
+    wb.redo();
+    expect(said()).toBeNull();
+    wb.openPart(A);
+    wb.undo();
+    wb.dismissToast();
+    wb.openPart(A);
+    wb.redo();
+    expect(said()).toBe('Redid: Edit Box XB in Pin');
+  });
+
+  it('a drawing, unless it is the one in front', () => {
+    wb.apply({ kind: 'addDrawing', drawing: drawingOf('D1', 'Pin sheet', B) });
+    wb.apply({ kind: 'addDrawing', drawing: drawingOf('D2', 'Plate sheet', A) });
+    const rename = (drawingId: Id, name: string) => {
+      wb.apply({ kind: 'updateDrawing', drawingId, changes: { name } }, 'Edit view');
+      wb.commit();
+    };
+    rename('D1', 'Pin drawing');
+    wb.undo();
+    expect(said()).toBe('Undid: Edit view in Pin sheet');
+    expect(wb.part?.id).toBe(A); // it is not opened
+    wb.openDrawing('D1');
+    wb.dismissToast();
+    wb.redo();
+    expect(said()).toBeNull();
+    // The label of a step that made or removed the whole thing says it already.
+    wb.undo();
+    wb.closeDrawing();
+    wb.openPart(A);
+    wb.undo();
+    expect(said()).toBe('Undid: Add drawing Plate sheet');
+  });
+
+  it('a parameter', () => {
+    wb.apply({ kind: 'addParam', param: { id: 'p', name: 'gap', expr: '5 mm' } });
+    wb.commit();
+    wb.undo();
+    expect(said()).toBe('Undid: Add parameter gap');
+  });
+});
+
 describe('the parts list', () => {
   it('duplicates a part under new ids and opens the copy', () => {
     expect(wb.duplicatePart(A)).toBe(true);
@@ -221,6 +279,9 @@ describe('the parts list', () => {
     wb.commit();
     expect(wb.removePart(B)).toBe(false);
     expect(wb.ui.get().toast?.text).toContain('Pin sheet');
+    const kept = (partId: Id) => keptBecause(wb.doc, { kind: 'removePart', partId });
+    expect(kept(B)).toBe('‘Pin’ is used by ‘Pin sheet’. Before you delete it, remove it there.');
+    expect(kept(A)).toBeNull();
     expect(ids()).toEqual([A, B]);
     // Opening the drawing opens its part; opening another part closes the drawing.
     wb.openDrawing('D1');

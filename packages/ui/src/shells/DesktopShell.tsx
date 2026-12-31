@@ -91,8 +91,6 @@ export function DesktopShell(props: DesktopShellProps) {
     viewport,
     diagnostics,
     kernelMemory,
-    onUndo,
-    onRedo,
     featureTree,
     paramsTable,
     inspector,
@@ -283,7 +281,13 @@ export function DesktopShell(props: DesktopShellProps) {
               </h1>
             </div>
             <Separator orientation="vertical" className="mx-1.5" />
-            <UndoRedo size={size} onUndo={onUndo} onRedo={onRedo} />
+            <UndoRedo
+              size={size}
+              onUndo={props.onUndo}
+              onRedo={props.onRedo}
+              undoStep={props.undoStep}
+              redoStep={props.redoStep}
+            />
             <div className="flex-1" />
             {props.configurationBar ? (
               <div className="mr-1 flex items-center" data-testid="configuration-bar">
@@ -364,7 +368,7 @@ export function DesktopShell(props: DesktopShellProps) {
                       </RTabs.Trigger>
                     </RTabs.List>
                   </div>
-                  {props.partBar && tab === 'features' ? (
+                  {props.partBar ? (
                     <div className="px-2.5 pb-1.5" data-testid="part-bar">
                       {props.partBar}
                     </div>

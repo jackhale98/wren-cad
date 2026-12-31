@@ -4,8 +4,9 @@
  * that part's, so opening another one ends what was going on and starts from an empty view.
  */
 
-import type { Id, Part, WrenDoc } from '@wren-cad/contracts';
+import type { Command, Id, Part, WrenDoc } from '@wren-cad/contracts';
 import {
+  compileCommand,
   copyPartName,
   duplicatePart,
   findAssembly,
@@ -13,7 +14,13 @@ import {
   nextPartName,
   ulid,
 } from '@wren-cad/document';
-import { assemblyChanged, openPartOf, partChanged, partWithFeature } from '../model/parts';
+import {
+  assemblyChanged,
+  changedElsewhere,
+  openPartOf,
+  partChanged,
+  partWithFeature,
+} from '../model/parts';
 import { finishOpenEdits } from './edit-layout';
 import { initialSection } from './state';
 import type { Workbench } from './workbench';
@@ -111,10 +118,28 @@ export function followDocument(wb: Workbench, doc: WrenDoc): void {
 }
 
 /**
- * Undo and redo: a step in another part or assembly opens that one, or nothing would seem to
- * happen. An open assembly shows what happens in its parts.
+ * One step back or forward. A step in another part or assembly opens that one, or nothing would
+ * seem to happen, and an open assembly shows what happens in its parts. What was not on screen is
+ * said, with where it is.
  */
-export function followStep(wb: Workbench, before: WrenDoc): void {
+export function step(wb: Workbench, way: 'undo' | 'redo'): void {
+  const before = wb.doc;
+  const { past, future } = wb.store.history();
+  const label = (way === 'undo' ? past.at(-1) : future[0])?.label;
+  const shown = {
+    part: wb.part?.id ?? null,
+    assembly: wb.openAssemblyId.get(),
+    drawing: wb.ui.get().drawing?.id ?? null,
+  };
+  if (label === undefined || !wb.store[way]()) return void wb.toast(`Nothing to ${way}`, 'info');
+  followStep(wb, before);
+  const other = changedElsewhere(before, wb.doc, shown);
+  if (!other) return;
+  const where = other.where !== null && !label.includes(other.where) ? ` in ${other.where}` : '';
+  wb.toast(`${way === 'undo' ? 'Undid' : 'Redid'}: ${label}${where}`, 'info');
+}
+
+function followStep(wb: Workbench, before: WrenDoc): void {
   const open = wb.openAssemblyId.get();
   const assembly = assemblyChanged(before, wb.doc, open);
   if (assembly) return void wb.openAssembly(assembly);
@@ -183,6 +208,15 @@ export function renamePart(wb: Workbench, id: Id, name: string): void {
   if (!part || text === '' || text === part.name) return;
   wb.apply({ kind: 'renamePart', partId: id, name: text });
   wb.commit();
+}
+
+/** Why a part or an assembly cannot be deleted now: what uses it. `null` when it can. */
+export function keptBecause(
+  doc: WrenDoc,
+  command: Extract<Command, { kind: 'removePart' | 'removeAssembly' }>,
+): string | null {
+  const r = compileCommand(doc, command);
+  return r.ok ? null : `${r.error}. Before you delete it, remove it there.`;
 }
 
 /** Deletes a part. The store refuses one that a drawing or an assembly uses, and says which. */

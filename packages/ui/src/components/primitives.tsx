@@ -188,6 +188,8 @@ export interface IconButtonProps
   tooltipSide?: TooltipProps['side'];
   /** Keeps the button focusable (so the tooltip still explains why) but inert. */
   disabled?: boolean;
+  /** The tooltip, when it says more than the name does. */
+  tip?: string | undefined;
   /** Extra tooltip text, e.g. "Coming in M1". */
   hint?: string;
   ref?: Ref<HTMLButtonElement>;
@@ -202,6 +204,7 @@ export function IconButton({
   variant = 'ghost',
   tooltipSide,
   disabled,
+  tip = label,
   hint,
   className,
   onClick,
@@ -209,7 +212,7 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip content={hint ? `${label} — ${hint}` : label} shortcut={shortcut} side={tooltipSide}>
+    <Tooltip content={hint ? `${tip} — ${hint}` : tip} shortcut={shortcut} side={tooltipSide}>
       <button
         type={type}
         aria-label={label}

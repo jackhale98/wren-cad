@@ -1,7 +1,7 @@
 import type { Assembly, WrenDoc } from '@wren-cad/contracts';
 import { newDoc, newPart } from '@wren-cad/document';
 import { describe, expect, it } from 'vitest';
-import { assemblyChanged } from './parts';
+import { assemblyChanged, changedElsewhere, type Shown } from './parts';
 
 const at = (x: number) => ({ origin: [x, 0, 0], z: [0, 0, 1], x: [1, 0, 0] }) as const;
 const assembly = (id: string, x: number): Assembly => ({
@@ -39,5 +39,32 @@ describe('the assembly an undo is about', () => {
     expect(step({ assemblies: [placed, B], parts: [{ ...newPart('Pin'), id: 'P' }] })).toBeNull();
     // Edited in one assembly, moved in another.
     expect(step({ assemblies: [placed, { ...B, name: 'Other' }] })).toBe('B');
+  });
+});
+
+describe('what an undo changed that is not on screen', () => {
+  const on: Shown = { part: null, assembly: null, drawing: null };
+  const shown: Shown = { ...on, assembly: 'A' };
+  const go = (more: Partial<WrenDoc>, was = shown) =>
+    changedElsewhere(doc, { ...doc, ...more }, was);
+  const parts = [{ ...newPart('Pin'), id: 'P', color: '#ff0000' }];
+
+  it('nothing for a part inside the open assembly, or for the name of the project', () => {
+    expect(go({ parts })).toBeNull();
+    expect(go({ meta: { ...doc.meta, name: 'Other' } })).toBeNull();
+  });
+
+  it('another assembly, by name', () => {
+    expect(go({ assemblies: [A, { ...B, mates: [] }] })).toEqual({ where: 'B' });
+  });
+
+  it('the part, and not the assembly whose components went along with it', () => {
+    const elsewhere = { ...on, part: 'Q' };
+    expect(go({ parts, assemblies: [placed, B] }, elsewhere)).toEqual({ where: 'Pin' });
+    expect(go({ assemblies: [placed, B] }, elsewhere)).toEqual({ where: 'A' });
+  });
+
+  it('no name for what came or went as a whole', () => {
+    expect(go({ assemblies: [A] })).toEqual({ where: null });
   });
 });

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { fid } from './fixtures';
-import { app, boot, cameraStill, pressMod, tool, toolButton, toPage } from './helpers';
+import { app, boot, cameraStill, palette, pressMod, tool, toolButton, toPage } from './helpers';
 import {
   assemblyPartsDoc,
   INSTANCE,
@@ -63,8 +63,7 @@ async function insertBoth(page: Page) {
 }
 
 /** The assembly of `standDoc`, with the pin at the left of the plate: nothing is in front of the hole. */
-async function openStand(page: Page) {
-  const doc = standDoc();
+async function openStand(page: Page, doc = standDoc()) {
   for (const i of doc.assemblies[0]?.instances ?? [])
     if (i.id === INSTANCE.pin) i.placement = { ...i.placement, origin: [-40, 20, 0] };
   await start(page, doc);
@@ -131,6 +130,48 @@ test('a first assembly is found by its name, and switches the preview on', async
   await page.getByTestId('part-switcher').click();
   await expect(page.getByTestId('part-list')).toContainText('Assemblies');
   await expect(page.getByTestId('assembly-new')).toHaveText('New assembly');
+});
+
+test('undo names its step and says what it changed elsewhere; a used part stays', async ({
+  page,
+}) => {
+  const standard = {
+    family: 'iso',
+    gps: 'ISO 1101:2017',
+    surfaceFinish: 'ISO 21920-1:2021',
+  } as const;
+  await openStand(page, { ...standDoc(), drawingDefaults: { standard, projection: 'first' } });
+  const a = app(page);
+  // The switcher is there on both tabs.
+  await page.getByRole('tab', { name: 'Params' }).click();
+  await expect(page.getByTestId('part-switcher')).toContainText('Stand');
+  await page.getByTestId('part-switcher').click();
+  const list = page.getByTestId('part-list');
+  await list.getByRole('button', { name: 'Delete Pin' }).click();
+  await expect(list.getByRole('alert')).toHaveText(
+    '‘Pin’ is used by ‘Stand’. Before you delete it, remove it there.',
+  );
+  await expect(page.getByTestId('part-delete-confirm')).toHaveCount(0);
+
+  // A drawing of the plate is made and changed, then the assembly is open again.
+  await list.getByRole('button', { name: 'Plate', exact: true }).click();
+  await a.idle();
+  await palette(page, 'New drawing');
+  await expect.poll(async () => (await a.doc()).drawings.length).toBe(1);
+  await page.getByRole('button', { name: 'Back to the model' }).click();
+  const drawing = (await a.doc()).drawings[0];
+  const changes = { name: 'Milling' };
+  await a.apply({ kind: 'updateDrawing', drawingId: drawing?.id, changes }, 'Edit view');
+  await palette(page, 'Open Stand');
+  await a.idle();
+
+  const undo = page.getByTestId('app-shell').getByRole('button', { name: 'Undo', exact: true });
+  await undo.hover();
+  await expect(page.getByRole('tooltip')).toContainText('Undo: Edit view');
+  await undo.click();
+  await toast(page, 'Undid: Edit view in Plate drawing');
+  await expect(page.getByTestId('assembly-tree')).toBeHidden(); // still on the Params tab
+  await expect(page.getByTestId('part-switcher')).toContainText('Stand');
 });
 
 test('insert, drag, fasten: the pin sits in the hole, each step undone alone', async ({ page }) => {

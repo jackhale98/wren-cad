@@ -8,6 +8,7 @@
 import type { DeviceCapabilities } from '@wren-cad/contracts';
 import { PartSwitcher } from '@wren-cad/ui';
 import { useObservable } from '../app/observable';
+import { keptBecause } from '../app/open-part';
 import type { Workbench } from '../app/workbench';
 import { useDoc } from './Inspector';
 
@@ -27,6 +28,7 @@ export default function PartBar({ wb, caps }: { wb: Workbench; caps: DeviceCapab
               onAdd: () => wb.addPart(),
               onRename: (id: string, name: string) => wb.renamePart(id, name),
               onDuplicate: (id: string) => wb.duplicatePart(id),
+              keptBecause: (id: string) => keptBecause(wb.doc, { kind: 'removePart', partId: id }),
               onDelete: (id: string) => wb.removePart(id),
             },
           }
@@ -43,6 +45,8 @@ export default function PartBar({ wb, caps }: { wb: Workbench; caps: DeviceCapab
                     edit: {
                       onAdd: () => void wb.addAssembly(),
                       onRename: (id: string, name: string) => wb.renameAssembly(id, name),
+                      keptBecause: (id: string) =>
+                        keptBecause(wb.doc, { kind: 'removeAssembly', assemblyId: id }),
                       onDelete: (id: string) => void wb.removeAssembly(id),
                     },
                   }

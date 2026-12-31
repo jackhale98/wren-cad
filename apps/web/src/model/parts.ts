@@ -5,6 +5,7 @@
  */
 
 import type { Assembly, Feature, Id, Instance, Part, WrenDoc } from '@wren-cad/contracts';
+import { findAssembly } from '@wren-cad/document';
 
 /** The part with this id, else the first (`null`: nothing chosen yet). `null` only without parts. */
 export function openPartOf(doc: WrenDoc, id: Id | null): Part | null {
@@ -75,4 +76,56 @@ function onlyPlaced(a: Assembly | undefined, b: Assembly): boolean {
     same(a, b, 'instances') &&
     a.instances.every((i, k) => same(i, b.instances[k] as Instance, 'placement'))
   );
+}
+
+/** What the app shows: a drawing in front, else an assembly, else a part. */
+export interface Shown {
+  part: Id | null;
+  assembly: Id | null;
+  drawing: Id | null;
+}
+
+/**
+ * What an undo or redo changed when none of it was on screen: `where` is the name of the part,
+ * assembly or drawing, `null` when the step is about all of that or about a parameter, so that its
+ * own label says it. `null`: something on screen changed.
+ */
+export function changedElsewhere(
+  before: WrenDoc,
+  after: WrenDoc,
+  shown: Shown,
+): { where: string | null } | null {
+  const list = (doc: WrenDoc) => [...doc.parts, ...doc.assemblies, ...doc.drawings];
+  const [was, is] = [new Set<unknown>(list(before)), new Set<unknown>(list(after))];
+  const changed = [
+    ...list(after).filter((x) => !was.has(x)),
+    ...list(before).filter((x) => !is.has(x)),
+  ];
+  if (changed.length === 0) return before.params === after.params ? null : { where: null };
+  const seen = new Set([...onScreen(before, shown), ...onScreen(after, shown)]);
+  if (changed.some((x) => seen.has(x.id))) return null;
+  // Components that only went along with a part say nothing; the part does.
+  const about = changed.find(
+    (x) => !('instances' in x) || !onlyPlaced(findAssembly(before, x.id), x),
+  );
+  const { id, name } = about ?? (changed[0] as { id: Id; name: string });
+  const stays = [before, after].every((doc) => list(doc).some((x) => x.id === id));
+  return { where: stays ? name : null };
+}
+
+/** The ids of everything that is visible, down to the parts inside of an assembly. */
+function onScreen(doc: WrenDoc, shown: Shown): Set<Id> {
+  const seen = new Set<Id>();
+  const add = (id: Id | null | undefined) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    for (const { of } of findAssembly(doc, id)?.instances ?? [])
+      add(of.kind === 'part' ? of.partId : of.assemblyId);
+  };
+  const drawing = doc.drawings.find((d) => d.id === shown.drawing);
+  if (drawing) {
+    add(drawing.id);
+    add(drawing.subject.kind === 'part' ? drawing.subject.partId : drawing.subject.assemblyId);
+  } else add(shown.assembly ?? shown.part);
+  return seen;
 }
