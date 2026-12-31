@@ -4,7 +4,7 @@ import type { Id, WrenDoc } from '@wren-cad/contracts';
 import { type AssemblyLeaf, addUpMass, type PartMass } from '@wren-cad/document';
 import { summarizeMass } from '../app/config-model';
 import { isWeighed } from '../doc/part-record';
-import type { PartShape } from './shapes';
+import { brokenOf, type PartShape } from './shapes';
 
 export interface AssemblyWeight {
   /** Of what is known by now; undefined without a solid. */
@@ -15,6 +15,8 @@ export interface AssemblyWeight {
   noMaterial: string[];
   /** Names of parts that could not be built or weighed: nothing of them is in `mass`. */
   unknown: string[];
+  /** Names of parts with a feature that did not work: `mass` has them as far as they were built. */
+  broken: string[];
 }
 
 /** Suppressed components are not among the leaves; hidden ones count, as they are there. */
@@ -24,12 +26,14 @@ export function weigh(
   shapeOf: (leaf: AssemblyLeaf) => PartShape | undefined,
 ): AssemblyWeight {
   const parts: { part: PartMass; frame: AssemblyLeaf['frame'] }[] = [];
-  const [noMaterial, unknown] = [new Set<Id>(), new Set<Id>()];
+  const [noMaterial, unknown, broken] = [new Set<Id>(), new Set<Id>(), new Set<Id>()];
   let pending = false;
   for (const leaf of leaves) {
     const shape = shapeOf(leaf);
     const bodies = shape?.record?.bodies ?? [];
-    if (shape?.state === 'ready' && bodies.length === 0) continue; // an empty part weighs nothing
+    const partial = brokenOf(shape).length > 0;
+    // An empty part weighs nothing.
+    if (shape?.state === 'ready' && bodies.length === 0 && !partial) continue;
     const settled = shape?.state === 'failed' || (shape?.state === 'ready' && isDone(shape));
     if (!settled) pending = true;
     const part = shape?.state === 'ready' ? summarizeMass(bodies) : undefined;
@@ -38,6 +42,7 @@ export function weigh(
       continue;
     }
     if (part.mass === undefined) noMaterial.add(leaf.partId);
+    if (partial) broken.add(leaf.partId);
     parts.push({ part, frame: leaf.frame });
   }
   const mass = addUpMass(parts);
@@ -48,6 +53,7 @@ export function weigh(
     pending,
     noMaterial: names(noMaterial),
     unknown: names(unknown),
+    broken: names(broken),
   };
 }
 

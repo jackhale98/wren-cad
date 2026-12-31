@@ -4,6 +4,8 @@ import {
   Ban,
   Box,
   Boxes,
+  Copy,
+  CopyPlus,
   Ellipsis,
   Eye,
   EyeOff,
@@ -19,6 +21,7 @@ import { type KeyboardEvent, type MouseEvent, type ReactNode, useRef, useState }
 import { type FloatingAnchor, Menu, type MenuItem } from '../components/floating';
 import { cn } from '../components/primitives';
 import type { ToolDef } from '../components/tools';
+import { formatBindingLabel } from '../input/keymap';
 import { mateLook } from './mateLook';
 
 export interface AssemblyTreeInstance {
@@ -52,6 +55,11 @@ export interface AssemblyTreeEdit {
   onFixed(ids: readonly string[], on: boolean): void;
   onHidden(ids: readonly string[], on: boolean): void;
   onSuppressed(ids: readonly string[], on: boolean): void;
+  onDuplicate(ids: readonly string[]): void;
+  /** It is fastened to a hole that has others like it. Asked when its menu opens. */
+  canRepeat(id: string): boolean;
+  /** Chooses the other holes that get a copy of it. */
+  onRepeat(id: string): void;
   onDelete(ids: readonly string[]): void;
   onRenameMate(id: string, name: string): void;
   onFlipMate(id: string): void;
@@ -126,6 +134,23 @@ export function AssemblyTree(props: AssemblyTreeProps) {
               icon: <Pencil className="size-4" />,
               ...(touch ? {} : { shortcut: 'F2' }),
               onSelect: () => setRenaming(i.id),
+            },
+          ]
+        : []),
+      {
+        id: 'duplicate',
+        label: n > 1 ? `Duplicate ${n} components` : 'Duplicate',
+        icon: <Copy className="size-4" />,
+        ...(touch ? {} : { shortcut: formatBindingLabel('Mod+KeyD') }),
+        onSelect: () => edit.onDuplicate(ids),
+      },
+      ...(n === 1 && edit.canRepeat(i.id)
+        ? [
+            {
+              id: 'repeat',
+              label: 'Repeat on other holes',
+              icon: <CopyPlus className="size-4" />,
+              onSelect: () => edit.onRepeat(i.id),
             },
           ]
         : []),

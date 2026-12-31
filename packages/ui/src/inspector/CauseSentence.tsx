@@ -8,6 +8,8 @@ export interface CauseSentenceProps {
   onSelectFeature?(id: Id): void;
   /** Inside a tree row the button is not a tab stop (the inspector has the real one). */
   inTree?: boolean;
+  /** What pressing the name does, for its accessible name. */
+  verb?: 'Select' | 'Open';
   className?: string;
 }
 
@@ -19,6 +21,7 @@ export function CauseSentence({
   sentence,
   onSelectFeature,
   inTree,
+  verb = 'Select',
   className,
 }: CauseSentenceProps) {
   const { cause } = sentence;
@@ -32,7 +35,7 @@ export function CauseSentence({
           data-cause-feature={cause.featureId}
           // In a tree row (role treeitem) a second tab stop would nest interactive controls.
           {...(inTree ? { tabIndex: -1 } : {})}
-          aria-label={`Select ${cause.name}`}
+          aria-label={`${verb} ${cause.name}`}
           onClick={(e) => {
             e.stopPropagation();
             onSelectFeature?.(cause.featureId);

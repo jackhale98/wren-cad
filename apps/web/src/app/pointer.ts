@@ -158,9 +158,8 @@ export function onPointerMove(wb: Workbench, e: PointerEvent): void {
   // Mouse and Pencil hover (where supported) preselect.
   const hits = wb.pick(e, wb.pickKinds());
   wb.rememberPick(hits);
-  const { best } = resolvePick(hits, {
-    pointerType: 'pointerType' in e ? e.pointerType : 'mouse',
-  });
+  const { pointerType } = e;
+  const { best } = wb.assembly?.resolve(hits, pointerType) ?? resolvePick(hits, { pointerType });
   wb.setHover(best);
 }
 

@@ -158,6 +158,8 @@ export function App({ wb }: { wb: Workbench }) {
   const projection = useObservable(wb.input).navigation.projection;
   const fullEditor = useObservable(wb.fullEditor);
   const inSketch = ui.sketch !== null;
+  const { past, future } = wb.store.history();
+  const [undoStep, redoStep] = [past.at(-1)?.label, future[0]?.label];
   const commands = useMemo<PaletteCommand[]>(
     () => [
       {
@@ -252,16 +254,12 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.openDrawing(null),
       },
       { id: 'new-part', label: 'New part', hint: 'In this project', run: () => wb.addPart() },
-      ...(withAssemblies
-        ? [
-            {
-              id: 'new-assembly',
-              label: 'New assembly',
-              hint: 'In this project',
-              run: () => void wb.addAssembly(),
-            },
-          ]
-        : []),
+      {
+        id: 'new-assembly',
+        label: 'New assembly',
+        hint: withAssemblies ? 'In this project' : 'Preview, switches it on in Settings',
+        run: () => void wb.addAssembly(),
+      },
       {
         id: 'duplicate-part',
         label: 'Duplicate part',
@@ -290,6 +288,13 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.setOriginPlanes(!originPlanes),
       },
       {
+        id: 'fit',
+        label: 'Fit view',
+        hint: 'Show everything',
+        shortcut: 'Home',
+        run: () => wb.viewport?.fitAll(true),
+      },
+      {
         id: 'view-normal',
         label: inSketch ? 'Normal to the sketch' : 'Normal to the selected face',
         hint: 'Look straight at it',
@@ -308,8 +313,8 @@ export function App({ wb }: { wb: Workbench }) {
         hint: projection === 'perspective' ? 'Current' : 'Things further away look smaller',
         run: () => wb.setProjection('perspective'),
       },
-      { id: 'undo', label: 'Undo', run: () => wb.undo() },
-      { id: 'redo', label: 'Redo', run: () => wb.redo() },
+      { id: 'undo', label: undoStep ? `Undo: ${undoStep}` : 'Undo', run: () => wb.undo() },
+      { id: 'redo', label: redoStep ? `Redo: ${redoStep}` : 'Redo', run: () => wb.redo() },
       {
         id: 'check-updates',
         label: 'Check for updates',
@@ -346,6 +351,8 @@ export function App({ wb }: { wb: Workbench }) {
       part,
       assemblyId,
       withAssemblies,
+      undoStep,
+      redoStep,
     ],
   );
 
@@ -383,8 +390,6 @@ export function App({ wb }: { wb: Workbench }) {
     () => allowedCommands([...commands, ...tree.commands], caps, assemblyId !== null),
     [commands, tree.commands, caps, assemblyId],
   );
-  const canUndo = wb.store.canUndo();
-  const canRedo = wb.store.canRedo();
   const activeTool: ToolId | null = ui.sketch
     ? 'sketch'
     : ui.pushPull
@@ -393,7 +398,7 @@ export function App({ wb }: { wb: Workbench }) {
         ? 'measure'
         : ui.section.open
           ? 'section'
-          : assemblyTool !== null && assemblyTool !== 'repick'
+          : assemblyTool !== null && assemblyTool !== 'repick' && assemblyTool !== 'repeat'
             ? assemblyTool
             : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
   // The next tap belongs in the view: a panel over it (phone, narrow tablet) steps aside.
@@ -487,8 +492,8 @@ export function App({ wb }: { wb: Workbench }) {
           {...(exportConfigurations ? { exportConfigurations } : {})}
           theme={theme.setting}
           onThemeChange={theme.setSetting}
-          {...(canUndo ? { onUndo: () => wb.undo() } : {})}
-          {...(canRedo ? { onRedo: () => wb.redo() } : {})}
+          {...(undoStep !== undefined ? { onUndo: () => wb.undo(), undoStep } : {})}
+          {...(redoStep !== undefined ? { onRedo: () => wb.redo(), redoStep } : {})}
           {...(assemblyId !== null
             ? {
                 toolSet: 'assembly' as const,

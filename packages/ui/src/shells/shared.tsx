@@ -354,9 +354,11 @@ export function ThemeToggle({
 export function UndoRedo({
   onUndo,
   onRedo,
+  undoStep,
+  redoStep,
   size,
   tooltipSide,
-}: Pick<ShellProps, 'onUndo' | 'onRedo'> & {
+}: Pick<ShellProps, 'onUndo' | 'onRedo' | 'undoStep' | 'redoStep'> & {
   size?: 'md' | 'touch';
   tooltipSide?: 'top' | 'right' | 'bottom' | 'left';
 }) {
@@ -364,6 +366,7 @@ export function UndoRedo({
     <>
       <IconButton
         label="Undo"
+        tip={onUndo && undoStep ? `Undo: ${undoStep}` : undefined}
         shortcut={`${modKey()}Z`}
         icon={<Undo2 className="size-[18px]" />}
         disabled={!onUndo}
@@ -373,6 +376,7 @@ export function UndoRedo({
       />
       <IconButton
         label="Redo"
+        tip={onRedo && redoStep ? `Redo: ${redoStep}` : undefined}
         shortcut={`⇧${modKey()}Z`}
         icon={<Redo2 className="size-[18px]" />}
         disabled={!onRedo}

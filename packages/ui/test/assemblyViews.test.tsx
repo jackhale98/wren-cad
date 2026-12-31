@@ -31,7 +31,7 @@ describe('PartsListPanel', () => {
       HTMLElement,
     ];
     expect(bolt).toHaveTextContent('B-50 · Steel');
-    expect(bolt).toHaveTextContent('40 g');
+    expect(bolt).toHaveTextContent('40 g in all');
     expect(plate).not.toHaveTextContent('g');
     expect(old).toHaveTextContent('Not in this project any more');
     const press = within(bolt).getByRole('button', { name: /Quantity\s*4/ });

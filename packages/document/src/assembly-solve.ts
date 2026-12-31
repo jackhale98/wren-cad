@@ -57,6 +57,15 @@ export interface MateResult {
   with?: readonly Id[];
   /** Of a conflict: how far its sides are from meeting, mm and rad. */
   apart?: { distance: number; angle: number };
+  /** The geometry that a part no longer has. */
+  lost?: LostGeometry;
+}
+
+/** What a mate uses, in the part (and its configuration, `null` = Default) that had it. */
+export interface LostGeometry {
+  partId: Id;
+  configurationId: Id | null;
+  ref: EntityRef;
 }
 
 /** What a component can still do, each mate taken together with all others. */
@@ -173,28 +182,28 @@ export function mateTarget(b: Frame, at: { distance: number; angle: number; flip
 }
 
 /**
- * How a new mate lies: two flat faces touch, anything else keeps the side it is on; about the axis
- * it takes the quarter turn that turns `a` least, where the type holds that. Both frames are in the
+ * How a new mate lies: the way that turns `a` least, by quarter turns about the axis where the type
+ * holds that. `flip` when the side is known already (two flat faces touch). Both frames are in the
  * assembly's.
  */
 export function easiestFit(
   a: Frame,
   b: Frame,
-  touching: boolean,
   type: MateType = 'fasten',
+  flip?: boolean,
 ): { flip: boolean; turns: number } {
   const uses = mateUses(type);
   if (!uses.flip) return { flip: false, turns: 0 };
   let best = { flip: true, turns: 0 };
   let most = Number.NEGATIVE_INFINITY;
-  for (const flip of touching ? [true] : [false, true]) {
+  for (const side of flip === undefined ? [false, true] : [flip]) {
     for (const turns of uses.angle ? [0, 1, 2, 3] : [0]) {
-      const t = mateTarget(b, { distance: 0, angle: (turns * Math.PI) / 2, flip });
+      const t = mateTarget(b, { distance: 0, angle: (turns * Math.PI) / 2, flip: side });
       const turn = uses.angle ? dot(a.x, t.x) + dot(cross(a.z, a.x), cross(t.z, t.x)) : 0;
       const same = dot(a.z, t.z) + turn;
       if (same <= most + 1e-9) continue;
       most = same;
-      best = { flip, turns };
+      best = { flip: side, turns };
     }
   }
   return best;
@@ -276,6 +285,27 @@ export class AssemblySolver {
         });
       }
     }
+    return out;
+  }
+
+  /**
+   * Where the mates have put components that are stored elsewhere, because a part has changed since:
+   * by assembly, this one and those in it. One that waits for the geometry of a part is not listed,
+   * nor one that is shown in another configuration than its own.
+   */
+  unstored(assemblyId: Id): Map<Id, InstancePoses> {
+    const out = new Map<Id, InstancePoses>();
+    const add = (id: Id) => {
+      if (out.has(id)) return;
+      const s = this.solution(id);
+      if (!s.waiting) out.set(id, s.unstored());
+      for (const { id: instance, of, configurationId } of s.instances) {
+        if (of.kind !== 'assembly' || !s.frames.has(instance)) continue;
+        const own = findAssembly(this.doc, of.assemblyId)?.activeConfigurationId;
+        if (configurationId === own) add(of.assemblyId);
+      }
+    };
+    add(assemblyId);
     return out;
   }
 
@@ -580,8 +610,19 @@ class Solution implements SolvedAssembly {
     return { members: new Set(g?.members.keys() ?? [instanceId]), fixed: g?.fixed ?? false };
   }
 
-  private get waiting(): boolean {
+  /** A mate waits for the geometry of a part. */
+  get waiting(): boolean {
     return [...this.mates.values()].some((r) => r.state === 'pending');
+  }
+
+  /** The components that are not where they are stored. */
+  unstored(): InstancePoses {
+    const poses: InstancePoses = {};
+    for (const { id, placement } of this.instances) {
+      const f = this.frames.get(id);
+      if (f && f !== placement) poses[id] = tidyFrame(f) ?? f;
+    }
+    return poses;
   }
 
   get freedom(): number | null {
@@ -784,7 +825,11 @@ class Solution implements SolvedAssembly {
       const part = this.solver.geometryOf(i.of.partId, configurationId);
       if (!part) return failed('pending', `‘${i.name}’ is still being built`);
       const geometry = part(k.ref);
-      if (!geometry) return failed('unresolved', `‘${i.name}’ no longer has the ${kind} it uses`);
+      if (!geometry) {
+        const { why } = failed('unresolved', `‘${i.name}’ no longer has the ${kind} it uses`);
+        const lost = { partId: i.of.partId, configurationId, ref: k.ref };
+        return { ok: false, why: { ...why, lost } };
+      }
       return at(instance, inner, geometry);
     }
     return failed('unresolved', 'The component it was on is no longer there');

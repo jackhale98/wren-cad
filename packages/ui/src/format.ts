@@ -7,14 +7,20 @@ const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 4 });
 /** Number with at most 4 decimals, no trailing zeros, true minus sign. */
 export function fmtNumber(n: number): string {
   if (!Number.isFinite(n)) return '—';
-  const s =
-    Math.abs(n) >= 1e9 || (n !== 0 && Math.abs(n) < 1e-4) ? n.toExponential(3) : nf.format(n);
-  return s === '-0' ? '0' : s.replace('-', '−');
+  if (n === 0) return '0'; // also for −0
+  const s = Math.abs(n) >= 1e9 || Math.abs(n) < 1e-4 ? n.toExponential(3) : nf.format(n);
+  return s.replace('-', '−');
 }
 
-/** A point of the model, as its three coordinates by name: "X 30.125 mm". */
-export function fmtPoint(p: readonly [number, number, number]): string[] {
-  return p.map((v, i) => `${'XYZ'[i]} ${fmtNumber(Number(v.toFixed(3)))} mm`);
+/**
+ * A mass, by the one rule the app has: g below 1 kg, kg from there on, with three decimals at most
+ * and three digits that count for the very small (`36.992 g`, `1.116 kg`, `0.0114 g`).
+ */
+export function formatMass(kg: number): string {
+  if (!Number.isFinite(kg)) return '—';
+  const round = (v: number) => Number(Math.abs(v) < 1 ? v.toPrecision(3) : v.toFixed(3));
+  const grams = round(kg * 1000);
+  return Math.abs(grams) < 1000 ? `${fmtNumber(grams)} g` : `${fmtNumber(round(kg))} kg`;
 }
 
 const eq = (a: DimensionVector, b: readonly [number, number, number]) =>
@@ -30,7 +36,7 @@ export function defaultFormatValue(value: number, dimension: DimensionVector): s
   if (eq(dimension, [0, 0, 1])) return `${fmtNumber((value * 180) / Math.PI)}°`;
   if (eq(dimension, [2, 0, 0])) return `${fmtNumber(value)} mm²`;
   if (eq(dimension, [3, 0, 0])) return `${fmtNumber(value)} mm³`;
-  if (eq(dimension, [0, 1, 0])) return `${fmtNumber(value)} kg`;
+  if (eq(dimension, [0, 1, 0])) return formatMass(value);
   if (eq(dimension, [-3, 1, 0])) return formatDensity(value);
   return fmtNumber(value);
 }

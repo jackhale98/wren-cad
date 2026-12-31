@@ -138,7 +138,7 @@ it('as a CSV file: quoted, with its masses, and no formula from a name', () => {
     r.name === bolt.name ? undefined : 0.1234567,
   );
   expect(csv.split('\r\n')).toEqual([
-    '\uFEFFItem,Quantity,Part number,Name,Configuration,Description,Material,Mass each (kg),Mass (kg)',
+    '\uFEFFItem,Quantity,Part number,Name,Configuration,Description,Material,Mass each (kg),Total mass (kg)',
     `1,2,'=1+1,Post,,"Post, ""square""",Steel,0.123457,0.246913`,
     '2,1,Gate-Bolt,Bolt,,,Steel,,',
     '',

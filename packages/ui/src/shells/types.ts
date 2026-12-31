@@ -61,6 +61,9 @@ export interface ShellProps {
   onThemeChange?(theme: ThemeSetting): void;
   onUndo?(): void;
   onRedo?(): void;
+  /** What Undo and Redo would do ("Move Shaft 1"), for their tooltips. */
+  undoStep?: string;
+  redoStep?: string;
   /** Plain Export button callback. Superseded by `onExportRequest` when that is provided. */
   onExport?(): void;
 

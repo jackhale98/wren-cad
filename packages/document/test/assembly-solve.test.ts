@@ -219,22 +219,23 @@ describe('placing a new mate', () => {
 });
 
 describe('easiestFit', () => {
-  it('lets flat faces touch and turns the part as little as it can', () => {
+  it('turns the part as little as it can, on the side that is given', () => {
     const lid = at([0, 0, 0], [0, 0, -1], [1, 0, 0]);
-    expect(easiestFit(lid, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(lid, at([5, 5, 5]), 'fasten', true)).toEqual({ flip: true, turns: 0 });
     const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
-    expect(easiestFit(turned, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'fasten', true)).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'fasten', false).flip).toBe(false);
   });
   it('turns nothing where the type leaves the turn free, and a ball has no side', () => {
     const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
-    expect(easiestFit(turned, at([5, 5, 5]), true, 'revolute')).toEqual({ flip: true, turns: 0 });
-    expect(easiestFit(turned, at([5, 5, 5]), false, 'slider')).toEqual({ flip: true, turns: 1 });
-    expect(easiestFit(turned, at([5, 5, 5]), true, 'ball')).toEqual({ flip: false, turns: 0 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'revolute', true)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'slider')).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'ball', true)).toEqual({ flip: false, turns: 0 });
   });
   it('keeps the side an axis is on', () => {
     const f = at([0, 0, 0]);
-    expect(easiestFit(f, f, false)).toEqual({ flip: false, turns: 0 });
-    expect(easiestFit(at([0, 0, 0], [0, 0, -1]), f, false)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(f, f)).toEqual({ flip: false, turns: 0 });
+    expect(easiestFit(at([0, 0, 0], [0, 0, -1]), f)).toEqual({ flip: true, turns: 0 });
   });
 });
 
@@ -320,4 +321,70 @@ it('names new instances and mates with the first free number', () => {
   expect(nextInstanceName(a, 'Block')).toBe('Block 2');
   expect(nextInstanceName(a, 'Plate')).toBe('Plate 1');
   expect(nextMateName(a, 'fasten')).toBe('Fasten 2');
+});
+
+describe('what is stored elsewhere than it is solved', () => {
+  const two = (...mates: Mate[]) =>
+    assembly(
+      [
+        ['base', IDENTITY_FRAME, { fixed: true }],
+        ['lid', at([50, 0, 0])],
+        ['free', at([90, 0, 0])],
+      ],
+      mates,
+    );
+
+  it('names only what the mates moved, rounded as it is stored', () => {
+    const doc = two(fasten('m', on('bottom', 'lid'), on('top', 'base')));
+    const solver = new AssemblySolver(doc, cubes);
+    expect(Object.keys(solver.unstored('A').get('A') ?? {})).toEqual(['lid']);
+    expectFrame(solver.unstored('A').get('A')?.lid, at([0, 0, 10]));
+    expect(new AssemblySolver(two(), cubes).unstored('A')).toEqual(new Map([['A', {}]]));
+  });
+
+  it('says nothing while the geometry of a part is not known', () => {
+    const doc = two(fasten('m', on('bottom', 'lid'), on('top', 'base')));
+    expect(new AssemblySolver(doc, () => undefined).unstored('A')).toEqual(new Map());
+  });
+
+  it('a mate without its reference moves nothing, and says what it was', () => {
+    const lost = two(fasten('m', on('gone', 'lid'), on('top', 'base')));
+    expect(solved(lost).mates.get('m')).toMatchObject({
+      reason: '‘lid’ no longer has the face it uses',
+      lost: { partId: 'cube', configurationId: null, ref: { name: 'gone', path: ['lid'] } },
+    });
+    expect(new AssemblySolver(lost, cubes).unstored('A')).toEqual(new Map([['A', {}]]));
+  });
+
+  it('looks into sub-assemblies, in the configuration they are in themselves', () => {
+    const inner = two(fasten('m', on('bottom', 'lid'), on('top', 'base')));
+    const outer = {
+      ...(inner.assemblies[0] as (typeof inner.assemblies)[number]),
+      id: 'OUT',
+      name: 'Out',
+      mates: [],
+      instances: [
+        {
+          id: 'sub',
+          name: 'sub',
+          of: { kind: 'assembly' as const, assemblyId: 'A' },
+          placement: IDENTITY_FRAME,
+        },
+      ],
+    };
+    const doc = { ...inner, assemblies: [...inner.assemblies, outer] };
+    const found = new AssemblySolver(doc, cubes).unstored('OUT');
+    expect(found.get('OUT')).toEqual({});
+    expect(Object.keys(found.get('A') ?? {})).toEqual(['lid']);
+    // Shown as another configuration has it, it is not how the assembly itself is.
+    const tall = {
+      ...doc,
+      assemblies: doc.assemblies.map((a) =>
+        a.id === 'A' ? { ...a, configurations: [{ id: 'c', name: 'c' }] } : a,
+      ),
+    };
+    (tall.assemblies[1] as typeof outer & { instances: { configurationId?: string }[] }).instances =
+      [{ ...(outer.instances[0] as object), configurationId: 'c' } as never];
+    expect(new AssemblySolver(tall, cubes).unstored('OUT').has('A')).toBe(false);
+  });
 });

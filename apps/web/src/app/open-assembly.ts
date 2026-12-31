@@ -50,11 +50,15 @@ export function leaveAssembly(wb: Workbench): void {
   wb.openAssemblyId.set(null);
 }
 
-/** "New assembly": an empty one, opened with the list of parts to insert. */
+/**
+ * "New assembly": an empty one, opened with the list of parts to insert. The first one switches the
+ * preview on, and says so.
+ */
 export async function addAssembly(wb: Workbench): Promise<boolean> {
   if (held(wb)) return false;
   finishOpenEdits(wb);
   wb.commit();
+  const first = !wb.previewAssemblies.get() && wb.doc.assemblies.length === 0;
   const assembly: Assembly = {
     id: ulid(),
     name: nextAssemblyName(wb.doc),
@@ -65,6 +69,10 @@ export async function addAssembly(wb: Workbench): Promise<boolean> {
   wb.commit();
   if (!ok || !(await openAssembly(wb, assembly.id))) return false;
   wb.assembly?.startTool('insert');
+  if (first) {
+    wb.setPreviewAssemblies(true);
+    wb.toast('Assemblies are a preview, still unfinished. They are now on in Settings.', 'info');
+  }
   return true;
 }
 

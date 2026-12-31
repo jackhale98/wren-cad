@@ -19,6 +19,8 @@ export interface PickShape {
   bvh: MeshBVH | null;
   triFace: Uint32Array | null;
   vertices: Float32Array | null;
+  /** Those of `vertices` that nobody can see. */
+  hiddenVertices: ReadonlySet<number> | null;
   faceLayout: FaceIdLayout | null;
 }
 
@@ -36,11 +38,12 @@ export interface Placed {
 
 export const emptyPickData = (): Pick<
   PickShape,
-  'bvh' | 'triFace' | 'vertices' | 'faceLayout'
+  'bvh' | 'triFace' | 'vertices' | 'hiddenVertices' | 'faceLayout'
 > => ({
   bvh: null,
   triFace: null,
   vertices: null,
+  hiddenVertices: null,
   faceLayout: null,
 });
 

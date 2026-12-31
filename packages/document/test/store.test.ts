@@ -211,6 +211,48 @@ describe('coalescing', () => {
     expect((part(store).features[0] as Feature & { dx: string }).dx).toBe('42mm');
   });
 
+  it('amend() joins the last step: undone and redone with it, and redo is not lost', () => {
+    const { store } = setup();
+    const rename = (name: string): Command => ({ kind: 'renamePart', partId: pid, name });
+    expect(store.amend(rename('alone'))).toBe(false); // no step to join
+    expect(part(store).name).toBe('P');
+    must(add(store, box(10)));
+    must(add(store, box(11)));
+    store.undo();
+    const told = vi.fn();
+    store.subscribe(told);
+    expect(store.amend(rename('with the box'))).toBe(true);
+    expect(told).toHaveBeenCalledTimes(1);
+    expect(store.history().past.map((e) => e.label)).toEqual(['Add Box 10']);
+    expect(store.canRedo()).toBe(true);
+    store.redo();
+    expect(names(store)).toHaveLength(2);
+    store.undo();
+    store.undo();
+    expect(part(store)).toMatchObject({ name: 'P', features: [] });
+    store.redo();
+    expect(part(store)).toMatchObject({ name: 'with the box', features: [{}] });
+  });
+
+  it('takeBack() drops the last step made with a key, committed or amended, and gives back redo', () => {
+    const { store } = setup();
+    must(add(store, box(10)));
+    must(store.apply({ kind: 'renamePart', partId: pid, name: 'before' }));
+    store.undo();
+    const was = store.getDoc();
+    must(store.apply({ kind: 'renamePart', partId: pid, name: 'new' }, { coalesceKey: 'mate' }));
+    store.commit();
+    expect(store.amend({ kind: 'renamePart', partId: pid, name: 'newer' }, 'Name it')).toBe(true);
+    expect(store.history().past.at(-1)?.label).toBe('Name it');
+    expect(store.isLast('mate')).toBe(true);
+    expect(store.takeBack('other')).toBe(false);
+    expect(store.takeBack('mate')).toBe(true);
+    expect(store.getDoc()).toEqual(was);
+    expect(store.history().past).toHaveLength(1);
+    expect(store.history().future.map((e) => e.label)).toEqual(['Rename P']);
+    expect(store.isLast('mate')).toBe(false);
+  });
+
   it('cancelGroup() reverts an open group and leaves nothing on either stack', () => {
     const { store } = setup();
     must(add(store, box(10)));

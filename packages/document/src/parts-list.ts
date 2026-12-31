@@ -159,7 +159,7 @@ const HEADINGS = [
   'Description',
   'Material',
   'Mass each (kg)',
-  'Mass (kg)',
+  'Total mass (kg)',
 ];
 
 /**

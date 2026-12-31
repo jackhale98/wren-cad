@@ -178,8 +178,9 @@ test('a drawing opens the part it shows, and keeps that part from being deleted'
   await list(page)
     .getByRole('button', { name: `Delete ${name}` })
     .click();
-  await page.getByTestId('part-delete-confirm').click();
-  await expect(page.getByText(/is used by/)).toBeVisible();
+  // Said at once, without the question.
+  await expect(list(page).getByRole('alert')).toContainText(`‘${name}’ is used by`);
+  await expect(page.getByTestId('part-delete-confirm')).toHaveCount(0);
   await page.keyboard.press('Escape');
   expect(await parts(page)).toHaveLength(2);
 

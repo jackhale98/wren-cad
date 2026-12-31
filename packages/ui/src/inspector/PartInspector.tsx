@@ -6,7 +6,7 @@ import { Button, cn } from '../components/primitives';
 import { ConfigStatusLabel } from '../config/ConfigStatusLabel';
 import { OverrideMarker, ScopeChip, useOneShotScope } from '../config/markers';
 import type { ConfigStatus, EditScope } from '../config/model';
-import { type FormatValue, fmtNumber, fmtPoint, prettyUnits } from '../format';
+import { type FormatValue, fmtNumber, formatMass, prettyUnits } from '../format';
 import type { MaterialLibraryItem } from './materials';
 
 const MaterialPicker = lazy(() => import('./MaterialPicker'));
@@ -33,7 +33,7 @@ export interface MassFormat {
 export const defaultMassFormat: MassFormat = {
   volume: (v) => (v >= 1000 ? `${fmtNumber(v / 1000)} cm³` : `${fmtNumber(v)} mm³`),
   area: (a) => (a >= 100 ? `${fmtNumber(a / 100)} cm²` : `${fmtNumber(a)} mm²`),
-  mass: (kg) => (kg >= 1 ? `${fmtNumber(kg)} kg` : `${fmtNumber(kg * 1000)} g`),
+  mass: formatMass,
   length: (mm) => `${fmtNumber(mm)} mm`,
 };
 
@@ -136,7 +136,6 @@ export function MassReadout({
       ? ([['Surface area', format.area(mass.area), 'area']] as Array<[string, string, string]>)
       : []),
     ['Mass', mass.mass !== undefined ? format.mass(mass.mass) : '—', 'mass'],
-    ['Centre of mass', fmtPoint(mass.centroid).join('\n'), 'com'],
   ];
   return (
     <div>
@@ -147,11 +146,23 @@ export function MassReadout({
         {rows.map(([k, v, id]) => (
           <div key={k} className="contents">
             <dt className="text-fg-muted">{k}</dt>
-            <dd data-prop={id} className="truncate whitespace-pre text-right font-medium text-fg">
+            <dd data-prop={id} className="truncate text-right font-medium text-fg">
               {v}
             </dd>
           </div>
         ))}
+        <dt className="text-fg-muted">Centre of mass</dt>
+        <dd data-prop="com" className="m-0 text-right font-medium text-fg">
+          {mass.centroid.map((v, k) => {
+            const axis = 'XYZ'[k] as string;
+            return (
+              <span key={axis} className="flex items-baseline justify-end gap-2 leading-5">
+                <span className="font-normal text-fg-muted">{axis}</span>{' '}
+                {format.length(Number(v.toFixed(3)))}
+              </span>
+            );
+          })}
+        </dd>
       </dl>
       {!hasMaterial ? (
         <p className="mt-2 flex items-center gap-1.5 text-2xs text-fg-muted">

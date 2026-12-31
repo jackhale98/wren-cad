@@ -18,19 +18,24 @@ export interface PartSwitcherProps {
     onAdd(): void;
     onRename(id: string, name: string): void;
     onDuplicate(id: string): void;
-    /** Not offered for the only part. Refusals (a drawing uses it) are the app's to say. */
+    /** Why this one cannot be deleted, with what uses it; said at once, in place of the question. */
+    keptBecause?(id: string): string | null;
+    /** Not offered for the only part. */
     onDelete(id: string): void;
   };
   /** The project's assemblies, listed after the parts (M6 6.3). Absent: not shown at all. */
   assemblies?: {
     items: readonly PartSwitcherItem[];
+    /** They are not switched on yet: only "New assembly" shows, and says that it is a preview. */
+    preview?: boolean;
     /** The one that is open, in place of a part. */
     openId: string | null;
     onOpen(id: string): void;
     edit?: {
       onAdd(): void;
       onRename(id: string, name: string): void;
-      /** Refusals (another assembly uses it) are the app's to say. */
+      /** As for a part. */
+      keptBecause?(id: string): string | null;
       onDelete(id: string): void;
     };
   };
@@ -48,6 +53,7 @@ interface Group {
   onDuplicate?: ((id: string) => void) | undefined;
   /** Absent when this one cannot be deleted. */
   onDelete?: ((id: string) => void) | undefined;
+  keptBecause?: ((id: string) => string | null) | undefined;
 }
 
 /**
@@ -59,7 +65,8 @@ export function PartSwitcher(props: PartSwitcherProps) {
   const { parts, openId, onOpen, edit, assemblies, size = 'md' } = props;
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; text: string } | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
+  /** The row whose Delete was pressed; `kept` says why it stays, else it asks. */
+  const [confirm, setConfirm] = useState<{ id: string; kept: string | null } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const errId = useId();
@@ -77,6 +84,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
       ? {
           onRename: edit.onRename,
           onDuplicate: edit.onDuplicate,
+          keptBecause: edit.keptBecause,
           ...(parts.length > 1 ? { onDelete: edit.onDelete } : {}),
         }
       : {}),
@@ -87,7 +95,11 @@ export function PartSwitcher(props: PartSwitcherProps) {
     openId: assemblies?.openId ?? null,
     onOpen: (id) => assemblies?.onOpen(id),
     ...(assemblies?.edit
-      ? { onRename: assemblies.edit.onRename, onDelete: assemblies.edit.onDelete }
+      ? {
+          onRename: assemblies.edit.onRename,
+          onDelete: assemblies.edit.onDelete,
+          keptBecause: assemblies.edit.keptBecause,
+        }
       : {}),
   };
 
@@ -154,7 +166,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
         key={p.id}
         data-part={p.id}
         className={cn(
-          'flex items-center rounded-[8px] transition-colors duration-fast',
+          'flex flex-wrap items-center rounded-[8px] transition-colors duration-fast',
           on ? 'bg-accent-soft' : 'hover:bg-surface-2',
         )}
       >
@@ -179,7 +191,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
             {p.name}
           </span>
         </button>
-        {!g.onRename ? null : confirm === p.id ? (
+        {!g.onRename ? null : confirm?.id === p.id && confirm.kept === null ? (
           <span className="flex shrink-0 items-center gap-1 pr-1">
             <Button
               variant="secondary"
@@ -220,16 +232,21 @@ export function PartSwitcher(props: PartSwitcherProps) {
                 label={`Delete ${p.name}`}
                 icon={<Trash2 className="size-4" />}
                 size={size}
-                onClick={() => setConfirm(p.id)}
+                onClick={() => setConfirm({ id: p.id, kept: g.keptBecause?.(p.id) ?? null })}
               />
             ) : null}
           </span>
         )}
+        {confirm?.id === p.id && confirm.kept !== null ? (
+          <p role="alert" className="w-full pr-2 pb-2 pl-8 text-2xs text-danger-text">
+            {confirm.kept}
+          </p>
+        ) : null}
       </li>
     );
   }
 
-  const newButton = (noun: Group['noun'], onAdd: () => void) => (
+  const newButton = (noun: Group['noun'], onAdd: () => void, tag?: string) => (
     <button
       type="button"
       data-testid={`${noun}-new`}
@@ -244,6 +261,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
     >
       <Plus className="size-4 shrink-0 text-fg-muted" aria-hidden />
       New {noun}
+      {tag ? <span className="ml-auto text-2xs text-fg-muted">{tag}</span> : null}
     </button>
   );
 
@@ -292,7 +310,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
           {/* biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between the rows of both lists */}
           <div ref={list} onKeyDown={onListKey} className="max-h-[50vh] overflow-y-auto">
             <List label="Parts">{partGroup.items.map((p) => row(partGroup, p))}</List>
-            {assemblies ? (
+            {assemblies && !assemblies.preview ? (
               <>
                 <h3 className="px-2 pt-3 pb-1 text-2xs font-semibold tracking-[0.08em] text-fg-muted uppercase">
                   Assemblies
@@ -309,7 +327,13 @@ export function PartSwitcher(props: PartSwitcherProps) {
           {edit || assemblies?.edit ? (
             <div className="mt-1 border-t border-border pt-1">
               {edit ? newButton('part', edit.onAdd) : null}
-              {assemblies?.edit ? newButton('assembly', assemblies.edit.onAdd) : null}
+              {assemblies?.edit
+                ? newButton(
+                    'assembly',
+                    assemblies.edit.onAdd,
+                    assemblies.preview ? 'Preview' : undefined,
+                  )
+                : null}
             </div>
           ) : null}
         </FloatingLayer>

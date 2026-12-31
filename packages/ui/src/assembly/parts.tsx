@@ -4,6 +4,9 @@ import { Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ExpressionInputProps } from '../components/ExpressionInput';
 import { cn } from '../components/primitives';
+import { formatMass } from '../format';
+import type { AttentionSentence } from '../inspector/attentionMessage';
+import { CauseSentence } from '../inspector/CauseSentence';
 import { defaultMassFormat, type MassSummary } from '../inspector/PartInspector';
 
 export type Size = 'md' | 'touch';
@@ -55,6 +58,31 @@ export function Note({
   );
 }
 
+/** Why something needs attention; the feature it names, if any, is a link that opens it. */
+export function Attention({ of, otherwise }: { of: AttentionProps; otherwise?: string }) {
+  const { message = otherwise, cause, onOpenFeature } = of;
+  return (
+    <Note tone="warning">
+      {cause ? (
+        <CauseSentence
+          sentence={cause}
+          verb="Open"
+          {...(onOpenFeature ? { onSelectFeature: onOpenFeature } : {})}
+        />
+      ) : (
+        message
+      )}
+    </Note>
+  );
+}
+
+export interface AttentionProps {
+  message?: string;
+  /** `message` as a sentence with the feature to look at. */
+  cause?: AttentionSentence;
+  onOpenFeature?(id: string): void;
+}
+
 /** "A", "A and B", "A, B and 3 more". */
 export const listed = (names: readonly string[]): string =>
   names.length < 3
@@ -69,7 +97,13 @@ export interface AssemblyMassProps {
   /** Parts without a material, and parts that could not be weighed: the total is without them. */
   noMaterial: readonly string[];
   unknown: readonly string[];
+  /** Parts with a feature that did not work: the total has them only as far as they were built. */
+  broken?: readonly string[];
 }
+
+/** "Lid has errors", "Lid and Base have errors"; null when none has. */
+const withErrors = ({ broken = [] }: AssemblyMassProps): string | null =>
+  broken.length === 0 ? null : `${listed(broken)} ${broken.length === 1 ? 'has' : 'have'} errors`;
 
 /** What the mass is without, in words; null when it is all there. */
 export function missingMass(m: AssemblyMassProps): string | null {
@@ -79,9 +113,13 @@ export function missingMass(m: AssemblyMassProps): string | null {
       : []),
     ...(m.unknown.length > 0 ? [`${listed(m.unknown)} could not be weighed`] : []),
   ];
-  if (parts.length === 0) return null;
   const none = m.total?.mass === undefined;
-  return `${none ? 'No mass' : 'Not in the mass'}: ${parts.join('; ')}.`;
+  const errors = withErrors(m);
+  const lines = [
+    ...(errors ? [`Incomplete: ${errors}.`] : []),
+    ...(parts.length > 0 ? [`${none ? 'No mass' : 'Not in the mass'}: ${parts.join('; ')}.`] : []),
+  ];
+  return lines.length > 0 ? lines.join(' ') : null;
 }
 
 /** One line under a name: "120 g", or "1.2 cm³, no material". */
@@ -90,6 +128,11 @@ export function massLine(m: AssemblyMassProps | undefined): string | null {
   const { mass, volume } = m.total;
   if (mass === undefined) return `${defaultMassFormat.volume(volume)}, no material`;
   const without = [...m.noMaterial, ...m.unknown];
-  const text = defaultMassFormat.mass(mass);
-  return without.length > 0 ? `${text}, without ${listed(without)}` : text;
+  const text = formatMass(mass);
+  const errors = withErrors(m);
+  return [
+    text,
+    ...(errors ? [`incomplete: ${errors}`] : []),
+    ...(without.length > 0 ? [`without ${listed(without)}`] : []),
+  ].join(', ');
 }

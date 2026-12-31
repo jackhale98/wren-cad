@@ -37,6 +37,49 @@ const covered = (page: Page, sel: string) =>
     sel,
   );
 
+test.describe('a desktop window at phone width', () => {
+  // No touch and a desktop browser: the full editor, in the room there is.
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test('shows the model first; both panels, their buttons and Export are in reach', async ({
+    page,
+  }) => {
+    await boot(page);
+    await app(page).load(standDoc());
+    await app(page).idle();
+    const close = page.getByRole('button', { name: 'Close welcome' });
+    if (await close.isVisible()) await close.click();
+    const toggle = (side: 'left' | 'right') => page.getByTestId(`${side}-toggle`);
+    for (const side of ['left', 'right'] as const) {
+      await expect(toggle(side)).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.getByTestId(`${side}-panel`)).toHaveCSS('opacity', '0');
+    }
+    expect((await box(page, '[data-testid="viewport-slot"]')).width).toBeGreaterThan(360);
+    const bar = '[data-testid="top-bar"]';
+    expect(await covered(page, bar)).toEqual([]);
+
+    // One panel at a time, over the view; the button that opened it closes it.
+    await toggle('left').click();
+    await expect(page.getByTestId('assembly-tree').or(page.getByTestId('part-bar'))).toBeVisible();
+    await expect(page.getByTestId('left-panel')).toHaveCSS('opacity', '1');
+    expect(await covered(page, bar)).toEqual([]);
+    await toggle('right').click();
+    await expect(toggle('left')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('right-panel')).toHaveCSS('opacity', '1');
+    expect((await box(page, '[data-testid="inspector-slot"]')).x).toBeGreaterThanOrEqual(0);
+    await toggle('right').click();
+    await expect(page.getByTestId('right-panel')).toHaveCSS('opacity', '0');
+
+    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    const form = page.getByRole('dialog', { name: /Export/ });
+    await expect(form).toBeVisible();
+    await expect(form).not.toContainText('Loading');
+    const f = await form.boundingBox();
+    expect(f?.x).toBeGreaterThanOrEqual(0);
+    expect((f?.x ?? 0) + (f?.width ?? 999)).toBeLessThanOrEqual(390);
+  });
+});
+
 test.describe('1280 px with both panels open', () => {
   test.use({ viewport: { width: 1280, height: 720 } });
 

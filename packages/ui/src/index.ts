@@ -200,6 +200,7 @@ export {
   type FormatValue,
   fmtNumber,
   formatDensity,
+  formatMass,
   isPlainLiteral,
   nudgeExpression,
   prettyUnits,
@@ -313,6 +314,7 @@ export {
   type Orderable,
   sortCandidates,
 } from './logic/chooser';
+export { canDockBoth } from './logic/dock';
 export type { KeypadKey } from './logic/keypad';
 export { applyKeypadKey, type EditResult } from './logic/keypad';
 export {

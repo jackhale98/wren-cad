@@ -261,9 +261,9 @@ describe('PartInspector / MaterialPicker', () => {
     const mass = screen.getByTestId('mass-readout');
     expect(mass.querySelector('[data-prop="mass"]')).toHaveTextContent('84.3 g');
     expect(mass.querySelector('[data-prop="area"]')).toHaveTextContent('84.205 cm²');
-    expect(mass.querySelector('[data-prop="com"]')).toHaveTextContent(
-      'X 30.125 mm Y 20 mm Z 6.5 mm',
-    );
+    const centre = mass.querySelector('[data-prop="com"]');
+    expect(centre).toHaveTextContent('X 30.125 mmY 20 mmZ 6.5 mm');
+    expect(centre?.children).toHaveLength(3); // a line each, so none is cut off
     expect(screen.getByText('Aluminium 6061-T6')).toBeInTheDocument();
     expect(screen.queryByText('Assign a material to see mass.')).toBeNull();
   });

@@ -66,6 +66,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       wb.advancePicking();
       return;
     }
+    // Enter keeps the mate that was just made, or makes the copies; on a button it presses that.
+    if (e.key === 'Enter' && !typing && !activatesOnSpace(e.target) && assembly?.confirm()) {
+      e.preventDefault();
+      return;
+    }
     // Everything is picked: Enter is Done for the feature being made.
     if (
       e.key === 'Enter' &&
@@ -113,6 +118,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       e.preventDefault();
       void wb.openFromDisk();
       return;
+    case 'assembly:duplicate':
+      if (typing) return;
+      e.preventDefault(); // the browser would bookmark the page
+      assembly?.duplicate(assembly.view.get().selected);
+      return;
     case 'palette':
       return; // the shell's command palette handles its own key
   }
@@ -144,6 +154,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
         wb.patchUi({ radial: { x: p.x, y: p.y, source: 'keyboard', holdCode: e.code } });
       }
       return;
+  }
+  if (cmd.id === 'view:fit') {
+    e.preventDefault();
+    wb.viewport?.fitAll(true);
+    return;
   }
   if (cmd.id === 'view:normal') {
     e.preventDefault();

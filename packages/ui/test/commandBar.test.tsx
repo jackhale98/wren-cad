@@ -34,6 +34,19 @@ describe('CommandBar (grouped)', () => {
     for (const id of direct) expect(bar().querySelector(`[data-tool="${id}"]`)).not.toBeNull();
   });
 
+  it('has tooltips, but none over what the tool in use asks for', async () => {
+    const { rerender } = renderUI(<CommandBar toolSet="assembly" enabledTools={['revolute']} />);
+    const motion = () => screen.getByRole('button', { name: /Motion tools/ });
+    motion().focus();
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Motion tools');
+    rerender(<CommandBar toolSet="assembly" enabledTools={['revolute']} activeTool="revolute" />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    motion().blur();
+    motion().focus();
+    await userEvent.hover(motion());
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
   it('an open assembly has its own tools; the mates that leave a motion share a flyout', async () => {
     const onTool = vi.fn();
     renderUI(
