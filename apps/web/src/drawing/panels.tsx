@@ -87,6 +87,7 @@ import {
   diameterFormOf,
   directionChoice,
   fromNormalOf,
+  ownAnnotations,
   setAngleFromNormal,
   setAngleSector,
   setDiameterForm,
@@ -169,7 +170,6 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
   const sv = b.build.views.get(view.id);
   const parent =
     'parentId' in view ? b.drawing.views.find((v) => v.id === view.parentId) : undefined;
-  const asme = b.drawing.standard.family === 'asme';
   const put = (next: DrawingView, label: string) => updateView(c, next, label);
   const configs = [
     { id: null as Id | null, name: 'Default' },
@@ -419,10 +419,12 @@ export function AnnotationPanelBody({
   size: Touch;
 }) {
   const sel = c.ui.get().selected;
+  // From the document, not from the last build: an edit made while the sheet is still being built
+  // starts from the one before it, instead of writing the old values back.
   const placement =
-    sel?.kind === 'placement' ? b.drawing.placements.find((p) => p.id === sel.id) : undefined;
+    sel?.kind === 'placement' ? c.drawing()?.placements.find((p) => p.id === sel.id) : undefined;
   if (!placement) return null;
-  const a: Annotation | undefined = annotationsOf(b).find((x) => x.id === placement.annotationId);
+  const a = ownAnnotations(c).find((x) => x.id === placement.annotationId);
   if (!a) return null;
   const res = b.resolutionsIn(placement.viewId)?.get(a.id);
   const state = res?.state ?? 'needsAttention';

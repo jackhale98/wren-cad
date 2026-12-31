@@ -359,13 +359,14 @@ export async function addFrameOnSurface(c: DrawingController, pick: EdgePick): P
     characteristic: 'flatness',
     zone: { value: '0.1 mm' },
   };
-  return place(
-    c,
-    frame,
-    pick.viewId,
-    { kind: 'leader', attach: { kind: 'ref', index: 0, t: s.t }, text: r2(text) },
-    'Add tolerance frame',
-  );
+  // Straight out from the surface, unless something is there (another component).
+  const out: PlacementLayout = {
+    kind: 'leader',
+    attach: { kind: 'ref', index: 0, t: s.t },
+    text: r2(text),
+  };
+  const layout = await standClear(c, frame, pick.viewId, out);
+  return place(c, frame, pick.viewId, layout, 'Add tolerance frame');
 }
 
 /**

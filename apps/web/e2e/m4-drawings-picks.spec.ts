@@ -176,9 +176,11 @@ test.describe('circles: centre to centre, diameter, radius, linear across (M4.1)
     await expect
       .poll(async () => (await annotations(page)).find((x) => x.id === id)?.kind)
       .toBe('diameter');
-    expect(
-      (await drawing(page).placements()).find((p) => p.annotationId === id)?.layout,
-    ).toMatchObject({ kind: 'radial' });
+    await expect
+      .poll(
+        async () => (await drawing(page).placements()).find((p) => p.annotationId === id)?.layout,
+      )
+      .toMatchObject({ kind: 'radial' });
   });
 });
 

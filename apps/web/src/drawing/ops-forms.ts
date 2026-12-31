@@ -21,12 +21,22 @@ import { partToSheet, projectCircle, type SolvedView } from '@wren-cad/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { laneBeside, refAnchors, refOf, updateAnnotation, updatePlacement } from './ops-annot';
-import { annotationsOf, type Built } from './pipeline';
+import { type Built } from './pipeline';
 import { type EdgePick, sameOwner } from './state';
 
-const ownAnnotations = (c: DrawingController): readonly Annotation[] => {
-  const b = c.built();
-  return b ? annotationsOf(b) : [];
+/**
+ * The annotations of the drawing's part or assembly as they are now. Those of the build may be a
+ * moment older, and an edit made from them would write the old values back.
+ */
+export const ownAnnotations = (c: DrawingController): readonly Annotation[] => {
+  const of = c.built()?.owner;
+  if (!of) return [];
+  const { parts, assemblies } = c.wb.doc;
+  const owner =
+    'partId' in of
+      ? parts.find((p) => p.id === of.partId)
+      : assemblies.find((a) => a.id === of.assemblyId);
+  return owner?.annotations ?? [];
 };
 
 export type DiameterForm = 'diameter' | 'x' | 'y';

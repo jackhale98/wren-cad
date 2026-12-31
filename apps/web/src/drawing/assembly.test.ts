@@ -39,6 +39,7 @@ import {
   pickEdge,
   reattachPick,
   startReattach,
+  updateAnnotation,
 } from './ops-annot';
 import {
   addPartsList,
@@ -47,6 +48,7 @@ import {
   nudgeBalloon,
   setPartsListLevel,
 } from './ops-balloons';
+import { ownAnnotations } from './ops-forms';
 import { updateTable } from './ops-tables';
 import { setWhole } from './ops-views';
 import type { AssemblyBuilt } from './pipeline';
@@ -807,6 +809,18 @@ describe('dimensions between components (7)', () => {
       anchors: [{ a: [30, 0, 25] }, { a: [40, 0, 25] }],
     });
     expect(second).toBeDefined();
+  });
+
+  it('is edited from the document, also while the sheet is still being built', async () => {
+    await measure();
+    const id = own().id;
+    updateAnnotation(c, { ...own(), tolerance: { kind: 'basic' } } as Annotation, 'x');
+    expect(sheet().kind === 'assembly' && sheet().assembly.annotations?.[0]).not.toHaveProperty(
+      'tolerance',
+    );
+    expect(ownAnnotations(c).find((x) => x.id === id)).toMatchObject({
+      tolerance: { kind: 'basic' },
+    });
   });
 
   it('deleting it takes it off the drawing', async () => {

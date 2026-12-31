@@ -147,6 +147,7 @@ function fake(
       return true;
     },
     wb: {
+      doc: main.doc,
       regen: { get: () => undefined },
       part: undefined,
       modeling: {

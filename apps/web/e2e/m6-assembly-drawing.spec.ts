@@ -320,6 +320,15 @@ test('dimensions between components follow the assembly; a datum, a frame, a fin
   const sides = (await linesOf(page, front.id, PIN2)).filter(upright).map((e) => e.at[0]);
   const note = (await drawing(page).placements()).at(-1)?.leader?.at[0] ?? Number.NaN;
   expect(Math.min(...sides.map((x) => Math.abs(x - note)))).toBeLessThan(0.01);
+  // The frame of the plate's side is not across the pin beside it.
+  const placed = await drawing(page).placements();
+  const frame = placed[2]?.box;
+  if (!frame) throw new Error('no tolerance frame');
+  for (const e of (await linesOf(page, front.id, PIN2)).filter(upright)) {
+    const [low, high] = [e.a?.[1] ?? 0, e.b?.[1] ?? 0].sort((m, n) => m - n) as [number, number];
+    const across = frame.min[0] < e.at[0] && e.at[0] < frame.max[0];
+    expect(across && frame.min[1] < high && low < frame.max[1]).toBe(false);
+  }
   await shot(page, 'assembly-dimensions');
 
   // The pin moves: so does the dimension.
