@@ -266,6 +266,7 @@ export class Repeat {
       return g && connectorFrame(g)?.x;
     };
     const home = x(ref.name);
+    const { fingerprint: _of, ...there } = ref; // it describes the hole of the original
     const next = { instances: [...assembly.instances], mates: [...assembly.mates] };
     const instances: Instance[] = [];
     const mates: Mate[] = [];
@@ -277,8 +278,8 @@ export class Repeat {
         name: nextInstanceName(next, baseName(me.name)),
         placement: pose,
       };
-      const there = x(name);
-      const level = !!home && !!there && home.every((v, k) => Math.abs(v - (there[k] ?? 0)) < 1e-6);
+      const its = x(name);
+      const level = !!home && !!its && home.every((v, k) => Math.abs(v - (its[k] ?? 0)) < 1e-6);
       const made: Mate = {
         ...(reversed ? mirroredMate(mate, side, level) : mate),
         id: ulid(),
@@ -287,7 +288,7 @@ export class Repeat {
           ...mate[own],
           ref: { ...mate[own].ref, path: [copy.id, ...(mate[own].ref.path ?? []).slice(1)] },
         },
-        [side]: { ref: { ...ref, name } },
+        [side]: { ref: { ...there, name } },
       };
       next.instances.push(copy);
       next.mates.push(made);

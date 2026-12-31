@@ -1,4 +1,4 @@
-import type { Frame, Id, Mate, WrenDoc } from '@wren-cad/contracts';
+import type { Frame, Id, Mate, Vec3, WrenDoc } from '@wren-cad/contracts';
 import { newPart } from '@wren-cad/document';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { installBrowserGlobals } from '../app/testing/bench';
@@ -130,6 +130,17 @@ describe('repeat a component on the other holes', () => {
     expect(b.wb.ui.get().toast?.text).toBe(
       'There is no other free hole like the one Screw 2 is in',
     );
+  });
+
+  it('a copy does not take over the description of the hole of the original', async () => {
+    const { s, id } = await screwed(HOLES.slice(0, 2));
+    const [mate] = s.assembly?.mates ?? [];
+    if (!mate) throw new Error('no mate');
+    const ref = { ...mate.b.ref, fingerprint: { centroid: [0, 0, 10] as Vec3 } };
+    s.edit([{ kind: 'updateMate', assemblyId: s.id, mate: { ...mate, b: { ref } } }]);
+    s.repeater.start(id('Screw 1'));
+    s.repeater.place();
+    expect(s.assembly?.mates.map((m) => m.b.ref.fingerprint)).toEqual([ref.fingerprint, undefined]);
   });
 
   it('Esc leaves everything as it was', async () => {
