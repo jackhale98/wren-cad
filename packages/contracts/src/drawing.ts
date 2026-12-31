@@ -496,6 +496,13 @@ export interface Drawing {
    * `parts` = the parts in it are. One for the drawing, so that both show the same numbers.
    */
   partsList?: { level: 'top' | 'parts' };
+  /**
+   * Components that sections leave whole (ISO 128: shafts, bolts, keys, ribs are not cut
+   * lengthwise): paths as `Balloon.path`, for every section of the drawing. A path to a
+   * sub-assembly covers what is in it. A set, kept sorted; a component that is gone is dropped by
+   * the next edit and otherwise ignored. Only in drawings of assemblies; absent when empty.
+   */
+  uncut?: Id[][];
   markup?: Markup[];
 }
 
