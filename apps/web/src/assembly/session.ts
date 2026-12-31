@@ -56,7 +56,7 @@ import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import type { PartRecord } from '../doc/part-record';
 import { type Bounds, type FaceInfo, faceInfo, unionBounds } from '../model/faces';
-import { resolvePick, toleranceFor } from '../selection/pick';
+import { type ResolvedPick, resolvePick, toleranceFor } from '../selection/pick';
 import { Exploded, type PointerRay } from './explode';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
 import { type AssemblyWeight, weigh } from './mass';
@@ -570,7 +570,8 @@ export class AssemblySession {
       points: [f.origin, framePoint(f, to)],
       tone: 'accent',
     });
-    return [line([0, 0, size]), line([size / 2, 0, 0])];
+    const origin: Marker = { kind: 'point', points: [f.origin], tone: 'accent' };
+    return [origin, line([0, 0, size]), line([size / 2, 0, 0])];
   }
 
   // ------------------------------------------------------------------ picking
@@ -600,10 +601,20 @@ export class AssemblySession {
     return this.mate(tool.mateId)?.[tool.side === 'a' ? 'b' : 'a'] ?? null;
   }
 
+  /**
+   * What the pointer is on, for the hover and the click alike. While a side of a mate is picked,
+   * what the mate can use wins over what it cannot: an edge of the component that moves, say, where
+   * it lies against the edge it goes to.
+   */
+  resolve(hits: readonly PickHit[], pointerType: string): ResolvedPick {
+    const able = this.picksGeometry ? hits.filter((h) => this.connectorOf(h)) : [];
+    return resolvePick(able.length > 0 ? able : hits, { pointerType });
+  }
+
   tap(x: number, y: number, pointerType: string, additive: boolean): void {
     const { wb } = this;
     const kinds = wb.pickKinds();
-    const { best, ties } = resolvePick(wb.pickAt(x, y, pointerType, kinds), { pointerType });
+    const { best, ties } = this.resolve(wb.pickAt(x, y, pointerType, kinds), pointerType);
     // Several faces of one component are no question when a component is wanted.
     const usable = this.picksGeometry ? ties.filter((h) => this.connectorOf(h)) : ties.slice(0, 1);
     if (usable.length > 1 && !wb.ui.get().section.picking) {

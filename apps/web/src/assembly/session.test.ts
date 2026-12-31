@@ -127,6 +127,21 @@ describe('inserting', () => {
 });
 
 describe('fastening', () => {
+  it('what the mate can use wins over what it cannot, for the hover as for the click', async () => {
+    await three();
+    b.s.startTool('fasten');
+    b.s.choose(b.hit('Lid 1', 'bottom'), false);
+    // An edge of the lid itself is nearer to the pointer than the cube's.
+    const own = { ...b.edge('Lid 1'), distancePx: 0 };
+    const other = { ...b.edge('Cube 1'), distancePx: 3 };
+    expect(b.s.resolve([own, other], 'mouse').best).toBe(other);
+    // Nothing of use: what is there is taken, and the click says why not.
+    expect(b.s.resolve([own], 'mouse').best).toBe(own);
+    b.view.pick.mockReturnValueOnce([own, other]);
+    b.s.tap(0, 0, 'mouse', false);
+    expect(mates()[0]?.b.ref).toMatchObject({ kind: 'edge', path: [b.id('Cube 1')] });
+  });
+
   it('brings what was picked first to what was picked second', async () => {
     await three();
     fasten();

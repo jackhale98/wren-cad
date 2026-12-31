@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { app, boot, cameraStill, pressMod, tool, toolButton, toPage } from './helpers';
-import { assemblyPartsDoc, PIN, PLATE } from './support/assembly-parts';
+import { assemblyPartsDoc, INSTANCE, PIN, PLATE, standDoc } from './support/assembly-parts';
 
 /**
  * M6 6.3 acceptance, desktop: a plate and a pin become an assembly. Insert, drag, fasten the pin to
@@ -51,6 +51,18 @@ async function insertBoth(page: Page) {
   await app(page).idle();
   await panel.getByTestId('insert-done').click();
   await expect(panel).toBeHidden();
+  await cameraStill(page);
+}
+
+/** The assembly of `standDoc`, with the pin at the left of the plate: nothing is in front of the hole. */
+async function openStand(page: Page) {
+  const doc = standDoc();
+  for (const i of doc.assemblies[0]?.instances ?? [])
+    if (i.id === INSTANCE.pin) i.placement = { ...i.placement, origin: [-40, 20, 0] };
+  await start(page, doc);
+  await page.getByTestId('part-switcher').click();
+  await page.getByTestId('part-list').getByRole('button', { name: 'Stand', exact: true }).click();
+  await app(page).idle();
   await cameraStill(page);
 }
 
@@ -151,6 +163,42 @@ test('insert, drag, fasten: the pin sits in the hole, each step undone alone', a
   await undo.click();
   await expect.poll(() => at(page, 'Pin 1')).toEqual(before);
   expect((await assembly(page)).mates).toEqual([]);
+});
+
+test('a hole’s edge is taken by its centre all the way round, and a corner is still a corner', async ({
+  page,
+}) => {
+  await openStand(page);
+  const a = app(page);
+  const second = async () => (await assembly(page)).mates.at(-1)?.b.ref;
+  // The circle of the hole starts at +X, where the seam of its wall ends: nothing can be seen there.
+  for (const turn of [0, 0.02, 0.25, 0.5, 0.98]) {
+    await tool(page, 'fasten');
+    const pin = await onPin(page);
+    await page.mouse.click(pin.x, pin.y);
+    await expect(page.getByText(/^Pick where it goes/)).toBeVisible();
+    const [u, v] = [Math.cos(2 * Math.PI * turn), Math.sin(2 * Math.PI * turn)];
+    const rim = await toPage(page, [20 + 5 * u, 20 + 5 * v, 10]);
+    await page.mouse.move(rim.x, rim.y);
+    await page.mouse.click(rim.x, rim.y);
+    await expect(page.getByTestId('mate-inspector')).toBeVisible();
+    expect((await second())?.kind, `at ${turn} of a turn`).toBe('edge');
+    expect((await at(page, 'Pin 1'))?.slice(0, 2)).toEqual([20, 20]);
+    await page.keyboard.press('Escape');
+    await pressMod(page, 'z');
+    await expect.poll(async () => (await assembly(page)).mates.length).toBe(0);
+    await cameraStill(page);
+  }
+  // What can be seen can be picked: the front corner of the plate.
+  await tool(page, 'fasten');
+  const pin = await onPin(page);
+  await page.mouse.click(pin.x, pin.y);
+  const corner = await toPage(page, [0, 0, 10]);
+  await page.mouse.click(corner.x, corner.y);
+  await page.getByRole('option', { name: 'Vertex of Plate 1' }).click();
+  await expect(page.getByTestId('mate-inspector')).toBeVisible();
+  expect((await second())?.kind).toBe('vertex');
+  expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
 });
 
 test('a cylindrical mate: the pin slides and turns in the hole, by hand and by value', async ({

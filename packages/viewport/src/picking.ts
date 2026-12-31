@@ -16,6 +16,7 @@ import { handleAt } from './adornments';
 import { BVH_PREBUILD_QUIET_MS, REST_WORK_DEBOUNCE_MS } from './constants';
 import { isSeamEdge } from './geometry';
 import type { ArrowHandle } from './handles';
+import { hiddenVertices } from './hidden-vertices';
 import {
   deriveVertices,
   encodeId,
@@ -149,6 +150,7 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
     if (want('vertex')) {
       const v = vertexPositions(p.shape);
       for (let i = 0; i < v.length / 3; i++) {
+        if (isHiddenVertex(p.shape, i)) continue;
         addThin(p, 'vertex', i, closestOnPolyline(v, i, 1, local, x, y));
       }
     }
@@ -332,6 +334,12 @@ export function invalidatePickData(vp: ViewportImpl, e: BodyEntry): void {
 export function vertexPositions(e: PickShape): Float32Array {
   e.vertices ??= deriveVertices(e.buffers.edgePositions, e.buffers.edgeRanges, e.buffers.bbox);
   return e.vertices;
+}
+
+/** No line ends there and nothing has a corner: the seam point of a circle, for one. */
+export function isHiddenVertex(e: PickShape, i: number): boolean {
+  e.hiddenVertices ??= hiddenVertices(e.buffers);
+  return e.hiddenVertices.has(i);
 }
 
 export function bvhFor(vp: ViewportImpl, e: PickShape): MeshBVH {
