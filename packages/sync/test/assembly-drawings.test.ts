@@ -307,3 +307,83 @@ it('random concurrent edits: valid, symmetric, and no balloon lost without a wor
   }
   expect(conflicted).toBeGreaterThan(5);
 });
+
+describe('annotations and components left whole (7, 59)', () => {
+  const dim = (n: number) => ({
+    id: id(n),
+    kind: 'note' as const,
+    origin: { kind: 'model' as const },
+    refs: [{ name: 'F1:a', kind: 'face' as const, path: [I_PIN] }],
+    text: `Text ${n}`,
+  });
+  const put = (doc: WrenDoc, n: number, viewId = ISO) =>
+    apply(doc, {
+      kind: 'addAnnotation',
+      assemblyId: ASM,
+      annotation: dim(n),
+      place: {
+        drawingId,
+        placement: {
+          id: id(n + 100),
+          annotationId: id(n),
+          viewId,
+          layout: { kind: 'leader', attach: { kind: 'ref', index: 0 }, text: [10, 10] },
+        },
+      },
+    } as Command);
+  const ids = (doc: WrenDoc) =>
+    doc.assemblies.find((a) => a.id === ASM)?.annotations?.map((a) => a.id);
+  const uncut = (doc: WrenDoc, paths: string[][]) =>
+    apply(doc, { kind: 'updateDrawing', drawingId, changes: { uncut: paths } });
+
+  it('keeps what both sides add', () => {
+    const b = base();
+    const r = merge(b, put(b, 560), put(b, 550));
+    expect(r.conflicts).toEqual([]);
+    expect(ids(r.doc)).toEqual([id(550), id(560)]);
+    expect(of(r.doc).placements).toHaveLength(2);
+    expect(problems(r.doc)).toEqual([]);
+  });
+
+  it('asks when one side deletes the annotation the other moves', () => {
+    const b = put(base(), 550);
+    const o = apply(b, { kind: 'removeAnnotation', assemblyId: ASM, annotationIds: [id(550)] });
+    const placement = of(b).placements[0] as Drawing['placements'][number];
+    const t = apply(b, {
+      kind: 'updatePlacements',
+      drawingId,
+      placements: [
+        {
+          ...placement,
+          layout: { kind: 'leader', attach: { kind: 'ref', index: 0 }, text: [50, 50] },
+        },
+      ],
+    } as Command);
+    const r = merge(b, o, t);
+    expect(r.conflicts).toHaveLength(1);
+    const c = r.conflicts[0] as StructuralMergeConflict;
+    expect(c.subject.label).toMatch(/Text 550/);
+    for (const take of ['ours', 'theirs'] as const) {
+      const doc = docMerger.resolve(r, [{ conflictId: c.id, take }]);
+      expect(of(doc).placements).toHaveLength(take === 'ours' ? 0 : 1);
+      expect(ids(doc)).toEqual(take === 'ours' ? undefined : [id(550)]);
+      expect(problems(doc)).toEqual([]);
+    }
+  });
+
+  it('names an annotation in a comparison', () => {
+    const b = base();
+    expect(summaries(b, put(b, 550)).join('; ')).toMatch(
+      /Placed Note “Text 550”.*; Added Note “Text 550” to /,
+    );
+  });
+
+  it('merges the components left whole as a set', () => {
+    const b = uncut(base(), [[I_BRACKET]]);
+    const r = merge(b, uncut(b, [[I_BRACKET], [I_PIN]]), uncut(b, [[I_PIN2]]));
+    expect(r.conflicts).toEqual([]);
+    expect(of(r.doc).uncut).toEqual([[I_PIN], [I_PIN2]].sort());
+    expect(of(merge(b, uncut(b, []), uncut(b, [])).doc).uncut).toBeUndefined();
+    expect(summaries(base(), b).join()).toMatch(/components left whole in sections/);
+  });
+});

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Drawings of assemblies in the document (M6 6.6, ADR-118). */
-import type { Balloon, Command, Drawing, DrawingView, WrenDoc } from '@wren-cad/contracts';
+import type {
+  Annotation,
+  Balloon,
+  Command,
+  Drawing,
+  DrawingView,
+  WrenDoc,
+} from '@wren-cad/contracts';
 import { describe, expect, it } from 'vitest';
 import { createDocumentStore, validateDoc } from '../src';
 import {
@@ -302,5 +309,125 @@ describe('the exploded view of a view', () => {
     expect(of(after).views).toMatchObject([
       { id: DRAWN.iso, kind: 'base', explodedViewId: ASM.view },
     ]);
+  });
+});
+
+describe('annotations of an assembly (7)', () => {
+  const owner = { assemblyId: ASM.asm };
+  const a = (n: number, path: string[] | null = [ASM.block]): Annotation => ({
+    id: id(n),
+    kind: 'note',
+    origin: { kind: 'model' },
+    refs: [{ name: 'F1:a', kind: 'face', ...(path ? { path } : {}) }],
+    text: 'N',
+  });
+  const place = (n: number) => ({
+    drawingId,
+    placement: {
+      id: id(n + 1000),
+      annotationId: id(n),
+      viewId: DRAWN.front,
+      layout: {
+        kind: 'leader' as const,
+        attach: { kind: 'ref' as const, index: 0 },
+        text: [10, 20] as [number, number],
+      },
+    },
+  });
+  const asm = (doc: WrenDoc) => req(doc.assemblies.find((x) => x.id === ASM.asm));
+
+  it('adds one with its placement, edits, and removes both', () => {
+    const { doc, labels } = run(
+      drawn(),
+      { kind: 'addAnnotation', ...owner, annotation: a(801), place: place(801) } as Command,
+      {
+        kind: 'updateAnnotation',
+        ...owner,
+        annotationId: id(801),
+        annotation: { ...a(801), text: 'M' },
+      } as Command,
+    );
+    expect(labels[0]).toBe('Add note');
+    expect(asm(doc).annotations?.find((x) => x.id === id(801))).toMatchObject({ text: 'M' });
+    expect(of(doc).placements.map((p) => p.annotationId)).toEqual([id(801)]);
+    const gone = run(doc, { kind: 'removeAnnotation', ...owner, annotationIds: [id(801)] });
+    expect(of(gone.doc).placements).toEqual([]);
+    expect(asm(gone.doc).annotations?.map((x) => x.id)).toEqual([ASM.note]);
+  });
+
+  it('leaves no empty set behind', () => {
+    const { doc } = run(drawn(), {
+      kind: 'removeAnnotation',
+      ...owner,
+      annotationIds: [ASM.note],
+    });
+    expect(asm(doc)).not.toHaveProperty('annotations');
+  });
+
+  it('wants the component in every reference, and the drawing to show the assembly', () => {
+    const doc = drawn();
+    const add = (annotation: Annotation, more = {}) =>
+      refusal(doc, { kind: 'addAnnotation', ...owner, annotation, ...more } as Command);
+    expect(add(a(801, null))).toBe('A reference in an assembly has to name its component');
+    const origin = a(801, null);
+    origin.refs = [{ name: 'origin:XY', kind: 'plane' as never }];
+    expect(add(origin)).not.toMatch(/component/);
+    expect(
+      refusal(doc, { kind: 'addAnnotation', partId: id(3), annotation: a(801) } as Command),
+    ).toMatch(/cannot refer to a component/);
+    const other = { ...place(801), drawingId: req(doc.drawings[0]).id };
+    expect(add(a(801), { place: other })).toMatch(/shows a different assembly/);
+    expect(
+      refusal(doc, { kind: 'removeAnnotation', assemblyId: 'ghost', annotationIds: [] }),
+    ).toMatch(/Assembly ‘ghost’/);
+  });
+
+  it('drops the placement of an annotation that is missing', () => {
+    const doc = drawn((d) => {
+      d.placements = [place(899).placement];
+    });
+    const { doc: clean, notes } = normalizeDrawings(doc);
+    expect(of(clean).placements).toEqual([]);
+    expect(notes.map((n) => n.kind)).toEqual(['placementDropped']);
+  });
+});
+
+describe('components that are not sectioned (59)', () => {
+  const set = (uncut: string[][]): Command => ({
+    kind: 'updateDrawing',
+    drawingId,
+    changes: { uncut },
+  });
+
+  it('are a sorted set, absent when empty', () => {
+    const one = [ASM.pair, ASM.subA];
+    const { doc } = run(drawn(), set([one, [ASM.block], one]));
+    expect(of(doc).uncut).toEqual([[ASM.block], one]);
+    expect(of(run(doc, set([])).doc)).not.toHaveProperty('uncut');
+    const loose = drawn((d) => {
+      d.uncut = [one, [ASM.block], one];
+    });
+    expect(of(normalizeDrawings(loose).doc).uncut).toEqual([[ASM.block], one]);
+  });
+
+  it('drops a component that is gone with the next edit', () => {
+    const { doc } = run(
+      drawn(),
+      set([[ASM.block], [ASM.base]]),
+      { kind: 'removeInstances', assemblyId: ASM.asm, instanceIds: [ASM.block] },
+      { kind: 'updateDrawing', drawingId, changes: { name: 'B' } },
+    );
+    expect(of(doc).uncut).toEqual([[ASM.base]]);
+  });
+
+  it('checks its structure', () => {
+    const bad = (uncut: unknown) =>
+      drawingProblems(Object.assign(sampleAssemblyDrawing(), { uncut })).join('; ');
+    expect(bad([])).toMatch(/absent when it is empty/);
+    expect(bad([[]])).toMatch(/at least one component/);
+    expect(bad([['']])).toMatch(/uncut\[0\]\[0\]/);
+    expect(
+      drawingProblems(Object.assign(sampleDrawing(), { uncut: [[ASM.block]] })).join('; '),
+    ).toMatch(/only in a drawing of an assembly/);
   });
 });

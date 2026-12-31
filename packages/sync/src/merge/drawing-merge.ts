@@ -41,8 +41,10 @@ import type {
 import {
   annotationLabel,
   annotationLabelIn,
+  ownerIn,
   placementLabel,
   sheetLabel,
+  subjectId,
   subjectPartId,
   viewLabel,
 } from './drawing-labels';
@@ -186,16 +188,18 @@ export function dependentPlan(sides: DrawingSides): DependentPlan {
     };
 
     // Annotations and their placements.
-    for (const pb of base.parts) {
-      const pd = partIn(D, pb.id);
-      const pk = partIn(K, pb.id);
+    for (const own of [...base.parts, ...base.assemblies]) {
+      const pd = ownerIn(D, own.id);
+      const pk = ownerIn(K, own.id);
       if (!pd || !pk) continue;
-      for (const a of pb.annotations ?? []) {
+      const pb = partIn(base, own.id);
+      const root = [pb ? 'parts' : 'assemblies', own.id];
+      for (const a of own.annotations ?? []) {
         const ka = findId(pk.annotations, a.id);
         if (!ka || hasId(pd.annotations, a.id)) continue;
         const closure: DependentItem[] = [];
         for (const dk of K.drawings) {
-          if (subjectPartId(dk) !== pb.id) continue;
+          if (subjectId(dk) !== own.id) continue;
           const db = drawingIn(base, dk.id);
           const dd = drawingIn(D, dk.id);
           if (db && !dd) continue; // D deleted the whole drawing: decided at the drawing
@@ -210,19 +214,19 @@ export function dependentPlan(sides: DrawingSides): DependentPlan {
         }
         // Its overrides in the configurations both sides still have.
         const overrides: DependentItem[] = [];
-        for (const ck of pk.configurations ?? []) {
+        for (const ck of partIn(K, pb?.id)?.configurations ?? []) {
           const group = ck.annotations?.[a.id];
-          const cd = findId(pd.configurations, ck.id);
+          const cd = findId(partIn(D, pb?.id)?.configurations, ck.id);
           if (group === undefined || !cd || cd.annotations?.[a.id] !== undefined) continue;
-          const cb = findId(pb.configurations, ck.id);
+          const cb = findId(pb?.configurations, ck.id);
           overrides.push({
-            segs: ['parts', pb.id, 'configurations', ck.id, 'annotations', a.id],
+            segs: [...root, 'configurations', ck.id, 'annotations', a.id],
             value: group,
             change: changeOf(cb?.annotations?.[a.id], group),
             quiet: true,
           });
         }
-        const owner = ['parts', pb.id, 'annotations', a.id];
+        const owner = [...root, 'annotations', a.id];
         if (!add(owner, a, ka, [...closure, ...overrides])) {
           quiet.push(...overrides.map((x) => x.segs));
         }
@@ -435,9 +439,9 @@ export function drawingMergeNotes(
   for (const drawing of doc.drawings) {
     const did = drawing.id;
     const pid = subjectPartId(drawing);
-    const part = partIn(doc, pid);
+    const shown = ownerIn(doc, subjectId(drawing));
     const live = {
-      annotations: new Set((part?.annotations ?? []).map((a) => a.id)),
+      annotations: new Set((shown?.annotations ?? []).map((a) => a.id)),
       views: new Set(drawing.views.map((v) => v.id)),
       placements: new Set(drawing.placements.map((p) => p.id)),
       marks: new Set(drawing.centerMarks.map((m) => m.id)),
@@ -474,7 +478,7 @@ export function drawingMergeNotes(
     const placements = sideItems<AnnotationPlacement>(sides, did, 'placements');
     for (const [id, p] of [...placements].sort(([a], [b]) => (a < b ? -1 : 1))) {
       if (live.placements.has(id)) continue;
-      if (part && !live.annotations.has(p.annotationId)) {
+      if (shown && !live.annotations.has(p.annotationId)) {
         byAnnotation.set(p.annotationId, [...(byAnnotation.get(p.annotationId) ?? []), p]);
       } else if (!live.views.has(p.viewId)) {
         loss(p.viewId).placements.push(p);
@@ -510,7 +514,7 @@ export function drawingMergeNotes(
     const where = doc.drawings.length > 1 ? ` in ${drawing.name}` : '';
 
     for (const [aid, list] of [...byAnnotation].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const label = annotationLabelIn(docs.slice(1), pid, aid, 'an annotation');
+      const label = annotationLabelIn(docs.slice(1), shown?.id, aid, 'an annotation');
       const views = [
         ...new Set(list.map((p) => viewName(docs, did, p.viewId) ?? 'a removed view')),
       ];

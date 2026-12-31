@@ -386,6 +386,8 @@ class MergeRun {
     if (isFolderMembersPath(segs) && ids(b) && ids(o) && ids(t)) {
       return mergeMembers(b as Id[] | undefined, o as Id[] | undefined, t as Id[] | undefined);
     }
+    if (segs.length === 3 && segs[0] === 'drawings' && segs[2] === 'uncut')
+      return mergePaths(b as Id[][] | undefined, o as Id[][] | undefined, t as Id[][] | undefined);
     if (segs.length === 2 && segs[0] === 'meta') {
       const special = this.meta(segs[1] as string, o, t);
       if (special !== undefined) return special;
@@ -881,11 +883,25 @@ function resolveByPath(
   return normalizeAssemblies(normalizeDrawings(doc as unknown as WrenDoc).doc);
 }
 
-/** Part annotations are a set kept sorted by id (ADR-090 decision 1). */
+/** Annotations are a set kept sorted by id (ADR-090 decision 1). */
 function sortAnnotations(doc: WrenDoc): void {
-  for (const part of doc.parts) {
+  for (const part of [...doc.parts, ...doc.assemblies]) {
     if (Array.isArray(part.annotations)) part.annotations = sortById(part.annotations);
   }
+}
+
+/** Component paths (`Drawing.uncut`) as a set: what either side added or took away. */
+function mergePaths(b: Id[][] = [], o: Id[][] = [], t: Id[][] = []): Id[][] | undefined {
+  const key = (p: Id[]) => p.join('\u0000');
+  const [bk, ok, tk] = [b, o, t].map((l) => new Set(l.map(key))) as [
+    Set<string>,
+    Set<string>,
+    Set<string>,
+  ];
+  const all = new Map([...b, ...o, ...t].map((p) => [key(p), p]));
+  const kept = [...all].filter(([k]) => (bk.has(k) ? ok.has(k) && tk.has(k) : true));
+  if (kept.length === 0) return undefined;
+  return kept.sort(([x], [y]) => (x < y ? -1 : 1)).map(([, p]) => p);
 }
 
 /** The value at an id path in one side. */

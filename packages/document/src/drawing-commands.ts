@@ -25,8 +25,9 @@ import type {
   ViewDisplay,
   WrenDoc,
 } from '@wren-cad/contracts';
-import { annotationRemovalOps } from './annotation-commands';
+import { annotationRemovalOps, ownerOf, pathProblem } from './annotation-commands';
 import { annotationProblems, describeAnnotation } from './annotations';
+import { resolveInstancePath } from './assemblies';
 import { Checker } from './check';
 import {
   type Compiled,
@@ -64,6 +65,7 @@ import {
   roundPlacement,
   roundTable,
   roundView,
+  sortedPaths,
   TEMPLATE_IDS,
   TITLE_BLOCK_SLOTS,
 } from './drawings';
@@ -216,7 +218,7 @@ function compileAddDrawing(doc: WrenDoc, cmd: Cmd<'addDrawing'>, used: Set<strin
     return err(`Cannot insert a drawing at position ${index} (there are ${n})`);
   }
   const notes: DrawingNote[] = [];
-  const clean = normalizeDrawing(drawing, subjectPart(doc, drawing), notes);
+  const clean = normalizeDrawing(drawing, subjectOf(doc, drawing.subject), notes);
   if (notes.length > 0) return err(`Invalid drawing: ${(notes[0] as DrawingNote).message}`);
   return {
     ok: true,
@@ -224,6 +226,9 @@ function compileAddDrawing(doc: WrenDoc, cmd: Cmd<'addDrawing'>, used: Set<strin
     ops: [{ op: 'add', path: index === n ? '/drawings/-' : `/drawings/${index}`, value: clean }],
   };
 }
+
+const liveUncut = (doc: WrenDoc, assemblyId: Id, paths: readonly Id[][] | undefined): Id[][] =>
+  sortedPaths(paths ?? []).filter((p) => resolveInstancePath(doc, assemblyId, p).ok);
 
 function compileUpdateDrawing(ctx: Ctx, cmd: Cmd<'updateDrawing'>): Compiled {
   const { doc, d } = ctx;
@@ -248,6 +253,8 @@ function compileUpdateDrawing(ctx: Ctx, cmd: Cmd<'updateDrawing'>): Compiled {
   if (ch.projection !== undefined) next.projection = ch.projection;
   if (ch.style !== undefined) next.style = ch.style;
   if (ch.partsList !== undefined) next.partsList = ch.partsList;
+  if (ch.uncut?.length === 0) delete next.uncut;
+  else if (ch.uncut !== undefined) next.uncut = ch.uncut;
   const c = new Checker();
   checkDrawing(c, next, 'drawing');
   const bad = firstProblem(c, 'Invalid drawing');
@@ -257,6 +264,11 @@ function compileUpdateDrawing(ctx: Ctx, cmd: Cmd<'updateDrawing'>): Compiled {
       return err(`Configuration ‘${next.configurationId}’ was not found`);
     }
   }
+  // Components that are gone are dropped here, with the first edit after they went.
+  const uncut =
+    next.subject.kind === 'assembly' ? liveUncut(doc, next.subject.assemblyId, next.uncut) : [];
+  if (uncut.length > 0) next.uncut = uncut;
+  else delete next.uncut;
   return {
     ok: true,
     label: `Edit drawing ${d.name}`,
@@ -272,9 +284,14 @@ function compileRemoveDrawing(ctx: Ctx, cmd: Cmd<'removeDrawing'>): Compiled {
     for (const other of doc.drawings) {
       if (other.id !== d.id) for (const p of other.placements) placedElsewhere.add(p.annotationId);
     }
-    doc.parts.forEach((part, pi) => {
+    const owners = [
+      ...doc.parts.map((p) => ownerOf(doc, { partId: p.id })),
+      ...doc.assemblies.map((a) => ownerOf(doc, { assemblyId: a.id })),
+    ];
+    for (const owner of owners) {
+      if (!owner) continue;
       const own = new Set(
-        (part.annotations ?? [])
+        (owner.item.annotations ?? [])
           .filter(
             (a) =>
               a.origin.kind === 'drawing' &&
@@ -283,8 +300,8 @@ function compileRemoveDrawing(ctx: Ctx, cmd: Cmd<'removeDrawing'>): Compiled {
           )
           .map((a) => a.id),
       );
-      if (own.size > 0) ops.push(...annotationRemovalOps(doc, pi, own, d.id));
-    });
+      if (own.size > 0) ops.push(...annotationRemovalOps(doc, owner, own, d.id));
+    }
   }
   ops.push({ op: 'remove', path: `/drawings/${di}` });
   return { ok: true, label: `Delete drawing ${d.name}`, ops };
@@ -671,7 +688,6 @@ function compilePlacements(
   cmd: Cmd<'placeAnnotations' | 'updatePlacements' | 'removePlacements'>,
 ): Compiled {
   const { doc, d, base, used } = ctx;
-  const part = subjectPart(doc, d);
   const ops: JsonPatchOp[] = [];
   if (cmd.kind === 'removePlacements') {
     const ids = new Set(cmd.placementIds);
@@ -690,9 +706,12 @@ function compilePlacements(
       ops,
     };
   }
-  if (d.subject.kind === 'assembly') return err('A drawing of an assembly has no part annotations');
-  if (!part) return err(`The drawing’s part ‘${d.subject.partId}’ was not found`);
-  const pi = partIndex(doc, part.id);
+  const owner = ownerOf(
+    doc,
+    d.subject.kind === 'part' ? { partId: d.subject.partId } : { assemblyId: d.subject.assemblyId },
+  );
+  if (!owner) return err(`What the drawing shows was not found`);
+  const own = owner.item.annotations;
   const viewOk = (id: Id): boolean => d.views.some((v) => v.id === id);
   if (cmd.kind === 'updatePlacements') {
     if (!Array.isArray(cmd.placements) || cmd.placements.length === 0)
@@ -707,7 +726,7 @@ function compilePlacements(
       const bad = firstProblem(c, 'Invalid placement');
       if (bad) return bad;
       if (!viewOk(p.viewId)) return err(`View ‘${p.viewId}’ was not found`);
-      if (!part.annotations?.some((a) => a.id === p.annotationId)) {
+      if (!own?.some((a) => a.id === p.annotationId)) {
         return err(`Annotation ‘${p.annotationId}’ was not found`);
       }
       next.set(p.id, p);
@@ -733,7 +752,7 @@ function compilePlacements(
   // placeAnnotations
   if (!Array.isArray(cmd.items) || cmd.items.length === 0) return err('Nothing to place');
   const c = newIdChecker(new Set(used));
-  const annotations = new SortedSet(`/parts/${pi}/annotations`, part.annotations, ops, true);
+  const annotations = new SortedSet(`${owner.base}/annotations`, own, ops, true);
   const placements = new SortedSet(`${base}/placements`, d.placements, ops, false);
   const placed = new Set(d.placements.map((p) => p.annotationId));
   const inView = new Set(d.placements.map((p) => `${p.viewId}\u0000${p.annotationId}`));
@@ -746,6 +765,8 @@ function compilePlacements(
       const a = structuredClone(item.annotation);
       const bad = annotationProblems(a);
       if (bad.length > 0) return err(`Invalid annotation: ${bad[0]}`);
+      const astray = pathProblem(owner, a);
+      if (astray) return err(astray);
       c.id(a.id, 'annotation.id');
       annotations.add(a);
       created++;

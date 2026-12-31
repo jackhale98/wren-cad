@@ -317,6 +317,7 @@ const DRAWING_FIELD: Record<string, string> = {
   centerMarks: 'centre marks',
   explodedViewId: 'exploded view',
   partsList: 'parts list',
+  uncut: 'components left whole in sections',
   centerLines: 'centre lines',
   tangentEdges: 'tangent edges',
   lineGroup: 'line group',

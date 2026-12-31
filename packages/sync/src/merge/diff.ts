@@ -15,6 +15,7 @@
  */
 
 import type {
+  Annotation,
   Assembly,
   DiffChange,
   DiffSubject,
@@ -35,6 +36,7 @@ import { isDimension } from '@wren-cad/contracts';
 import { Namer } from '@wren-cad/sketch';
 import { configurationChanges } from './configuration-diff';
 import { annotationChanges, drawingChanges } from './drawing-diff';
+import { annotationLabel } from './drawing-labels';
 import { visibilityOf } from './folders';
 import { featureDims, formatValue, listText, plural, type Units } from './format';
 import {
@@ -746,7 +748,10 @@ class DiffRun {
     const [bl, al] = [(before[coll] ?? []) as Item[], (after[coll] ?? []) as Item[]];
     const [bm, am] = [byId(bl), byId(al)];
     const noun = assemblyItemNoun(coll) ?? coll;
-    const label = (x: Item) => x.name ?? noun;
+    const label = (x: Item) =>
+      coll === 'annotations'
+        ? annotationLabel(x as unknown as Annotation, undefined, this.after)
+        : (x.name ?? noun);
     for (const x of al) {
       const old = bm.get(x.id) as Item | undefined;
       const at = [...segs, x.id];

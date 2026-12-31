@@ -198,6 +198,8 @@ export interface DrawingChanges {
   projection?: Projection;
   style?: DrawingStyle;
   partsList?: { level: 'top' | 'parts' };
+  /** Whole replacement, as `Drawing.uncut`; empty = every component is cut. */
+  uncut?: Id[][];
 }
 
 /**
