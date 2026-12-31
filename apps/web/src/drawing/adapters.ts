@@ -94,7 +94,7 @@ export function annotationTitle(a: Annotation | undefined): string {
 
 /** What a dimension without a direction can measure along. */
 function directionsFor(b: Built, e: AttentionEntry): AttentionRow['choices'] {
-  if (b.kind !== 'part' || e.subject.kind !== 'annotation') return undefined;
+  if (e.subject.kind !== 'annotation') return undefined;
   const { annotationId, placementId } = e.subject;
   const a = annotationsOf(b).find((x) => x.id === annotationId);
   const pl = b.drawing.placements.find((p) => p.id === placementId);
@@ -103,11 +103,10 @@ function directionsFor(b: Built, e: AttentionEntry): AttentionRow['choices'] {
 
 /** The build with what every annotation last said, from the build before it. */
 export function withLastValues(b: Built, before: Built | null): Built {
-  if (b.kind !== 'part') return b;
-  const same = before?.kind === 'part' && before.drawing.id === b.drawing.id;
+  const same = before?.drawing.id === b.drawing.id;
   const last = new Map(same ? before.lastValues : []);
   for (const a of annotationsOf(b)) {
-    const now = valueText(a, b.main.resolutions.get(a.id));
+    const now = valueText(a, b.resolutionsIn()?.get(a.id));
     if (now) last.set(a.id, now);
   }
   return { ...b, lastValues: last };
@@ -115,7 +114,9 @@ export function withLastValues(b: Built, before: Built | null): Built {
 
 /** `Fillet 1 in Pillow block failed`: why what an annotation refers to is not there. */
 function causeText(b: Built, e: AttentionEntry): string | undefined {
-  if (b.kind !== 'part' || !e.unresolved?.length) return undefined;
+  if (!e.unresolved?.length) return undefined;
+  if (b.kind === 'assembly')
+    return e.subject.kind === 'annotation' ? b.causes.get(e.subject.annotationId) : undefined;
   const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
   const nameOf = (id: Id) => part.features.find((f) => f.id === id)?.name;
   const states = b.main.result.features;
@@ -148,11 +149,12 @@ function entryText(e: AttentionEntry, a: Annotation | undefined): string {
 }
 
 /** The value of an annotation that has none now: what it said last, or what drives it. */
-function lastValue(b: PartBuilt, a: Annotation): string | undefined {
-  if (valueText(a, b.main.resolutions.get(a.id))) return undefined;
+function lastValue(b: Built, a: Annotation): string | undefined {
+  if (valueText(a, b.resolutionsIn()?.get(a.id))) return undefined;
   const seen = b.lastValues?.get(a.id);
   if (seen) return seen;
-  const expr = sourceExpr(b.part, a);
+  const part = b.modelAt(a.refs[0]?.path)?.part;
+  const expr = part && sourceExpr(part, a);
   const value = expr && b.evaluateAnnotation(expr, a.kind === 'angle' ? 'angle' : 'length');
   return typeof value === 'number'
     ? valueText(a, { annotationId: a.id, state: 'ok', value: Math.abs(value) })
@@ -185,7 +187,7 @@ export function attentionRows(b: Built): AttentionRow[] {
       if (choices) have.choices = choices;
       continue;
     }
-    const was = b.kind === 'part' && a ? lastValue(b, a) : undefined;
+    const was = a ? lastValue(b, a) : undefined;
     const v =
       e.subject.kind === 'view'
         ? b.drawing.views.find((x) => x.id === (e.subject as { viewId: Id }).viewId)

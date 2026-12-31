@@ -4,11 +4,14 @@
  */
 
 import type {
+  Annotation,
   Drawing,
   DrawingPartsList,
   DrawingTable,
   DrawingView,
   Expr,
+  GpsStandard,
+  HoleCalloutAnnotation,
   Id,
   PartsListColumn,
   Sheet,
@@ -20,6 +23,7 @@ import {
   type PartsListRow,
   partsList,
   partsListRowOf,
+  resolveConfiguration,
   resolveInstancePath,
 } from '@wren-cad/document';
 import {
@@ -31,9 +35,16 @@ import {
   viewConfiguration,
 } from '@wren-cad/drawing';
 import { drawingDocument } from '../doc/drawing-support';
+import { AnnotationResolver, askOf, type Resolved } from './assembly-annotations';
 import type { AssemblyData, AssemblySource } from './assembly-source';
 import type { DrawingKernel } from './kernel';
-import { evalWith, type PipelineResult, projectViews, propertiesTable } from './pipeline';
+import {
+  evalWith,
+  holeCalloutData,
+  type PipelineResult,
+  projectViews,
+  propertiesTable,
+} from './pipeline';
 
 export { AssemblySource } from './assembly-source';
 
@@ -127,6 +138,16 @@ function attentionOf(drawing: Drawing, data: AssemblyData): AttentionEntry[] {
   return out;
 }
 
+/** Whether a placed frame or datum needs this one: its datum, or the dimension it applies to. */
+const isBound = (a: Annotation, placed: ReadonlySet<Id>, all: readonly Annotation[]): boolean =>
+  all.some(
+    (x) =>
+      placed.has(x.id) &&
+      (('appliesTo' in x && x.appliesTo === a.id) ||
+        (x.kind === 'geometricTolerance' &&
+          (x.datums ?? []).some((c) => c.datums.some((d) => 'datum' in d && d.datum === a.id)))),
+  );
+
 export async function runAssemblyPipeline(
   doc: WrenDoc,
   drawing: Drawing,
@@ -141,7 +162,11 @@ export async function runAssemblyPipeline(
   if (!exists(mainId))
     return { kind: 'missing', message: 'The configuration this drawing shows no longer exists' };
   const wanted = new Set([mainId, ...drawing.views.map((v) => viewConfiguration(drawing, v))]);
-  const lookup = await source.get(doc, assemblyId, [...wanted].filter(exists));
+  const placed = new Set(drawing.placements.map((p) => p.annotationId));
+  const annotations = doc.assemblies.find((a) => a.id === assemblyId)?.annotations ?? [];
+  const configurations = [...wanted].filter(exists);
+  const asked = annotations.filter((a) => placed.has(a.id) || isBound(a, placed, annotations));
+  const lookup = await source.get(doc, assemblyId, configurations, asked);
   if (!lookup.ok) {
     if (lookup.reason === 'pending') return { kind: 'pending' };
     return { kind: lookup.reason, message: lookup.message ?? 'The drawing could not be built' };
@@ -176,6 +201,8 @@ export async function runAssemblyPipeline(
     },
     kernel,
     quality,
+    // One that is gone meanwhile is left out: the next edit of the drawing drops it.
+    (drawing.uncut ?? []).filter((p) => resolveInstancePath(doc, assemblyId, p).ok),
   );
   for (const s of solved) if (s.ok && isEmpty(s.view)) projections.set(s.view.id, NO_LINES);
 
@@ -211,18 +238,58 @@ export async function runAssemblyPipeline(
     if (t.kind === 'holeTable') return undefined;
     return propertiesTable(t, titleBlock(drawing.sheets[0] as Sheet, 1, 1), mass);
   };
+  const evaluateAnnotation = (e: Expr, kind: 'length' | 'angle') => ev(e, kind);
+  const resolvers = new Map<string, Resolved>();
+  /** Per configuration and exploded view: those have the components in other places. */
+  const resolvedFor = (c: Id | null, exploded?: Id): Resolved => {
+    const key = `${c ?? ''}|${exploded ?? ''}`;
+    let r = resolvers.get(key);
+    if (!r) {
+      const offsets = data.pose(c, exploded)?.offsets ?? new Map();
+      r = new AnnotationResolver(data, c, offsets, evaluateAnnotation).all(asked);
+      resolvers.set(key, r);
+    }
+    return r;
+  };
+  const resolvedIn = (v: DrawingView | undefined): Resolved =>
+    v
+      ? resolvedFor(viewConfiguration(drawing, v), explodedViewOf(drawing.views, v.id))
+      : resolvedFor(mainId);
+  const causes = new Map(drawing.views.flatMap((v) => [...resolvedIn(v).causes]));
+  const modelIn = (c: Id | null, path?: readonly Id[]) => {
+    const leaf = (c === mainId ? leaves : data.leaves(c)).find(
+      (l) => l.path.join('/') === path?.join('/'),
+    );
+    if (!leaf) return undefined;
+    const own = resolveConfiguration(doc, leaf.partId, leaf.configurationId).doc;
+    const part = own.parts.find((p) => p.id === leaf.partId);
+    return part && { doc: own, part, faceNames: () => data.partOf(leaf)?.shape?.faceNames ?? [] };
+  };
+  const hole = (c: Id | null, a: HoleCalloutAnnotation) => {
+    const model = modelIn(c, a.refs[0]?.path);
+    const n = resolvedFor(c).resolutions.get(a.id)?.instances?.length ?? 1;
+    return model && holeCalloutData(model.doc, a, n);
+  };
+  /** The numbers of a callout are of the part as the view's configuration has it. */
+  const modelOf = (c: Id | null) => ({
+    annotations,
+    bounds: whole,
+    evaluateAnnotation,
+    annotationIssues: (a: Annotation, standard: GpsStandard) =>
+      drawingDocument().annotationIssues(doc, assemblyId, a, standard),
+    features: { hole: (a: HoleCalloutAnnotation) => hole(c, a) },
+  });
   const build = buildDrawing({
     drawing,
-    annotations: [],
-    bounds: whole,
+    ...modelOf(mainId),
+    configuration: modelOf,
     boundsOf,
     configurationIds: new Set(known.map((c) => c.id)),
     evaluate,
-    evaluateAnnotation: () => undefined,
-    annotationIssues: () => [],
+    fitDeviations: drawingDocument().fitToleranceDeviations,
     projections,
     rounds: (v) => poseOf(v)?.rounds,
-    resolutions: () => undefined,
+    resolutions: (_c, v) => resolvedIn(v).resolutions,
     titleBlock,
     ...(doc.drawingDefaults?.fields ? { projectFields: doc.drawingDefaults.fields } : {}),
     tables: tableData,
@@ -251,6 +318,29 @@ export async function runAssemblyPipeline(
       boundsOf,
       evalLength: (e) => ev(e, 'length'),
       tableData,
+      evaluateAnnotation,
+      owner: { assemblyId },
+      causes,
+      resolutionsIn: (viewId) => resolvedIn(drawing.views.find((v) => v.id === viewId)).resolutions,
+      modelAt: (path) => modelIn(mainId, path),
+      anchorsIn: async (viewId, asks) => {
+        const known = await source.get(doc, assemblyId, configurations, [
+          ...asked,
+          ...asks.map(askOf),
+        ]);
+        if (!known.ok) return null;
+        const v = drawing.views.find((x) => x.id === viewId);
+        const c = v ? viewConfiguration(drawing, v) : mainId;
+        const offsets = (v && poseOf(v)?.offsets) ?? new Map();
+        const of = new AnnotationResolver(known.data, c, offsets, evaluateAnnotation);
+        return asks.map((ask) => of.anchor(ask));
+      },
+      apart: (viewId, paths) => {
+        const v = drawing.views.find((x) => x.id === viewId);
+        const offsets = v && poseOf(v)?.offsets;
+        const moves = paths.map((p) => (offsets?.get(p[0] ?? '') ?? [0, 0, 0]).join());
+        return new Set(moves).size > 1;
+      },
     },
   };
 }

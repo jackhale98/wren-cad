@@ -487,3 +487,13 @@ export function childrenOf(b: Built, id: Id): DrawingView[] {
 }
 
 export { SIDE_VECTORS, sideFrame };
+
+/** Leaves a component whole in the drawing's sections, or cuts it again. */
+export function setWhole(c: DrawingController, path: readonly Id[], whole: boolean): void {
+  const d = c.drawing();
+  if (d?.subject.kind !== 'assembly') return;
+  const others = (d.uncut ?? []).filter((p) => p.join('/') !== path.join('/'));
+  const uncut = whole ? [...others, [...path]] : others;
+  const label = whole ? 'Do not section a component' : 'Section a component';
+  c.apply({ kind: 'updateDrawing', drawingId: d.id, changes: { uncut } }, label);
+}

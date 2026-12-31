@@ -7,6 +7,9 @@
 
 import type {
   Annotation,
+  AnnotationAnchor,
+  AnnotationOwner,
+  AnnotationResolution,
   Assembly,
   Drawing,
   DrawingTable,
@@ -45,6 +48,7 @@ import {
 import type { HoleCalloutData, HoleDepth } from '@wren-cad/drawing/annotation';
 import { drawingDocument } from '../doc/drawing-support';
 import { featureIn } from '../model/parts';
+import type { AnchorAsk } from './assembly-annotations';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
 import type { Composition, DrawingKernel } from './kernel';
@@ -59,6 +63,12 @@ const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
   configuration: 'CONFIGURATION',
 };
 
+export interface PartModel {
+  doc: WrenDoc;
+  part: Part;
+  faceNames(): readonly string[];
+}
+
 interface BuiltBase {
   drawing: Drawing;
   /** What its expressions are evaluated in, and what it was made from. */
@@ -71,6 +81,16 @@ interface BuiltBase {
   problems: { viewId: Id; message: string }[];
   /** 3D box of what a view shows, or would show were it added. */
   boundsOf(view: DrawingView): { min: Vec3; max: Vec3 };
+  /** Whose annotations the drawing places: the part or the assembly it shows. */
+  owner: AnnotationOwner;
+  /** Annotation expressions: lengths in mm, angles in rad. */
+  evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
+  /** What the annotations say in a view; without one, in the drawing's configuration. */
+  resolutionsIn(viewId?: Id): ReadonlyMap<Id, AnnotationResolution> | undefined;
+  /** The part a pick is on (`path`: which component), as the drawing's configuration has it. */
+  modelAt(path?: readonly Id[]): PartModel | undefined;
+  /** What each annotation said when it last had a value (this session). */
+  lastValues?: ReadonlyMap<Id, string>;
   /** Evaluates an expression as the drawing's configuration sees it. */
   evalLength(expr: Expr): number | undefined;
   /** Table rows as the sheet shows them (import keeps lanes clear of tables). */
@@ -83,10 +103,6 @@ export interface PartBuilt extends BuiltBase {
   /** The drawing's own configuration. */
   main: ConfigData;
   data: ReadonlyMap<string, ConfigData>;
-  /** What each annotation said when it last had a value (this session). */
-  lastValues?: ReadonlyMap<Id, string>;
-  /** Annotation expressions: lengths in mm, angles in rad. */
-  evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
 }
 
 export interface AssemblyBuilt extends BuiltBase {
@@ -94,15 +110,55 @@ export interface AssemblyBuilt extends BuiltBase {
   assembly: Assembly;
   /** The parts list in the drawing's configuration, at its level. */
   rows: readonly PartsListRow[];
+  /** Why what an annotation refers to is not there. */
+  causes: ReadonlyMap<Id, string>;
+  /** Where refs are in a view: asks their parts when it is not known yet. */
+  anchorsIn(viewId: Id, asks: readonly AnchorAsk[]): Promise<(AnnotationAnchor | null)[] | null>;
+  /** Whether the view takes the components of these paths apart. */
+  apart(viewId: Id, paths: readonly (readonly Id[])[]): boolean;
   /** Why the drawing does not show all of the assembly: it is not exported then. */
   incomplete?: string;
 }
 
 export type Built = PartBuilt | AssemblyBuilt;
 
-/** The annotations of what a drawing shows; an assembly has none that a drawing uses. */
+/** The annotations of the part or the assembly. */
 export const annotationsOf = (b: Built): readonly Annotation[] =>
-  (b.kind === 'part' && b.part.annotations) || [];
+  (b.kind === 'part' ? b.part : b.assembly).annotations ?? [];
+
+function dataOfView(
+  b: Pick<PartBuilt, 'drawing' | 'main' | 'data'>,
+  viewId: Id,
+): ConfigData | undefined {
+  const v = b.drawing.views.find((x) => x.id === viewId);
+  const id = v ? viewConfiguration(b.drawing, v) : null;
+  return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
+}
+
+/** The model data a view of a part is drawn from: its own configuration's (audit 2.8). */
+export const viewData = (b: Built, viewId: Id): ConfigData | undefined =>
+  b.kind === 'part' ? dataOfView(b, viewId) : undefined;
+
+/** What a drawing of a part says of whose it is, what its annotations are, and its model. */
+export function partAccess(
+  drawing: Drawing,
+  part: Part,
+  main: ConfigData,
+  data: ReadonlyMap<string, ConfigData>,
+): Pick<PartBuilt, 'owner' | 'resolutionsIn' | 'modelAt'> {
+  return {
+    owner: { partId: part.id },
+    resolutionsIn: (viewId) => {
+      const of = viewId === undefined ? main : dataOfView({ drawing, main, data }, viewId);
+      return of?.resolutions;
+    },
+    modelAt: () => ({
+      doc: main.doc,
+      part: main.doc.parts.find((p) => p.id === part.id) ?? part,
+      faceNames: () => main.result.bodies.flatMap((x) => x.mesh.faceNames),
+    }),
+  };
+}
 
 /** The configurations of the part or the assembly. */
 export const configurationsOf = (b: Built): readonly { id: Id; name: string }[] =>
@@ -192,14 +248,6 @@ export function holeCalloutData(
   };
 }
 
-/** The model data a view of a part is drawn from: its own configuration's (audit 2.8). */
-export function viewData(b: Built, viewId: Id): ConfigData | undefined {
-  if (b.kind !== 'part') return undefined;
-  const v = b.drawing.views.find((x) => x.id === viewId);
-  const id = v ? viewConfiguration(b.drawing, v) : null;
-  return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
-}
-
 /**
  * One projection per view that has a frame. `shapeOf`: what to project, or why that is not there:
  * never another configuration's geometry in its place. `degraded`: the build is not exact.
@@ -209,6 +257,8 @@ export async function projectViews(
   shapeOf: (view: DrawingView) => { key: string; shape: ShapeForDrawing | Composition } | string,
   kernel: DrawingKernel,
   quality: 'draft' | 'exact',
+  /** Components that sections leave whole. */
+  uncut: readonly Id[][] = [],
 ): Promise<{
   projections: Map<Id, ViewProjection>;
   problems: BuiltBase['problems'];
@@ -228,7 +278,7 @@ export async function projectViews(
         return;
       }
       const { key, shape } = from;
-      const r = await kernel.project(shape, projectionRequest(s, key, quality));
+      const r = await kernel.project(shape, projectionRequest(s, key, quality, uncut));
       if (r.ok) {
         projections.set(viewId, r.value);
         return;
@@ -236,7 +286,7 @@ export async function projectViews(
       problems.push({ viewId, message: r.error.message });
       if (quality === 'exact') {
         // Show the draft rather than nothing; the build is then not exact (export refuses it).
-        const d = await kernel.project(shape, projectionRequest(s, key, 'draft'));
+        const d = await kernel.project(shape, projectionRequest(s, key, 'draft', uncut));
         if (d.ok) {
           projections.set(viewId, d.value);
           degraded = true;
@@ -437,6 +487,7 @@ export async function runPipeline(
       evalLength: (e) => ev(e, 'length'),
       tableData,
       evaluateAnnotation,
+      ...partAccess(drawing, part, main, data),
     },
   };
 }

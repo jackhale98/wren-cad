@@ -21,8 +21,13 @@ import { partToSheet, projectCircle, type SolvedView } from '@wren-cad/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { laneBeside, refAnchors, refOf, updateAnnotation, updatePlacement } from './ops-annot';
-import { type PartBuilt, viewData } from './pipeline';
-import type { EdgePick } from './state';
+import { annotationsOf, type Built } from './pipeline';
+import { type EdgePick, sameOwner } from './state';
+
+const ownAnnotations = (c: DrawingController): readonly Annotation[] => {
+  const b = c.built();
+  return b ? annotationsOf(b) : [];
+};
 
 export type DiameterForm = 'diameter' | 'x' | 'y';
 
@@ -32,7 +37,7 @@ const parallel = (a: Vec3, b: Vec3) => {
   return Math.abs(Math.abs((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb)) - 1) < 1e-6;
 };
 
-function viewOf(b: PartBuilt, placement: AnnotationPlacement): SolvedView | undefined {
+function viewOf(b: Built, placement: AnnotationPlacement): SolvedView | undefined {
   const sv = b.build.views.get(placement.viewId);
   return sv?.ok ? sv : undefined;
 }
@@ -43,13 +48,18 @@ function viewOf(b: PartBuilt, placement: AnnotationPlacement): SolvedView | unde
  * for anything else (no form to offer).
  */
 export function diameterFormOf(
-  b: PartBuilt,
+  b: Built,
   a: Annotation,
   placement: AnnotationPlacement,
 ): DiameterForm | undefined {
   if (a.kind === 'diameter') return a.refs.length === 1 ? 'diameter' : undefined;
   if (a.kind !== 'linear' || a.refs.length !== 2 || !a.direction) return undefined;
-  if (a.refs[0]?.name !== a.refs[1]?.name || a.at?.[0] !== 'min' || a.at?.[1] !== 'max')
+  if (
+    a.refs[0]?.name !== a.refs[1]?.name ||
+    !sameOwner(a.refs[0], a.refs[1]) ||
+    a.at?.[0] !== 'min' ||
+    a.at?.[1] !== 'max'
+  )
     return undefined;
   const sv = viewOf(b, placement);
   if (!sv) return undefined;
@@ -68,16 +78,16 @@ export function setDiameterForm(
   placementId: Id,
   form: DiameterForm,
 ): boolean {
-  const b = c.partBuilt();
+  const b = c.built();
   const pl = b?.drawing.placements.find((p) => p.id === placementId);
-  const a = pl ? (b?.part.annotations ?? []).find((x) => x.id === pl.annotationId) : undefined;
+  const a = pl ? ownAnnotations(c).find((x) => x.id === pl.annotationId) : undefined;
   if (!b || !pl || !a) return false;
   const sv = viewOf(b, pl);
   const now = diameterFormOf(b, a, pl);
   if (!sv || now === undefined || now === form) return false;
   const ref = a.refs[0];
   if (!ref) return false;
-  const anchor = viewData(b, pl.viewId)?.resolutions.get(a.id)?.anchors?.[0] ?? null;
+  const anchor = b.resolutionsIn(pl.viewId)?.get(a.id)?.anchors?.[0] ?? null;
   const centre = anchorSheetCentre(sv, anchor) ?? sv.position;
   let next: Annotation;
   let layout: PlacementLayout;
@@ -137,7 +147,7 @@ export function fromNormalOf(a: Annotation): boolean | undefined {
 
 /** Measures an angle from its second face's normal (a draft angle), or between the faces. */
 export function setAngleFromNormal(c: DrawingController, annotationId: Id, on: boolean): boolean {
-  const a = (c.partBuilt()?.part.annotations ?? []).find((x) => x.id === annotationId);
+  const a = ownAnnotations(c).find((x) => x.id === annotationId);
   if (!a || fromNormalOf(a) === undefined || fromNormalOf(a) === on) return false;
   return updateAnnotation(
     c,
@@ -169,7 +179,7 @@ export function setAngleSector(
   annotationId: Id,
   measure: 'between' | 'supplement',
 ): boolean {
-  const a = (c.partBuilt()?.part.annotations ?? []).find((x) => x.id === annotationId);
+  const a = ownAnnotations(c).find((x) => x.id === annotationId);
   if (a?.kind !== 'angle' || (a.measure ?? 'between') === measure) return false;
   const { measure: _m, ...rest } = a;
   return updateAnnotation(
@@ -197,14 +207,14 @@ export async function addRadiusOnFace(
   pick: EdgePick,
   opts: { diameter?: boolean } = {},
 ): Promise<boolean> {
-  const b = c.partBuilt();
+  const b = c.built();
   const face = pick.ref === 'face' ? pick.name : pick.face;
   if (!b || !face) {
     c.toast('That edge is curved: pick a straight edge or a circle.', 'error');
     return false;
   }
-  const ref = await refOf(c, face, 'face');
-  const anchors = await refAnchors(c, [{ ref, annotationKind: 'radius' }]);
+  const ref = await refOf(c, face, 'face', pick.path);
+  const anchors = await refAnchors(c, [{ ref, annotationKind: 'radius' }], pick.viewId);
   if (!anchors) {
     c.toast('The model is still loading. Try again in a moment.', 'error');
     return false;
@@ -225,7 +235,7 @@ export async function addRadiusOnFace(
     );
     return false;
   }
-  const now = c.partBuilt() ?? b;
+  const now = c.built() ?? b;
   const sv = now.build.views.get(pick.viewId);
   // A torus: the meridian on the side that was picked (the leader angle points there).
   let angle = 45;
@@ -250,7 +260,7 @@ export async function addRadiusOnFace(
   const ok = c.apply(
     {
       kind: 'addAnnotation',
-      partId: now.part.id,
+      ...now.owner,
       annotation,
       place: { drawingId: now.drawing.id, placement },
     },
@@ -277,7 +287,7 @@ export interface DirectionChoice {
 
 /** What a linear dimension can measure along on its view; undefined when it has no such choice. */
 export function directionChoice(
-  b: PartBuilt,
+  b: Built,
   a: Annotation,
   placement: AnnotationPlacement,
 ): DirectionChoice | undefined {
@@ -289,7 +299,7 @@ export function directionChoice(
     { id: 'x', label: 'Horizontal', direction: x },
     { id: 'y', label: 'Vertical', direction: y },
   ];
-  const anchors = viewData(b, placement.viewId)?.resolutions.get(a.id)?.anchors ?? [];
+  const anchors = b.resolutionsIn(placement.viewId)?.get(a.id)?.anchors ?? [];
   // Of a line, square to it as it lies on the view; between two points, from one to the other.
   const inView = (d: Vec3, square: boolean): Vec3 | undefined => {
     const u = d[0] * x[0] + d[1] * x[1] + d[2] * x[2];
@@ -325,8 +335,8 @@ export function setDirection(
   placementId: Id,
   id: DirectionId,
 ): boolean {
-  const b = c.partBuilt();
-  const a = b?.part.annotations?.find((x) => x.id === annotationId);
+  const b = c.built();
+  const a = ownAnnotations(c).find((x) => x.id === annotationId);
   const pl = b?.drawing.placements.find((p) => p.id === placementId);
   const to = b && a && pl && directionChoice(b, a, pl)?.options.find((o) => o.id === id);
   const sv = b && pl && viewOf(b, pl);

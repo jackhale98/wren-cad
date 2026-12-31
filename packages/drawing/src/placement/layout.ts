@@ -816,7 +816,7 @@ function leaderGeometry(
       const target = a.kind === 'chamfer' || a.kind === 'surfaceFinish' ? a.refs : [];
       const pointed = target[l.attach.index];
       const face = pointed?.kind === 'face' ? pointed.name : undefined;
-      const profile = face ? faceProfile(v, ctx.projection, face, anchor) : [];
+      const profile = face ? faceProfile(v, ctx.projection, face, anchor, pointed?.path) : [];
       const to = profileToward(profile, l.text);
       if (to) {
         on = to;

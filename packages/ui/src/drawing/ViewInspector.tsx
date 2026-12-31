@@ -89,6 +89,16 @@ export interface ViewInspectorProps {
     /** Absent: it follows the view it is made from. */
     onChange?(value: Id | null | undefined): void;
   };
+  /** A section of an assembly: the components it does not cut, in every section of the drawing. */
+  whole?: {
+    /** The component that was clicked on the view. */
+    picked?: { name: string; whole: boolean; onChange(whole: boolean): void };
+    list: readonly { key: string; name: string }[];
+    /** Components of the assembly that are cut. */
+    options: readonly { key: string; name: string }[];
+    onAdd(key: string): void;
+    onRemove(key: string): void;
+  };
   /** A view of an assembly with balloons: lay them out again around it. */
   balloons?: { count: number; onArrange(): void };
   /**
@@ -271,6 +281,8 @@ export function ViewInspector(p: ViewInspectorProps) {
           ) : null}
         </Section>
       ) : null}
+
+      {p.whole ? <WholeSection whole={p.whole} touch={touch} /> : null}
 
       {p.section?.cut ? (
         <CutLineSection cut={p.section.cut} evaluate={p.evaluate} size={sz} />
@@ -552,6 +564,68 @@ export function ViewInspector(p: ViewInspectorProps) {
 }
 
 /** The exploded view a view shows, or how it gets it. */
+function WholeSection({
+  whole: { picked, list, options, onAdd, onRemove },
+  touch,
+}: {
+  whole: NonNullable<ViewInspectorProps['whole']>;
+  touch: boolean;
+}) {
+  return (
+    <Section title="Not sectioned">
+      {picked ? (
+        <Switch
+          checked={picked.whole}
+          onChange={picked.onChange}
+          label={`Do not section ${picked.name}`}
+        />
+      ) : null}
+      {list.length > 0 ? (
+        <ul className="flex flex-col gap-1" data-testid="view-whole">
+          {list.map((x) => (
+            <li key={x.key} className="flex items-center justify-between gap-2 text-ui">
+              <span className="min-w-0 truncate" title={x.name}>
+                {x.name}
+              </span>
+              <Button
+                variant="ghost"
+                size={touch ? 'touch' : 'md'}
+                aria-label={`Section ${x.name} again`}
+                onClick={() => onRemove(x.key)}
+              >
+                Section
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-fg-muted">
+          Shafts, pins, screws and nuts are usually left whole. Click one on the view, or choose it
+          here.
+        </p>
+      )}
+      {options.length > 0 ? (
+        <select
+          aria-label="Component not to section"
+          value=""
+          onChange={(e) => onAdd(e.target.value)}
+          className={cn(
+            'rounded-control bg-surface-2 px-2 text-ui outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
+            touch ? 'h-11 text-sm' : 'h-8',
+          )}
+        >
+          <option value="">Leave a component whole…</option>
+          {options.map((o) => (
+            <option key={o.key} value={o.key}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </Section>
+  );
+}
+
 function ExplodedSection({
   exploded: { value, options, inherited, missing, onChange },
   touch,

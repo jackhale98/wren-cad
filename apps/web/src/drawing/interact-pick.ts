@@ -12,6 +12,7 @@
  * measures from the second face's normal with Shift.
  */
 
+import type { Id } from '@wren-cad/contracts';
 import { viewToSheet } from '@wren-cad/drawing';
 import type { SheetDrag, SheetPointer } from '@wren-cad/ui/drawing';
 import { hitTest } from '@wren-cad/ui/drawing';
@@ -42,7 +43,7 @@ import { addHoleCallout, holeActions, holeOfPick } from './ops-holes';
 import { pickMark } from './ops-marks';
 import { addSheetNote } from './ops-notes';
 import { cornerActions } from './ops-overall';
-import type { DrawingTool, EdgePick, Selected } from './state';
+import { type DrawingTool, type EdgePick, type Selected, sameOwner } from './state';
 
 /** How far from a component's line a press still means it, screen px. */
 const BALLOON_REACH = 14;
@@ -87,10 +88,10 @@ export function edgeAt(
 ): EdgePick | null {
   const s = viewHit(c, p, construction)?.source;
   if (s?.kind !== 'view') return null;
-  if (s.cut) return pickEdge(c, s.viewId, s.cut, p.at, 'cut');
-  if (s.edge) return pickEdge(c, s.viewId, s.edge, p.at);
+  if (s.cut) return pickEdge(c, s.viewId, s.cut, p.at, 'cut', s.path);
+  if (s.edge) return pickEdge(c, s.viewId, s.edge, p.at, 'edge', s.path);
   // An outline has no edge name: with its face (`ProjectedCurve.face`) it picks that face.
-  if (s.face) return pickEdge(c, s.viewId, s.face, p.at, 'face');
+  if (s.face) return pickEdge(c, s.viewId, s.face, p.at, 'face', s.path);
   const b = c.built();
   if (s.construction && b) return pickConstruction(b, s.viewId, s.construction, p.at);
   return null;
@@ -110,7 +111,7 @@ export function circleOfMark(
   /** Only at the middle of the mark, not along its arms. */
   middle: boolean,
 ): EdgePick | null {
-  const b = c.partBuilt();
+  const b = c.built();
   const sheetId = c.sheet()?.id;
   const list = b?.build.sheets.find((s) => s.sheetId === sheetId)?.list;
   if (!b || !list) return null;
@@ -119,18 +120,18 @@ export function circleOfMark(
   if (hit?.kind !== 'centerMark') return null;
   const sv = b.build.views.get(hit.viewId);
   if (!sv?.ok) return null;
-  let best: { name: string; near: number; radius: number } | null = null;
-  for (const { curve, name, role } of b.projections.get(hit.viewId)?.curves ?? []) {
+  let best: { name: string; near: number; radius: number; path?: Id[] } | null = null;
+  for (const { curve, name, role, path } of b.projections.get(hit.viewId)?.curves ?? []) {
     if (curve.kind !== 'arc' || !name || role !== 'visible') continue;
     const at = viewToSheet(sv, curve.center);
     const near = Math.hypot(at[0] - p.at[0], at[1] - p.at[1]);
     // Of circles round one centre, the smallest: the hole, not its chamfer or counterbore.
     const closer = !best || near < best.near - 1e-3;
     if (closer || (best && near < best.near + 1e-3 && curve.radius < best.radius))
-      best = { name, near, radius: curve.radius };
+      best = { name, near, radius: curve.radius, ...(path ? { path } : {}) };
   }
   if (!best || (middle && best.near > p.tol)) return null;
-  return pickEdge(c, hit.viewId, best.name, p.at);
+  return pickEdge(c, hit.viewId, best.name, p.at, 'edge', best.path);
 }
 
 /** Tools whose annotation follows the pointer until it is placed. */
@@ -165,8 +166,8 @@ export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
           return;
         }
       }
-      // A note off every line, or on an assembly's sheet, stands on the sheet by itself.
-      if (tool === 'note' && (c.built()?.kind === 'assembly' || !edgeAt(c, q))) {
+      // A note off every line stands on the sheet by itself.
+      if (tool === 'note' && !edgeAt(c, q)) {
         addSheetNote(c, q.at);
         return;
       }
@@ -191,7 +192,10 @@ export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
 
 /** One entity picked twice (same name, view and kind of ref). */
 const sameEntity = (a: EdgePick, b: EdgePick) =>
-  a.name === b.name && a.viewId === b.viewId && (a.ref ?? 'edge') === (b.ref ?? 'edge');
+  a.name === b.name &&
+  sameOwner(a, b) &&
+  a.viewId === b.viewId &&
+  (a.ref ?? 'edge') === (b.ref ?? 'edge');
 
 /** The face a picked outline belongs to (an outline, or a seam on a silhouette), if any. */
 const outlineFace = (p: EdgePick) => p.face ?? (p.ref === 'face' && !p.cut ? p.name : undefined);
@@ -204,7 +208,7 @@ const sameRound = (a: EdgePick, b: EdgePick) => {
   if (!round(a) || !round(b) || a.viewId !== b.viewId) return false;
   if (sameEntity(a, b)) return true;
   const fa = outlineFace(a);
-  return fa !== undefined && fa === outlineFace(b);
+  return fa !== undefined && fa === outlineFace(b) && sameOwner(a, b);
 };
 
 export async function onPick(
@@ -222,7 +226,7 @@ export async function onPick(
           c.toast('That edge is curved: pick a straight edge or a circle.', 'error');
           return;
         }
-        const own = c.partBuilt();
+        const own = c.built();
         const hole = own && pick.shape !== 'point' ? holeOfPick(own, pick) : null;
         c.patch({
           hint: {
@@ -244,12 +248,13 @@ export async function onPick(
       }
       c.patch({ hint: null });
       // A hole of the Hole feature: its callout first (Alt or the prompt's button: plain).
-      const own = c.partBuilt();
+      const own = c.built();
       const hole = own ? holeOfPick(own, first) : null;
       const sides =
         first.shape === 'line' &&
         pick.shape === 'line' &&
         first.viewId === pick.viewId &&
+        sameOwner(first, pick) &&
         outlineFaceOrCut(first) !== undefined &&
         outlineFaceOrCut(first) === outlineFaceOrCut(pick);
       if (hole && !mods.alt && !mods.shift && (sides || sameRound(first, pick))) {
@@ -327,7 +332,7 @@ export async function onPick(
         c.toast('The features must be on the same view as the origin.', 'error');
         return;
       }
-      if (pick.name === origin.name) {
+      if (pick.name === origin.name && sameOwner(pick, origin)) {
         c.toast('That is the origin: pick a feature to measure from it.', 'error');
         return;
       }

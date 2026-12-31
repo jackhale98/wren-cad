@@ -326,15 +326,18 @@ export function viewName(v: DrawingView): string {
 
 export type { IsoCorner };
 
-/** Letters that sections and details of the drawing, and datums of its part, already have. */
+/** Letters that sections and details of the drawing, and datums of what it shows, already have. */
 export function lettersInUse(b: {
   drawing: Pick<Drawing, 'views'>;
   part?: Pick<Part, 'annotations'>;
+  assembly?: Pick<Part, 'annotations'>;
 }): string[] {
   return [
     ...b.drawing.views.flatMap((v) =>
       v.kind === 'section' || v.kind === 'detail' ? [v.letter] : [],
     ),
-    ...(b.part?.annotations ?? []).flatMap((a) => (a.kind === 'datumFeature' ? [a.label] : [])),
+    ...((b.part ?? b.assembly)?.annotations ?? []).flatMap((a) =>
+      a.kind === 'datumFeature' ? [a.label] : [],
+    ),
   ];
 }

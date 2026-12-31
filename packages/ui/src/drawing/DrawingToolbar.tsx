@@ -149,7 +149,6 @@ export const drawingTools: readonly ToolDef[] = [
     shortcut: 'D',
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'angle',
@@ -158,7 +157,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Angle className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'ordinate',
@@ -167,7 +165,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <ListOrdered className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'chamfer',
@@ -185,7 +182,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Flag className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'gdt',
@@ -194,7 +190,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Frame className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'finish',
@@ -203,7 +198,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Waves className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'note',

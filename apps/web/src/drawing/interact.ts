@@ -55,7 +55,7 @@ import {
   textBoxOutline,
   textSideHint,
 } from './overlay-nodes';
-import { annotationsOf, type Built, viewData } from './pipeline';
+import { annotationsOf, type Built } from './pipeline';
 import {
   type DragFrame,
   followersOf,
@@ -142,7 +142,8 @@ export function selectHit(c: DrawingController, hit: HitResult | null): void {
   const s = hit?.source;
   if (!s) c.select(null);
   else if (s.kind === 'placement') c.select({ kind: 'placement', id: s.placementId });
-  else if (s.kind === 'view') c.select({ kind: 'view', id: s.viewId });
+  else if (s.kind === 'view')
+    c.select({ kind: 'view', id: s.viewId, ...(s.path ? { path: s.path } : {}) });
   else if (s.kind === 'note') c.select({ kind: 'note', id: s.noteId });
   else if (s.kind === 'table') c.select({ kind: 'table', id: s.tableId });
   else if (s.kind === 'balloon') c.select({ kind: 'balloon', id: s.balloonId });
@@ -542,7 +543,7 @@ export function movePlacement(
   if (!sv) return {};
   const placed = b.build.placed.find((x) => x.placementId === placementId);
   const ann = annotationsOf(b).find((a) => a.id === pl.annotationId);
-  const res = viewData(b, pl.viewId)?.resolutions.get(pl.annotationId);
+  const res = b.resolutionsIn(pl.viewId)?.get(pl.annotationId);
   const anchor = res?.anchors?.[0];
   const circle =
     anchor?.kind === 'circle'

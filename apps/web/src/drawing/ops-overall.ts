@@ -7,8 +7,8 @@
 import type { ProjectedCurve, Vec2 } from '@wren-cad/contracts';
 import { straight } from '@wren-cad/drawing';
 import { formatLength } from '@wren-cad/drawing/annotation';
-import type { PartBuilt } from './pipeline';
-import type { EdgePick, HintAction } from './state';
+import type { Built } from './pipeline';
+import { type EdgePick, type HintAction, pathKey } from './state';
 
 const NEAR = 1e-3;
 const near = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < NEAR;
@@ -38,7 +38,7 @@ export interface Corners {
 }
 
 /** The two rounded corners a straight, level or upright edge runs between; null when it does not. */
-export function cornersOf(b: PartBuilt, pick: EdgePick): Corners | null {
+export function cornersOf(b: Built, pick: EdgePick): Corners | null {
   if (pick.shape !== 'line' || pick.ref === 'face' || !pick.geom || !('a' in pick.geom))
     return null;
   const { a, b: z } = pick.geom;
@@ -47,7 +47,9 @@ export function cornersOf(b: PartBuilt, pick: EdgePick): Corners | null {
   if (!axis) return null;
   const [k, across] = axis === 'x' ? ([0, 1] as const) : ([1, 0] as const);
   const out = Math.sign(d[k]);
-  const curves = b.projections.get(pick.viewId)?.curves ?? [];
+  const curves = (b.projections.get(pick.viewId)?.curves ?? []).filter(
+    (x) => pathKey(x.path) === pathKey(pick.path),
+  );
   // Where the side ends: other edges may go on in line with this one (a housing standing on it).
   const farthest = (from: Vec2, way: number): Vec2 => {
     let end = from;
@@ -88,7 +90,7 @@ export function cornersOf(b: PartBuilt, pick: EdgePick): Corners | null {
 }
 
 /** What the prompt offers for an edge between two rounded corners. */
-export function cornerActions(b: PartBuilt, pick: EdgePick): HintAction[] {
+export function cornerActions(b: Built, pick: EdgePick): HintAction[] {
   const c = cornersOf(b, pick);
   if (!c) return [];
   const text = (v: number) => formatLength(v, b.drawing.style.numbers);

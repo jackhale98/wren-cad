@@ -358,6 +358,8 @@ export function projectionRequest(
   v: SolvedView,
   shapeKey: string,
   quality: 'draft' | 'exact',
+  /** Components that a section leaves whole. */
+  uncut: readonly Id[][] = [],
 ): ViewProjectionRequest {
   return {
     shapeKey,
@@ -365,7 +367,9 @@ export function projectionRequest(
     quality,
     hidden: v.display.lines === 'visibleAndHidden',
     smooth: v.display.tangentEdges !== 'off',
-    ...(v.section ? { section: v.section } : {}),
+    ...(v.section
+      ? { section: { ...v.section, ...(uncut.length > 0 ? { uncut: [...uncut] } : {}) } }
+      : {}),
     ...(v.clip ? { clip: v.clip } : {}),
   };
 }

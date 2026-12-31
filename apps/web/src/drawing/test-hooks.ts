@@ -541,7 +541,7 @@ export function installDrawingHooks(c: DrawingController): void {
             ),
           ),
         ],
-        resolutions: [...((b?.kind === 'part' && b.main.resolutions.values()) || [])].map((r) => ({
+        resolutions: [...(b?.resolutionsIn()?.values() ?? [])].map((r) => ({
           id: r.annotationId,
           state: r.state,
           value: r.value ?? null,

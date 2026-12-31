@@ -35,11 +35,9 @@ import {
   err,
   firstProblem,
   newIdChecker,
-  partIndex,
   plural,
   SortedSet,
   subjectOf,
-  subjectPart,
 } from './command-support';
 import {
   balloonKey,

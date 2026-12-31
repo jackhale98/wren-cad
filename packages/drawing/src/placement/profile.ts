@@ -9,6 +9,7 @@
 import type {
   AnnotationAnchor,
   Curve2,
+  Id,
   ProjectedCurve,
   Vec2,
   ViewProjection,
@@ -53,11 +54,14 @@ export function faceProfile(
   proj: ViewProjection | undefined,
   face: string,
   anchor?: AnnotationAnchor | null,
+  /** Of an assembly: the component the face is on. */
+  path?: readonly Id[],
 ): Segment[] {
   const own: Segment[] = [];
   const edges: Segment[] = [];
   const is = whole(face);
   for (const c of proj?.curves ?? []) {
+    if (c.path?.join('/') !== path?.join('/')) continue;
     const line = drawn(c, v) ? straight(c.curve) : null;
     if (!line || dist2(line[0], line[1]) < 1e-6) continue;
     if (whole(c.cutFace) === is || whole(c.face) === is) own.push(toSheet(v, line));

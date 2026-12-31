@@ -8,6 +8,8 @@
  */
 
 import type {
+  Annotation,
+  AnnotationResolution,
   Assembly,
   ComposedShape,
   Frame,
@@ -36,6 +38,7 @@ import { geometryIn, PartKeys, type PartUse, shapeId } from '../assembly/shapes'
 import { hash64 } from '../doc/content-key';
 import { recordOf } from '../doc/part-record';
 import { type Bounds, unionBounds } from '../model/faces';
+import { type Probe, probesOf } from './assembly-annotations';
 import type { Composition } from './kernel';
 import { roundsOf, threadsOf } from './rounds';
 
@@ -48,6 +51,8 @@ export interface DrawnPart {
   points: readonly Float32Array[];
   /** Its cylinders and threads, in its own frame. */
   rounds?: RoundFaces;
+  /** What annotations of the assembly asked it, by `Probe.key`. */
+  found: Map<string, AnnotationResolution>;
   /** kg; undefined without a material, or when it is not known. */
   mass?: number;
   problem?: { kind: 'failed' | 'mesh' | 'gone'; message: string };
@@ -62,6 +67,8 @@ export interface Pose {
   bounds: Bounds;
   components: DrawnComponent[];
   rounds: RoundFaces;
+  /** How far the exploded view moves each component of the assembly itself. */
+  offsets: ReadonlyMap<Id, Vec3>;
 }
 
 export type AssemblyLookup =
@@ -84,11 +91,15 @@ export class AssemblySource {
     private readonly onProgress: (text: string | null) => void = () => undefined,
   ) {}
 
-  /** `configurations`: of the assembly, those that views show (`null` = Default). */
+  /**
+   * `configurations`: of the assembly, those that views show (`null` = Default). `annotations`: what
+   * the parts have to resolve.
+   */
   async get(
     doc: WrenDoc,
     assemblyId: Id,
     configurations: readonly (Id | null)[],
+    annotations: readonly Annotation[] = [],
   ): Promise<AssemblyLookup> {
     const assembly = findAssembly(doc, assemblyId);
     if (!assembly) {
@@ -96,12 +107,14 @@ export class AssemblySource {
       return { ok: false, reason: 'missing', message };
     }
     // Moving a view or a balloon changes nothing here.
-    if (this.last?.isOf(doc, assembly, configurations)) return { ok: true, data: this.last };
+    const last = this.last?.isOf(doc, assembly, configurations) ? this.last : null;
+    if (last?.knows(annotations)) return { ok: true, data: last };
 
     const uses = new Map<string, PartUse>();
     const stored = new AssemblySolver(doc, () => undefined);
     for (const c of configurations)
       for (const leaf of stored.leaves(assemblyId, c)) uses.set(shapeId(leaf), leaf);
+    const asked = questions(annotations, (c) => stored.leaves(assemblyId, c), configurations);
 
     const parts = new Map<string, DrawnPart>();
     let retry = false;
@@ -113,13 +126,15 @@ export class AssemblySource {
         const key = this.keys.of(doc, use);
         if (key === null) {
           const message = 'the configuration it uses was deleted';
-          parts.set(id, { ...EMPTY, problem: { kind: 'gone', message } });
+          parts.set(id, { ...nothing(), problem: { kind: 'gone', message } });
           continue;
         }
         let part = this.parts.get(key);
-        if (!part) {
+        const probes = (asked.get(id) ?? []).filter((p) => !part?.found.has(p.key));
+        if (!part || (probes.length > 0 && !part.problem)) {
           this.onProgress(`Preparing ${name} (${n} of ${uses.size})…`);
-          const r = await this.wb.partTurns.run(() => this.prepare(doc, use, key));
+          const had = part;
+          const r = await this.wb.partTurns.run(() => this.prepare(doc, use, key, probes, had));
           // The document changed meanwhile: what is ready is kept, the rest is asked for again.
           if (r === null) return { ok: false, reason: 'pending' };
           if (typeof r === 'string') return { ok: false, reason: 'error', message: r };
@@ -143,7 +158,14 @@ export class AssemblySource {
   }
 
   /** Null: ask again. A text: the kernel is not there. */
-  private async prepare(doc: WrenDoc, u: PartUse, key: string): Promise<DrawnPart | string | null> {
+  private async prepare(
+    doc: WrenDoc,
+    u: PartUse,
+    key: string,
+    probes: readonly Probe[],
+    /** Prepared before: only the probes are new. */
+    had: DrawnPart | undefined,
+  ): Promise<DrawnPart | string | null> {
     const { wb } = this;
     wb.ensureKernel();
     const modeling = await wb.boot?.modeling.catch(() => null);
@@ -153,7 +175,7 @@ export class AssemblySource {
     if (this.keys.of(wb.doc, u) !== key) return null;
     const { partId, configurationId } = u;
     const part = doc.parts.find((p) => p.id === partId);
-    if (!part || part.features.length === 0) return EMPTY;
+    if (!part || part.features.length === 0) return nothing();
     const { port } = modeling;
     if (!port.shapeForDrawing) return 'The geometry kernel is still loading';
     const shown = resolveConfiguration(doc, partId, configurationId).doc;
@@ -162,21 +184,30 @@ export class AssemblySource {
     const slot: RegenSlot = own ? 'main' : slotOf(configurationId);
     const files = wb.attachmentsFor(shown, partId).map((a) => [a.path, a.bytes] as const);
     const failed = (message: string): DrawnPart => ({
-      ...EMPTY,
+      ...nothing(),
       problem: { kind: 'failed', message },
     });
     try {
       const result = await port.regenerate({
-        doc: shown,
+        doc: probes.length > 0 ? withProbes(shown, partId, probes) : shown,
         partId,
         quality: 'coarse',
         massProperties: true,
+        ...(probes.length > 0 ? { annotations: true } : {}),
         slot,
         ...(files.length > 0 ? { attachments: Object.fromEntries(files) } : {}),
       });
+      const found = new Map(had?.found);
+      const answers = new Map((result.annotations ?? []).map((r) => [r.annotationId, r]));
+      for (const [i, p] of probes.entries()) {
+        const answer = answers.get(probeId(i));
+        // Asked once: no answer is an answer too.
+        found.set(p.key, answer ?? { annotationId: '', state: 'needsAttention' });
+      }
+      if (had) return { ...had, found };
       if (result.bodies.length === 0) {
         const broken = result.features.find((f) => f.state === 'error');
-        return broken ? failed(broken.error?.message ?? 'it has errors') : EMPTY;
+        return broken ? failed(broken.error?.message ?? 'it has errors') : nothing();
       }
       const read = await port.connectors?.(partId, slot);
       if (read && !read.ok) return failed(read.error.message);
@@ -185,7 +216,7 @@ export class AssemblySource {
       const geometry = geometryIn({ ...recordOf(key, result, false), connectors });
       if (read && connectors.length === 0) {
         const problem = { kind: 'mesh' as const, message: 'it is a mesh' };
-        return { ...EMPTY, geometry, problem };
+        return { ...nothing(), geometry, problem };
       }
       const shape = await port.shapeForDrawing(partId, slot);
       if (!shape.ok) return failed(shape.error.message);
@@ -195,6 +226,7 @@ export class AssemblySource {
       return {
         shape: shape.value,
         geometry,
+        found,
         points: meshes.map((m) => m.positions),
         rounds: roundsOf(meshes, threads),
         ...(mass === undefined ? {} : { mass }),
@@ -208,7 +240,46 @@ export class AssemblySource {
   }
 }
 
-const EMPTY: DrawnPart = { shape: null, geometry: () => null, points: [] };
+const nothing = (): DrawnPart => ({
+  shape: null,
+  geometry: () => null,
+  points: [],
+  found: new Map(),
+});
+
+const probeId = (i: number): Id => `PROBE${i}`;
+
+/** The part with the probes in place of its own annotations, which nothing here reads. */
+const withProbes = (doc: WrenDoc, partId: Id, probes: readonly Probe[]): WrenDoc => ({
+  ...doc,
+  parts: doc.parts.map((p) =>
+    p.id === partId
+      ? { ...p, annotations: probes.map((x, i) => ({ ...x.annotation, id: probeId(i) })) }
+      : p,
+  ),
+});
+
+/** What each part is asked, by `shapeId`: the component may be another one per configuration. */
+function questions(
+  annotations: readonly Annotation[],
+  leavesOf: (configurationId: Id | null) => readonly AssemblyLeaf[],
+  configurations: readonly (Id | null)[],
+): Map<string, Probe[]> {
+  const out = new Map<string, Probe[]>();
+  const all = annotations.flatMap(probesOf);
+  if (all.length === 0) return out;
+  for (const c of configurations) {
+    const byPath = new Map(leavesOf(c).map((l) => [l.path.join('/'), shapeId(l)]));
+    for (const { path, probe } of all) {
+      const id = byPath.get(path.join('/'));
+      if (id === undefined) continue;
+      const list = out.get(id) ?? [];
+      if (!list.some((p) => p.key === probe.key)) list.push(probe);
+      out.set(id, list);
+    }
+  }
+  return out;
+}
 
 /** An assembly in the configurations a drawing shows, with its parts prepared. */
 export class AssemblyData {
@@ -239,6 +310,15 @@ export class AssemblyData {
       this.doc.units === doc.units &&
       configurations.every((c) => this.configurations.includes(c))
     );
+  }
+
+  /** Whether every part has answered what these annotations ask it. */
+  knows(annotations: readonly Annotation[]): boolean {
+    const asked = questions(annotations, (c) => this.leaves(c), this.configurations);
+    return [...asked].every(([id, probes]) => {
+      const part = this.parts.get(id);
+      return !part || part.problem || probes.every((p) => part.found.has(p.key));
+    });
   }
 
   /** The parts of the assembly put together. Hidden ones too: hiding is only about the 3D view. */
@@ -290,6 +370,7 @@ export class AssemblyData {
       composition: placed.length > 0 ? { shape, parts: [...shapes.values()] } : null,
       bounds,
       components,
+      offsets,
       rounds: {
         isCylinder: (face, path) => round.get(path?.join('/') ?? '')?.isCylinder(face) ?? false,
         threads,

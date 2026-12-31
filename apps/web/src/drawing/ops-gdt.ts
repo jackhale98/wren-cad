@@ -45,8 +45,8 @@ import type { DrawingController } from './controller';
 import { host } from './host';
 import { lettersInUse, nextLetter } from './model';
 import { LEADER, refAnchors, refOf, standClear } from './ops-annot';
-import type { PartBuilt } from './pipeline';
-import type { EdgePick } from './state';
+import { annotationsOf, type Built } from './pipeline';
+import { type EdgePick, pathKey } from './state';
 
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 const r2 = (v: Vec2): Vec2 => [round3(v[0]), round3(v[1])];
@@ -64,7 +64,7 @@ const NOT_A_LINE =
 
 /** The face a picked edge line is the edge-on view of, in that view (never a guess). */
 export async function surfaceOfPick(c: DrawingController, pick: EdgePick): Promise<SurfacePick> {
-  const b = c.partBuilt();
+  const b = c.built();
   const sv = b?.build.views.get(pick.viewId);
   if (!b || !sv?.ok) return { ok: false, message: 'That view is not available.' };
   // A section's cut edge (M4.1) is its face seen edge-on: that face is the candidate.
@@ -83,14 +83,15 @@ export async function surfaceOfPick(c: DrawingController, pick: EdgePick): Promi
       message:
         'This edge’s name does not say which faces meet there, so no surface can be found for it.',
     };
-  const refs = await Promise.all(names.map((n) => refOf(c, n, 'face')));
+  const refs = await Promise.all(names.map((n) => refOf(c, n, 'face', pick.path)));
   const anchors = await refAnchors(
     c,
     refs.map((ref) => ({ ref })),
+    pick.viewId,
   );
   if (!anchors) return { ok: false, message: 'The model is still loading. Try again in a moment.' };
   // The view may have been rebuilt while the worker answered: measure in the view shown now.
-  const now = c.partBuilt()?.build.views.get(pick.viewId);
+  const now = c.built()?.build.views.get(pick.viewId);
   const v = now?.ok ? now : sv;
   const along = anchors
     .map((anchor, i) => ({ anchor, ref: refs[i] as EntityRef }))
@@ -138,7 +139,7 @@ export function dimensionAt(
   c: DrawingController,
   p: Pick<SheetPointer, 'at' | 'tol'>,
 ): SizePick | null {
-  const b = c.partBuilt();
+  const b = c.built();
   const sheetId = c.sheet()?.id;
   const composed = b?.build.sheets.find((s) => s.sheetId === sheetId);
   if (!b || !composed) return null;
@@ -147,7 +148,7 @@ export function dimensionAt(
   if (hit?.source.kind !== 'placement') return null;
   const id = hit.source.placementId;
   const placement = b.drawing.placements.find((x) => x.id === id);
-  const annotation = b.part.annotations?.find((a) => a.id === placement?.annotationId);
+  const annotation = annotationsOf(b).find((a) => a.id === placement?.annotationId);
   const placed = b.build.placed.find((x) => x.placementId === id);
   if (!placement || !annotation || !placed) return null;
   const sizeKinds: Annotation['kind'][] = [
@@ -176,7 +177,7 @@ export function notASize(a: Annotation): string | undefined {
 // Datums
 // ---------------------------------------------------------------------------------------------
 
-function datumBase(b: PartBuilt): Omit<DatumFeatureAnnotation, 'refs' | 'at'> {
+function datumBase(b: Built): Omit<DatumFeatureAnnotation, 'refs' | 'at'> {
   return {
     id: host.ulid(),
     kind: 'datumFeature',
@@ -193,7 +194,7 @@ function place(
   layout: PlacementLayout,
   label: string,
 ): boolean {
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   const placement: AnnotationPlacement = {
     id: host.ulid(),
@@ -204,7 +205,7 @@ function place(
   const ok = c.apply(
     {
       kind: 'addAnnotation',
-      partId: b.part.id,
+      ...b.owner,
       annotation,
       place: { drawingId: b.drawing.id, placement },
     },
@@ -220,7 +221,7 @@ function place(
 /** A datum on the surface a picked edge line shows: the triangle on that line. One undo step. */
 export async function addDatumOnSurface(c: DrawingController, pick: EdgePick): Promise<boolean> {
   const s = await surfaceOfPick(c, pick);
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   if (!s.ok) {
     c.toast(s.message, 'error');
@@ -244,14 +245,14 @@ export async function addDatumOnSurface(c: DrawingController, pick: EdgePick): P
  * it. It sits in line with the dimension line, at the end nearer the pick.
  */
 export async function addDatumOnSize(c: DrawingController, size: SizePick): Promise<boolean> {
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   const why = notASize(size.annotation);
   if (why) {
     c.toast(why, 'error');
     return false;
   }
-  const taken = (b.part.annotations ?? []).find(
+  const taken = annotationsOf(b).find(
     (a) => a.kind === 'datumFeature' && a.appliesTo === size.annotation.id,
   );
   if (taken) {
@@ -303,7 +304,7 @@ export async function addDatumOnSize(c: DrawingController, size: SizePick): Prom
 // ---------------------------------------------------------------------------------------------
 
 function frameBase(
-  b: PartBuilt,
+  b: Built,
 ): Omit<GeometricToleranceAnnotation, 'refs' | 'characteristic' | 'zone'> {
   return {
     id: host.ulid(),
@@ -319,13 +320,13 @@ function frameBase(
  */
 export async function addFinish(c: DrawingController, pick: EdgePick): Promise<boolean> {
   const s = await surfaceOfPick(c, pick);
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   const annotation: SurfaceFinishAnnotation = {
     id: host.ulid(),
     kind: 'surfaceFinish',
     origin: { kind: 'drawing', drawingId: b.drawing.id },
-    refs: [s.ok ? s.ref : await refOf(c, pick.name, pick.ref ?? 'edge')],
+    refs: [s.ok ? s.ref : await refOf(c, pick.name, pick.ref ?? 'edge', pick.path)],
     standard: b.drawing.standard.surfaceFinish,
     process: 'any',
     requirements: [{ parameter: 'Ra', value: '1.6 um' }],
@@ -344,7 +345,7 @@ export async function addFinish(c: DrawingController, pick: EdgePick): Promise<b
 /** A frame on the surface a picked edge line shows: a leader with an arrow to that line. */
 export async function addFrameOnSurface(c: DrawingController, pick: EdgePick): Promise<boolean> {
   const s = await surfaceOfPick(c, pick);
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   if (!s.ok) {
     c.toast(s.message, 'error');
@@ -373,7 +374,7 @@ export async function addFrameOnSurface(c: DrawingController, pick: EdgePick): P
  * else the form of the axis or median plane (straightness, flatness), which needs no datum.
  */
 export function addFrameOnSize(c: DrawingController, size: SizePick): boolean {
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return false;
   const why = notASize(size.annotation);
   if (why) {
@@ -384,10 +385,11 @@ export function addFrameOnSize(c: DrawingController, size: SizePick): boolean {
   // A datum on this feature itself is not a datum for its own frame: the dimension's faces (an
   // edge's are in its name), and any datum sitting on this dimension's line.
   const own = new Set(
-    size.annotation.refs.flatMap((r) => [
-      r.name,
-      ...(r.kind === 'edge' ? edgeFaceNames(r.name) : []),
-    ]),
+    size.annotation.refs.flatMap((r) =>
+      [r.name, ...(r.kind === 'edge' ? edgeFaceNames(r.name) : [])].map(
+        (n) => `${pathKey(r.path)}|${n}`,
+      ),
+    ),
   );
   const onLine = new Set(
     b.drawing.placements
@@ -399,12 +401,12 @@ export function addFrameOnSize(c: DrawingController, size: SizePick): boolean {
       )
       .map((p) => p.annotationId),
   );
-  const datum = (b.part.annotations ?? []).find(
+  const datum = annotationsOf(b).find(
     (a) =>
       a.kind === 'datumFeature' &&
       a.appliesTo !== size.annotation.id &&
       !onLine.has(a.id) &&
-      !a.refs.some((r) => own.has(r.name)),
+      !a.refs.some((r) => own.has(`${pathKey(r.path)}|${r.name}`)),
   );
   const frame: GeometricToleranceAnnotation = {
     ...frameBase(b),

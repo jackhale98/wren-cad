@@ -61,13 +61,19 @@ export function ownerOf(doc: WrenDoc, of: AnnotationOwner): Owner | undefined {
   return item && { item, index, base: `/assemblies/${index}` };
 }
 
-/** What an assembly's annotation measures is on a component, which each of its refs names (or on the assembly's own origin). */
-export function pathProblem(owner: Owner, a: Pick<Annotation, 'refs'>): string | undefined {
+/** What an assembly's annotation measures is on a component, which each of its refs names. */
+export function pathProblem(
+  owner: Owner,
+  a: Pick<Annotation, 'kind' | 'refs'>,
+): string | undefined {
   const named = a.refs.filter((r) => r.path !== undefined && r.path.length > 0).length;
   if (owner.part) {
     return named > 0 ? 'A part’s annotation cannot refer to a component of an assembly' : undefined;
   }
-  const loose = a.refs.some((r) => !r.path?.length && !r.name.startsWith('origin:'));
+  const loose = a.refs.some((r) => !r.path?.length);
+  // A callout without a ref is of a feature of the part, wherever that is: here it has to say.
+  if (a.kind === 'holeCallout' && a.refs.length === 0)
+    return 'A hole callout has to name its component';
   return loose ? 'A reference in an assembly has to name its component' : undefined;
 }
 
@@ -88,11 +94,11 @@ export function compileAnnotationCommand(
     case 'addAnnotation':
       return compileAdd(doc, owner, cmd, used);
     case 'updateAnnotation':
-      return compileUpdate(doc, owner, cmd);
+      return compileUpdate(owner, cmd);
     case 'removeAnnotation':
       return compileRemove(doc, owner, cmd);
     case 'reattachAnnotation':
-      return compileReattach(doc, owner, cmd);
+      return compileReattach(owner, cmd);
   }
 }
 
@@ -138,7 +144,7 @@ function compileAdd(
   return { ok: true, label: `Add ${describeAnnotation(a)}`, ops };
 }
 
-function compileUpdate(doc: WrenDoc, owner: Owner, cmd: Cmd<'updateAnnotation'>): Compiled {
+function compileUpdate(owner: Owner, cmd: Cmd<'updateAnnotation'>): Compiled {
   const { item } = owner;
   const k = (item.annotations ?? []).findIndex((a) => a.id === cmd.annotationId);
   const old = item.annotations?.[k];
@@ -226,7 +232,7 @@ function compileRemove(doc: WrenDoc, owner: Owner, cmd: Cmd<'removeAnnotation'>)
   };
 }
 
-function compileReattach(doc: WrenDoc, owner: Owner, cmd: Cmd<'reattachAnnotation'>): Compiled {
+function compileReattach(owner: Owner, cmd: Cmd<'reattachAnnotation'>): Compiled {
   const { item } = owner;
   const k = (item.annotations ?? []).findIndex((a) => a.id === cmd.annotationId);
   const old = item.annotations?.[k];

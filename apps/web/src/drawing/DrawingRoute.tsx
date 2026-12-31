@@ -239,7 +239,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   const inspector = b ? (
     ui.selected?.kind === 'view' ? (
       <ViewPanelBody c={c} b={b} size={size} />
-    ) : ui.selected?.kind === 'placement' && b.kind === 'part' ? (
+    ) : ui.selected?.kind === 'placement' ? (
       <AnnotationPanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'note' ? (
       <NotePanelBody c={c} b={b} size={size} />
@@ -272,7 +272,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
         className="flex flex-col gap-2 px-4 pb-4 text-xs text-fg-muted"
         data-testid="inspector-empty"
       >
-        <p>Select a view or {b.kind === 'part' ? 'an annotation' : 'a balloon'} to edit it.</p>
+        <p>Select a view or an annotation to edit it.</p>
         <p>
           Drag a view to move it. Select one and drag an arrow out of its edge to add a view that
           stays aligned.
@@ -375,13 +375,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     }
   };
 
-  const hintText =
-    ui.hint?.text ??
-    (ui.tool === 'note' && b?.kind === 'assembly'
-      ? 'Click where the note goes on the sheet'
-      : ui.tool !== 'select'
-        ? PROMPTS[ui.tool]
-        : undefined);
+  const hintText = ui.hint?.text ?? (ui.tool !== 'select' ? PROMPTS[ui.tool] : undefined);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>): boolean | undefined => {
     if (e.key === 'Escape') {
@@ -530,7 +524,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           fitKey={sheet?.id ?? 'none'}
           label={
             b && sheet
-              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${b.kind === 'part' ? `${b.drawing.placements.length} annotations` : `${b.drawing.balloons?.length ?? 0} balloons`}, ${attentionN} needing attention`
+              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${`${b.drawing.placements.length} annotations`}${b.kind === 'assembly' ? `, ${b.drawing.balloons?.length ?? 0} balloons` : ''}, ${attentionN} needing attention`
               : 'Drawing sheet'
           }
           selected={selectedKeys}

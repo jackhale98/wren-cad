@@ -105,6 +105,7 @@ import {
   flipSection,
   removeView,
   setAligned,
+  setWhole,
   updateView,
 } from './ops-views';
 import {
@@ -113,10 +114,9 @@ import {
   type Built,
   configurationsOf,
   type PartBuilt,
-  viewData,
 } from './pipeline';
 import { printDrawing } from './print';
-import type { DrawingUiState, Selected } from './state';
+import { type DrawingUiState, pathKey, type Selected } from './state';
 
 type Touch = 'md' | 'touch';
 
@@ -357,6 +357,9 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
       {...(b.kind === 'assembly'
         ? {
             exploded: explodedChoice(c, b, view),
+            ...(view.kind === 'section'
+              ? { whole: wholeChoice(c, b, sel?.kind === 'view' ? sel.path : undefined) }
+              : {}),
             balloons: {
               count: (b.drawing.balloons ?? []).filter((x) => x.viewId === view.id).length,
               onArrange: () => arrangeViewBalloons(c, view.id),
@@ -372,13 +375,47 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
   );
 }
 
+/** Which components the sections leave whole, and the one that was clicked. */
+function wholeChoice(
+  c: DrawingController,
+  b: AssemblyBuilt,
+  picked: readonly Id[] | undefined,
+): NonNullable<ViewInspectorProps['whole']> {
+  const nameOf = (path: readonly Id[]) => {
+    const names = path.map((_, i) => {
+      const at = resolveInstancePath(b.doc, b.assembly.id, path.slice(0, i + 1));
+      return at.ok ? at.value.instance.name : undefined;
+    });
+    return names.includes(undefined) ? undefined : names.join(' › ');
+  };
+  const uncut = b.drawing.uncut ?? [];
+  const keys = new Set(uncut.map(pathKey));
+  // What is left whole covers the parts in it.
+  const holder = picked && uncut.find((p) => p.every((id, i) => picked[i] === id));
+  const of = holder ?? picked;
+  const name = of && nameOf(of);
+  const all = b.assembly.instances.map((i) => ({ key: i.id, name: i.name }));
+  return {
+    ...(of && name
+      ? { picked: { name, whole: !!holder, onChange: (on: boolean) => setWhole(c, of, on) } }
+      : {}),
+    list: uncut.flatMap((p) => {
+      const n = nameOf(p);
+      return n ? [{ key: pathKey(p), name: n }] : [];
+    }),
+    options: all.filter((x) => !keys.has(x.key)),
+    onAdd: (key) => setWhole(c, key.split('/'), true),
+    onRemove: (key) => setWhole(c, key.split('/'), false),
+  };
+}
+
 export function AnnotationPanelBody({
   c,
   b,
   size,
 }: {
   c: DrawingController;
-  b: PartBuilt;
+  b: Built;
   size: Touch;
 }) {
   const sel = c.ui.get().selected;
@@ -387,7 +424,7 @@ export function AnnotationPanelBody({
   if (!placement) return null;
   const a: Annotation | undefined = annotationsOf(b).find((x) => x.id === placement.annotationId);
   if (!a) return null;
-  const res = viewData(b, placement.viewId)?.resolutions.get(a.id);
+  const res = b.resolutionsIn(placement.viewId)?.get(a.id);
   const state = res?.state ?? 'needsAttention';
   const problems = problemsOf(b, a.id);
   // The size the tolerance editor works from is the value the sheet draws (`res.value`: the
@@ -399,7 +436,8 @@ export function AnnotationPanelBody({
   const measured =
     drawn !== undefined ? (a.kind === 'angle' ? (drawn * 180) / Math.PI : drawn) : undefined;
   const text = valueText(a, res);
-  const src = sourceText(b.part, a);
+  const part = b.modelAt(a.refs[0]?.path)?.part;
+  const src = part && sourceText(part, a);
   const leader = leaderInfo(b, placement.id);
   // A leader is edited as drawn (a datum the layout moved off a dimension's text end).
   const placed = b.build.placed.find((p) => p.placementId === placement.id);
@@ -491,7 +529,7 @@ function appliesToInfo(
     return undefined;
   const dim = annotationsOf(b).find((x) => x.id === a.appliesTo);
   if (!dim) return { dimension: '', missing: true };
-  const res = viewData(b, viewId)?.resolutions.get(dim.id);
+  const res = b.resolutionsIn(viewId)?.get(dim.id);
   const value = res?.state === 'ok' ? res.value : undefined;
   const n = value !== undefined ? `${Math.round(value * 1000) / 1000} ` : '';
   const what = dim.kind === 'diameter' ? `the Ø${n}diameter` : `the ${n}width`;

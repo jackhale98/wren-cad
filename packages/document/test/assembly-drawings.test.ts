@@ -369,9 +369,9 @@ describe('annotations of an assembly (7)', () => {
     const add = (annotation: Annotation, more = {}) =>
       refusal(doc, { kind: 'addAnnotation', ...owner, annotation, ...more } as Command);
     expect(add(a(801, null))).toBe('A reference in an assembly has to name its component');
-    const origin = a(801, null);
-    origin.refs = [{ name: 'origin:XY', kind: 'plane' as never }];
-    expect(add(origin)).not.toMatch(/component/);
+    const callout = { ...a(801), kind: 'holeCallout', refs: [], text: undefined };
+    const source = { kind: 'feature', featureId: 'H' };
+    expect(add({ ...callout, source } as unknown as Annotation)).toMatch(/callout has to name/);
     expect(
       refusal(doc, { kind: 'addAnnotation', partId: id(3), annotation: a(801) } as Command),
     ).toMatch(/cannot refer to a component/);

@@ -23,7 +23,8 @@ export type DrawingTool =
 export type DrawingPanel = 'inspector' | 'views' | 'import' | 'attention' | 'sheet' | 'export';
 
 export type Selected =
-  | { kind: 'view'; id: Id }
+  /** `path`: of an assembly, the component whose line or cut face was clicked. */
+  | { kind: 'view'; id: Id; path?: Id[] }
   | { kind: 'placement'; id: Id }
   | { kind: 'note'; id: Id }
   | { kind: 'table'; id: Id }
@@ -54,6 +55,8 @@ export interface EdgePick {
   cut?: true;
   /** M4.1: construction geometry (ADR-095), `name` is its construction ref name. */
   construction?: true;
+  /** In a view of an assembly: the component it is on. */
+  path?: Id[];
   /** How the picked run is drawn: visible, a tangent (smooth) edge or a hidden one (M4.1). */
   role?: 'visible' | 'tangent' | 'hidden';
   /** `point`: a construction point (M4.1). `other`: a curve that is neither a line nor an arc. */
@@ -68,6 +71,19 @@ export interface EdgePick {
    */
   geom?: { a: Vec2; b: Vec2 } | { centre: Vec2; radius: number; full: boolean };
 }
+
+/** Why a dimension between components is not drawn where the view takes them apart. */
+export const APART =
+  'This view takes the two components apart. Put the dimension in a view that is not exploded';
+
+/** A component's path as a key; '' in a drawing of a part. */
+export const pathKey = (path: readonly Id[] | undefined): string => path?.join('/') ?? '';
+
+/** Whether both are on one component: two of the same part have the same names. */
+export const sameOwner = (
+  a: { path?: readonly Id[] } | undefined,
+  b: { path?: readonly Id[] } | undefined,
+): boolean => pathKey(a?.path) === pathKey(b?.path);
 
 export interface ToolHint {
   /** The prompt chip text. */

@@ -14,17 +14,17 @@ import { viewName } from './model';
 import { createDimension, LEADER, refOf, standClear } from './ops-annot';
 import { runMarkAction } from './ops-marks';
 import { cornersOf } from './ops-overall';
-import { holeCalloutData, type PartBuilt } from './pipeline';
+import { annotationsOf, type Built, holeCalloutData } from './pipeline';
 import { holeOfWall, holeSizeOf } from './rounds';
-import type { EdgePick, HintAction } from './state';
+import { type EdgePick, type HintAction, pathKey } from './state';
 
 const SIGNS: Record<string, string> = { depth: ' ↧', counterbore: '⌴ ', countersink: '⌵ ' };
 const plain = (runs: readonly TextRun[]) =>
   runs.map((r) => (r.kind === 'text' ? r.text : (SIGNS[r.id] ?? ''))).join('');
 
 /** The Hole feature whose faces a picked edge or outline is on. */
-export function holeOfPick(b: PartBuilt, pick: EdgePick): HoleFeature | null {
-  const part = b.main.doc.parts.find((p) => p.id === b.part.id);
+export function holeOfPick(b: Built, pick: EdgePick): HoleFeature | null {
+  const part = b.modelAt(pick.path)?.part;
   for (const name of [pick.face, pick.name])
     for (const m of (name ?? '').matchAll(/F([0-9A-Za-z]+):hole\(/g)) {
       const f = part?.features.find((x) => x.id === m[1]);
@@ -34,26 +34,27 @@ export function holeOfPick(b: PartBuilt, pick: EdgePick): HoleFeature | null {
 }
 
 /** How many there are of a hole, pattern and mirror copies included. */
-export function holeCount(b: PartBuilt, holeId: Id): number {
+export function holeCount(b: Built, holeId: Id, path?: readonly Id[]): number {
   const walls = new Set<string>();
-  for (const body of b.main.result.bodies)
-    for (const n of body.mesh.faceNames)
-      if (holeOfWall(n) === holeId) walls.add(n.replace(/#\d+$/, ''));
+  for (const n of b.modelAt(path)?.faceNames() ?? [])
+    if (holeOfWall(n) === holeId) walls.add(n.replace(/#\d+$/, ''));
   return Math.max(1, walls.size);
 }
 
 /** `4× M5 ↧14`: the first line of a hole's callout. */
-export function calloutText(b: PartBuilt, hole: HoleFeature): string {
+export function calloutText(b: Built, hole: HoleFeature, path?: readonly Id[]): string {
+  const model = b.modelAt(path);
   const a = { source: { kind: 'feature', featureId: hole.id } } as HoleCalloutAnnotation;
-  const data = holeCalloutData(b.main.doc, a, holeCount(b, hole.id));
+  const data = model && holeCalloutData(model.doc, a, holeCount(b, hole.id, path));
   const [first] = data ? holeCalloutLines(data, b.drawing.style.numbers) : [];
   return first ? plain(first) : 'hole callout';
 }
 
 /** What the prompt offers when a hole's circle or side was picked first. */
-export function holeActions(b: PartBuilt, pick: EdgePick, hole: HoleFeature): HintAction[] {
-  const size = holeSizeOf(b.main.doc, hole);
-  const out: HintAction[] = [{ id: 'callout', label: calloutText(b, hole) }];
+export function holeActions(b: Built, pick: EdgePick, hole: HoleFeature): HintAction[] {
+  const model = b.modelAt(pick.path);
+  const size = model && holeSizeOf(model.doc, hole);
+  const out: HintAction[] = [{ id: 'callout', label: calloutText(b, hole, pick.path) }];
   if (pick.shape !== 'circle' || !pick.geom || !('radius' in pick.geom)) return out;
   const d = 2 * pick.geom.radius;
   const drill = size?.thread && Math.abs(d - size.diameter) < 1e-3;
@@ -70,7 +71,7 @@ export async function runHintAction(
 ): Promise<void> {
   if (id === 'mark' || id === 'boltCircle') return runMarkAction(c, id);
   const pick = c.ui.get().hint?.picks[0];
-  const b = c.partBuilt();
+  const b = c.built();
   const hole = b && pick ? holeOfPick(b, pick) : null;
   if (!b || !pick) return;
   const before = c.ui.get().selected;
@@ -98,8 +99,8 @@ export async function placeOwn(
   viewId: Id,
   what: string,
 ): Promise<boolean> {
-  const b = c.partBuilt();
-  const own = (b?.part.annotations ?? []).filter(is);
+  const b = c.built();
+  const own = (b ? annotationsOf(b) : []).filter(is);
   if (!b || own.length === 0) return false;
   const placed = b.drawing.placements.find((p) => own.some((a) => a.id === p.annotationId));
   if (placed) {
@@ -130,9 +131,12 @@ export async function addHoleCallout(
   hole: HoleFeature,
   pick: EdgePick,
 ): Promise<void> {
-  const b = c.partBuilt();
+  const b = c.built();
   if (!b) return;
-  const same = (a: Annotation) => a.kind === 'holeCallout' && a.source.featureId === hole.id;
+  const same = (a: Annotation) =>
+    a.kind === 'holeCallout' &&
+    a.source.featureId === hole.id &&
+    pathKey(a.refs[0]?.path) === pathKey(pick.path);
   if (await placeOwn(c, same, pick.viewId, 'This hole’s callout')) return;
   // The leader goes to the hole that was picked, not to the first of its copies.
   const wall = [pick.face, ...pick.name.replace(/^edge\(|\)$/g, '').split('|')].find(
@@ -142,7 +146,7 @@ export async function addHoleCallout(
     id: host.ulid(),
     kind: 'holeCallout',
     origin: { kind: 'drawing', drawingId: b.drawing.id },
-    refs: wall ? [await refOf(c, wall, 'face')] : [],
+    refs: wall ? [await refOf(c, wall, 'face', pick.path)] : [],
     source: { kind: 'feature', featureId: hole.id },
   };
   const placement = {
@@ -152,7 +156,7 @@ export async function addHoleCallout(
     layout: await standClear(c, annotation, pick.viewId, LEADER),
   };
   const place = { drawingId: b.drawing.id, placement };
-  const add = { kind: 'addAnnotation' as const, partId: b.part.id, annotation, place };
+  const add = { kind: 'addAnnotation' as const, ...b.owner, annotation, place };
   if (c.apply(add, 'Add hole callout', placingKey(placement.id))) {
     c.select({ kind: 'placement', id: placement.id });
     c.patch({ fresh: [placement.id] });

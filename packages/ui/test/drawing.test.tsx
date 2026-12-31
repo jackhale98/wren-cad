@@ -431,7 +431,7 @@ describe('DrawingToolbar by what is drawn', () => {
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label')?.replace(/ \(.*/, ''));
 
-  it('a part has dimensions, an assembly balloons and a parts list', async () => {
+  it('both have dimensions, an assembly balloons and a parts list too', async () => {
     const onTool = vi.fn();
     const { rerender } = renderUI(<DrawingToolbar active="select" onTool={onTool} />);
     expect(tools()).toContain('Dimension');
@@ -442,6 +442,12 @@ describe('DrawingToolbar by what is drawn', () => {
       'Add view',
       'Section view',
       'Detail view',
+      'Dimension',
+      'Angular dimension',
+      'Ordinate dimension',
+      'Datum',
+      'Tolerance frame',
+      'Surface finish',
       'Note',
       'Balloon',
       'Balloon all items',
@@ -650,6 +656,27 @@ describe('ViewInspector', () => {
       {...over}
     />
   );
+
+  it('a section of an assembly: which components it does not cut (59)', async () => {
+    const [onAdd, onRemove, onChange] = [vi.fn(), vi.fn(), vi.fn()];
+    renderUI(
+      base({
+        whole: {
+          picked: { name: 'Shaft 1', whole: false, onChange },
+          list: [{ key: 'p', name: 'Pin 1' }],
+          options: [{ key: 's', name: 'Shaft 1' }],
+          onAdd,
+          onRemove,
+        },
+      }),
+    );
+    await userEvent.click(screen.getByRole('switch', { name: 'Do not section Shaft 1' }));
+    expect(onChange).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Section Pin 1 again' }));
+    expect(onRemove).toHaveBeenCalledWith('p');
+    await userEvent.selectOptions(screen.getByLabelText('Component not to section'), 's');
+    expect(onAdd).toHaveBeenCalledWith('s');
+  });
 
   it('of an assembly: which exploded view it shows, or the view it follows', async () => {
     const onChange = vi.fn();

@@ -10,7 +10,7 @@ import type {
 import { describe, expect, it, vi } from 'vitest';
 import { attentionRows, valueText, withLastValues } from './adapters';
 import { createDrawingKernel, drawingKernelOver } from './kernel';
-import type { Built } from './pipeline';
+import { type Built, partAccess } from './pipeline';
 
 const dim = (kind: Annotation['kind'], extra: object = {}) =>
   ({ id: 'A', kind, origin: { kind: 'model' }, refs: [], ...extra }) as Annotation;
@@ -48,14 +48,16 @@ describe('needs attention rows', () => {
       configurations: [],
       features: [{ id: 'F', name: 'Fillet 1' }],
     };
+    const main = {
+      doc: { parts: [part] },
+      result: { features: [{ featureId: 'F', state: 'error' }] },
+      resolutions: new Map([['A', res({ state: 'needsAttention' })]]),
+    };
     const b = {
       kind: 'part',
       part,
-      main: {
-        doc: { parts: [part] },
-        result: { features: [{ featureId: 'F', state: 'error' }] },
-        resolutions: new Map([['A', res({ state: 'needsAttention' })]]),
-      },
+      main,
+      ...partAccess({ views: [] } as never, part as never, main as never, new Map()),
       lastValues: new Map([['A', '120 mm']]),
       drawing: { sheets: [{ id: 'S', name: 'Sheet 1' }], views: [] },
       build: {
@@ -108,11 +110,9 @@ describe('what a dimension last said', () => {
       kind: 'part',
       drawing: { id },
       part: { annotations: [dim('diameter')] },
-      main: {
-        resolutions: new Map([
-          ['A', value === undefined ? res({ state: 'needsAttention' }) : res({ value })],
-        ]),
-      },
+      resolutionsIn: () =>
+        new Map([['A', value === undefined ? res({ state: 'needsAttention' }) : res({ value })]]),
+      modelAt: () => undefined,
     }) as unknown as Built;
   const said = (b: Built) => (b.kind === 'part' ? b.lastValues?.get('A') : undefined);
 

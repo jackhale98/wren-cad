@@ -86,7 +86,7 @@ export interface ConfigurationModel {
 
 export interface DrawingBuildInput {
   drawing: Drawing;
-  /** Subject part's annotations (none for an assembly); undefined = the subject is missing. */
+  /** Annotations of the part or the assembly; undefined = the subject is missing. */
   annotations: readonly Annotation[] | undefined;
   configurationIds: ReadonlySet<Id>;
   /** Part bounds (`ShapeForDrawing.bounds`). */
@@ -99,7 +99,11 @@ export interface DrawingBuildInput {
   evaluateAnnotation: (expr: Expr, kind: 'length' | 'angle') => number | undefined;
   resolveRef?: RefResolver;
   projections: ReadonlyMap<Id, ViewProjection>;
-  resolutions: (configurationId: Id | null) => ReadonlyMap<Id, AnnotationResolution> | undefined;
+  /** `view`: the one they are for; an exploded view has the components elsewhere. */
+  resolutions: (
+    configurationId: Id | null,
+    view: DrawingView,
+  ) => ReadonlyMap<Id, AnnotationResolution> | undefined;
   /**
    * The model of a configuration a view shows, when it is not the drawing's own: its values,
    * callout numbers and box. Absent (or undefined): what this input says for the drawing.
@@ -190,7 +194,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
   for (const v of drawing.views) {
     const sol = views.get(v.id);
     if (!sol?.ok || !input.annotations) continue;
-    const res = input.resolutions(viewConfiguration(drawing, v)) ?? new Map();
+    const res = input.resolutions(viewConfiguration(drawing, v), v) ?? new Map();
     const model = modelOf(v);
     const annotations = byId(model.annotations);
     const projection = input.projections.get(v.id);

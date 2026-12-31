@@ -64,7 +64,10 @@ export interface AttentionInput {
   configurationIds: ReadonlySet<Id>;
   views: ReadonlyMap<Id, ViewSolution>;
   /** Resolutions for a configuration (`null` = Default), as the regen returned them. */
-  resolutions: (configurationId: Id | null) => ReadonlyMap<Id, AnnotationResolution> | undefined;
+  resolutions: (
+    configurationId: Id | null,
+    view: DrawingView,
+  ) => ReadonlyMap<Id, AnnotationResolution> | undefined;
   /** Semantic checks (packages/document `annotationIssues`, injected). */
   annotationIssues: (annotation: Annotation, standard: GpsStandard) => AnnotationIssue[];
   /** A view's own configuration, when it is not the drawing's: its annotations and checks. */
@@ -332,7 +335,7 @@ export function aggregateAttention(input: AttentionInput): AttentionEntry[] {
       viewId: p.viewId,
     };
     const base = { subject, ...(sheetId ? { sheetId } : {}), ...(z ? { zone: z } : {}) };
-    const res = input.resolutions(conf)?.get(p.annotationId);
+    const res = view && input.resolutions(conf, view)?.get(p.annotationId);
     if (p.suppressed) {
       out.push({
         ...base,
