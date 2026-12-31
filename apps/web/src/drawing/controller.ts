@@ -29,6 +29,7 @@ import { drawingName, newDrawing, ratioExpr, suggestScale, usableArea } from './
 import { removePlacement } from './ops-annot';
 import { removeBalloon } from './ops-balloons';
 import { removeMark } from './ops-marks';
+import { removeSheetNote } from './ops-notes';
 import { recallSheet } from './ops-sheets';
 import { removeTable } from './ops-tables';
 import { removeView } from './ops-views';
@@ -270,6 +271,7 @@ export class DrawingController {
     else if (sel?.kind === 'table') removeTable(this, sel.id);
     else if (sel?.kind === 'balloon') removeBalloon(this, sel.id);
     else if (sel?.kind === 'mark') removeMark(this, sel.id);
+    else if (sel?.kind === 'note') removeSheetNote(this, sel.id);
   }
 
   /**

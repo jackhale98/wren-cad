@@ -208,11 +208,10 @@ export const drawingTools: readonly ToolDef[] = [
   {
     id: 'note',
     label: 'Note',
-    hint: 'Pick an edge for the leader',
+    hint: 'Click an edge for a leader, or a free place on the sheet',
     icon: <StickyNote className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'centerLine',

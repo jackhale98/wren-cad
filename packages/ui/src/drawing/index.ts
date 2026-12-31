@@ -30,6 +30,7 @@ export {
 } from './ExportPanel';
 export { type HitRegion, type HitResult, hitTest, itemDistance, sourceKey } from './hit';
 export { ImportPanel, type ImportPanelProps, type ImportRow } from './ImportPanel';
+export { NoteInspector, type NoteInspectorProps } from './NoteInspector';
 export { PartsListInspector, type PartsListInspectorProps } from './PartsListInspector';
 export { SHEET_SIZE_LABELS, SheetSettings, type SheetSettingsProps } from './SheetSettings';
 export { type SheetTab, SheetTabs, type SheetTabsProps } from './SheetTabs';

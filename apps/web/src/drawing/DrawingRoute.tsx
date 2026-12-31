@@ -51,6 +51,7 @@ import {
   BalloonPanelBody,
   ExportPanelBody,
   ImportPanelBody,
+  NotePanelBody,
   SheetPanelBody,
   setTitleField,
   TablePanelBody,
@@ -103,7 +104,7 @@ const PROMPTS: Partial<Record<DrawingTool, string>> = {
   datum: 'Pick the line of a surface, or a size dimension for its feature of size',
   gdt: 'Pick the line of a surface, or a size dimension for its feature of size',
   finish: 'Pick the edge the surface finish is on',
-  note: 'Pick the edge the note points at',
+  note: 'Click an edge for a note with a leader, or a free place on the sheet',
   centerLine: 'Pick a circle or an arc, or two edges for a line midway between them',
   balloon: 'Pick a line of a component, or drag from it to where the balloon goes',
   reattach: 'Pick the geometry again',
@@ -239,6 +240,8 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       <ViewPanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'placement' && b.kind === 'part' ? (
       <AnnotationPanelBody c={c} b={b} size={size} />
+    ) : ui.selected?.kind === 'note' ? (
+      <NotePanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'table' ? (
       <TablePanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'balloon' && b.kind === 'assembly' ? (

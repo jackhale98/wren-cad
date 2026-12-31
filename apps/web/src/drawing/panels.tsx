@@ -24,6 +24,7 @@ import {
   DrawingExportPanel,
   ImportPanel,
   type LeaderInfo,
+  NoteInspector,
   PartsListInspector,
   SheetSettings,
   TableInspector,
@@ -91,6 +92,7 @@ import {
   setDiameterForm,
   setDirection,
 } from './ops-forms';
+import { removeSheetNote, updateSheetNote } from './ops-notes';
 import { addSheet, deleteSheet, moveViewToSheet, planViewMove, sheetContents } from './ops-sheets';
 import { removeTable, updateTable } from './ops-tables';
 import {
@@ -553,6 +555,20 @@ export function TablePanelBody({ c, b, size }: { c: DrawingController; b: Built;
   );
 }
 
+export function NotePanelBody({ c, b, size }: { c: DrawingController; b: Built; size: Touch }) {
+  const sel = c.ui.get().selected;
+  const note = sel?.kind === 'note' ? b.drawing.notes.find((n) => n.id === sel.id) : undefined;
+  if (!note) return null;
+  return (
+    <NoteInspector
+      note={note}
+      onText={(text) => updateSheetNote(c, { ...note, text }, 'Edit note')}
+      onDelete={() => removeSheetNote(c, note.id)}
+      size={size}
+    />
+  );
+}
+
 export function BalloonPanelBody({
   c,
   b,
@@ -718,6 +734,7 @@ export function AttentionPanelBody({
     <AttentionPanel
       rows={attentionRows(b).map((r) => (reviewOnly ? { ...r, reattachable: false } : r))}
       selectedKey={selectedKey}
+      {...(c.ui.get().error ? { notBuilt: c.ui.get().error ?? '' } : {})}
       size={size}
       onSelect={(key) => {
         const e = entries.find((x) => x.key === key);

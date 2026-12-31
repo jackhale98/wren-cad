@@ -10,3 +10,4 @@ export * from './construction';
 export * from './hatch';
 export * from './obstacles';
 export * from './rounds';
+export * from './table-place';

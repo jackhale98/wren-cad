@@ -20,6 +20,7 @@ import {
   labelItems,
   type TableData,
   tableItems,
+  wrapText,
 } from './compose';
 
 /** A box, or a segment (cut lines: a diagonal line's box would block far more than the line). */
@@ -31,7 +32,8 @@ export type ObstacleKind =
   | 'cutLine'
   | 'detailCircle'
   | 'titleBlock'
-  | 'table';
+  | 'table'
+  | 'note';
 
 export interface SheetObstacle {
   kind: ObstacleKind;
@@ -211,6 +213,16 @@ export function sheetObstacles(input: SheetObstaclesInput): SheetObstacles {
     if (!data) continue;
     const box = boxOf(tableItems(t, data, drawing).flatMap((it) => primitiveBoxPoints(it)));
     if (box) obstacles.push({ kind: 'table', shape: { kind: 'box', box } });
+  }
+  const h = drawing.style.text.note;
+  for (const n of drawing.notes) {
+    if (n.sheetId !== sheetId) continue;
+    const size = n.height ?? h;
+    const lines = wrapText(n.text, size, n.width);
+    const wide = Math.max(...lines.map((t) => textWidth(t, size)));
+    const [x, y] = n.position;
+    const box: Box2 = { min: [x, y - lines.length * 1.6 * size], max: [x + wide, y] };
+    obstacles.push({ kind: 'note', shape: { kind: 'box', box } });
   }
   return { frame, titleBlock, obstacles };
 }

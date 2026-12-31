@@ -40,6 +40,7 @@ import {
 } from './ops-gdt';
 import { addHoleCallout, holeActions, holeOfPick } from './ops-holes';
 import { pickMark } from './ops-marks';
+import { addSheetNote } from './ops-notes';
 import { cornerActions } from './ops-overall';
 import type { DrawingTool, EdgePick, Selected } from './state';
 
@@ -163,6 +164,11 @@ export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
           else addFrameOnSize(c, size);
           return;
         }
+      }
+      // A note off every line, or on an assembly's sheet, stands on the sheet by itself.
+      if (tool === 'note' && (c.built()?.kind === 'assembly' || !edgeAt(c, q))) {
+        addSheetNote(c, q.at);
+        return;
       }
       // The middle of a centre mark means its circle, before the axes that cross there.
       const measures = CONSTRUCTION_TOOLS.has(tool);

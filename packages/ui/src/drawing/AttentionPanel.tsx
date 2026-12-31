@@ -27,6 +27,8 @@ export interface AttentionPanelProps {
   onChoose?(key: string, id: string): void;
   selectedKey?: string | null;
   size?: 'md' | 'touch';
+  /** Why the drawing could not be built from the model as it is: then the rows would be old. */
+  notBuilt?: string;
 }
 
 const ICON = {
@@ -54,6 +56,7 @@ export function AttentionPanel({
   onReattach,
   onChoose,
   selectedKey,
+  notBuilt,
   size = 'md',
 }: AttentionPanelProps) {
   const [q, setQ] = useState('');
@@ -67,6 +70,15 @@ export function AttentionPanel({
   }, [rows, q]);
   const touch = size === 'touch';
   const n = rows.filter((r) => r.severity === 'attention').length;
+  if (notBuilt) {
+    return (
+      <div data-testid="attention-panel">
+        <EmptyState icon={TriangleAlert} title="The drawing could not be brought up to date">
+          {notBuilt}
+        </EmptyState>
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
       <div data-testid="attention-panel">

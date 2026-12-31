@@ -361,3 +361,65 @@ test('import: values, where it goes and why not, the chamfer in profile, the axi
   expect(s.texts).toContain('45');
   await shot(page, 'imported');
 });
+
+test('a free note on the sheet: typed, moved, deleted (7)', async ({ page }) => {
+  const { o } = await blockDrawing(page);
+  const notes = async () => (await sheet(page)).notes;
+  await tool(page, 'note');
+  const at: Point = [o.max[0] + 30, o.max[1]];
+  await clickSheet(page, at);
+  await expect.poll(async () => (await notes()).length).toBe(1);
+  const text = page.getByRole('textbox', { name: 'Note text' });
+  await text.fill('Break sharp edges 0.3');
+  await text.press('Enter');
+  await expect.poll(async () => (await notes())[0]?.text).toBe('Break sharp edges 0.3');
+  await built(page);
+  await dragSheet(page, [at[0] + 4, at[1] - 2], [at[0] + 24, at[1] - 22]);
+  await expect.poll(async () => (await notes())[0]?.position[0]).toBeCloseTo(at[0] + 20, 0);
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await notes()).length).toBe(0);
+});
+
+test('a dimension that is lost keeps its name, its last value and says why (10)', async ({
+  page,
+}) => {
+  await blockDrawing(page);
+  await panelTab(page, 'Views').click();
+  await page.getByTestId('add-standard-views').click();
+  await expect.poll(async () => (await sheet(page)).views.length).toBe(3);
+  await drawing(page).exact();
+  const top = viewOf(await built(page), 'projected', 'top')?.outline as { min: Point; max: Point };
+  // A corner of the base, R6.
+  const inset = 6 * (1 - Math.SQRT1_2);
+  const corner: Point = [top.min[0] + inset, top.min[1] + inset];
+  await tool(page, 'dimension');
+  await clickSheet(page, corner);
+  await clickSheet(page, corner);
+  await expect.poll(async () => (await part(page))?.annotations?.[0]?.kind).toBe('radius');
+  await place(page, [top.min[0] - 14, top.min[1] - 10]);
+  await built(page);
+  const p = (await part(page)) as NonNullable<Awaited<ReturnType<typeof part>>>;
+  // Too big for the base: the fillet fails, and with it the corner that is dimensioned.
+  const fillet = p.features.find((f) => f.type === 'fillet');
+  await app(page).apply({
+    kind: 'updateFeature',
+    partId: p.id,
+    featureId: fillet?.id,
+    feature: { ...fillet, radius: '60' },
+  });
+  await app(page).idle();
+  await panelTab(page, 'Attention').click();
+  const panel = page.getByTestId('attention-panel');
+  const row = panel.getByRole('listitem').first();
+  await expect(row).toContainText('was R6', { timeout: 20_000 });
+  await expect(row).toContainText('Fillet in Pillow block failed');
+  await shot(page, 'attention');
+  // Without any body the list does not claim that all is well.
+  await app(page).apply({
+    kind: 'setSuppressed',
+    partId: p.id,
+    featureId: p.features.find((f) => f.type === 'extrude')?.id,
+    suppressed: true,
+  });
+  await expect(panel).toContainText('The part has no solid bodies to draw', { timeout: 20_000 });
+});

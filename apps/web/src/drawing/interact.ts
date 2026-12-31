@@ -45,6 +45,7 @@ import { sectionTool, snapVertex, targetsOf } from './interact-section';
 import { dominantAxis, sideForDirection } from './model';
 import { updatePlacement } from './ops-annot';
 import { moveBalloon } from './ops-balloons';
+import { moveSheetNote } from './ops-notes';
 import { updateTable } from './ops-tables';
 import { addDetail, addProjectedView, cutPositionsOf, updateView } from './ops-views';
 import {
@@ -895,6 +896,7 @@ export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDr
     return drag;
   }
   if (s.kind === 'table') return moveTable(c, s.tableId, p.at);
+  if (s.kind === 'note') return moveSheetNote(c, s.noteId, p.at);
   if (s.kind === 'balloon') return moveBalloon(c, s.balloonId, p.at);
   if (s.kind === 'titleBlock' && s.slot) {
     const slot = s.slot;

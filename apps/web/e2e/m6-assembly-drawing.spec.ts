@@ -154,6 +154,48 @@ test('a drawing of an assembly: exploded view, parts list, balloons, PDF', async
   expect(readFileSync(await download.path()).toString('latin1')).toMatch(/^%PDF-/);
 });
 
+test('a parts list leaves the balloons free, and a note stands on the sheet (7, 55)', async ({
+  page,
+}) => {
+  await start(page);
+  await newDrawing(page);
+  await drawing(page).exact();
+  await built(page);
+  await tool(page, /^Balloon all/).click();
+  await built(page);
+  const b = (await drawing(page).balloons())[0];
+  if (!b) throw new Error('no balloon');
+  // Where the parts list goes by itself: just above the title block, at the right of the frame.
+  await tool(page, /^Parts list/).click();
+  await built(page);
+  const table = async () => (await doc(page)).drawings[0]?.tables[0];
+  const first = await table();
+  expect(first?.anchor).toBe('bottomRight');
+  const corner = first?.position as [number, number];
+  await page.getByTestId('drawing-undo').click();
+  await expect.poll(table).toBeUndefined();
+  await built(page);
+  await tool(page, /^Select/).click();
+  await sheetStill(page);
+  await drag(
+    page,
+    await sheetToPage(page, b.center),
+    await sheetToPage(page, [corner[0] - 20, corner[1] + 10]),
+  );
+  await built(page);
+  await tool(page, /^Parts list/).click();
+  await expect.poll(async () => (await table())?.anchor).toBe('topRight');
+
+  await tool(page, /^Note/).click();
+  const free = await sheetToPage(page, [corner[0] - 160, corner[1] + 40]);
+  await page.mouse.click(free.x, free.y);
+  const text = page.getByRole('textbox', { name: 'Note text' });
+  await text.fill('Tighten to 20 Nm');
+  await text.press('Enter');
+  await built(page);
+  expect((await drawing(page).state()).texts).toContain('Tighten to 20 Nm');
+});
+
 test('the drawing follows the assembly, and opens it again', async ({ page }) => {
   await start(page);
   await newDrawing(page);
