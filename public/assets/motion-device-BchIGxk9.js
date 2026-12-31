@@ -1,0 +1,1 @@
+import{Vn as e}from"./index-og4udiN-.js";import{t}from"./src-B0I8HH_B.js";function n(n){if(n.deviceDispose)return;let r=t({settings:e,onSample:e=>n.viewport?.motion?.(e),onButton:()=>{}});n.deviceDispose=()=>r.dispose(),n.setMotionInput(r)}export{n as startMotionDevice};

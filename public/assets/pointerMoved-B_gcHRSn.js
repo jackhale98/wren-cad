@@ -1,0 +1,1 @@
+import{a as e}from"./rolldown-runtime-BWaJ3C7D.js";import{t}from"./react-CaKr0epQ.js";var n=e(t(),1);function r(){let e=(0,n.useRef)(null);return{moved:(0,n.useCallback)(t=>{let n=e.current;return e.current={x:t.clientX,y:t.clientY},n!==null&&(n.x!==t.clientX||n.y!==t.clientY)},[]),reset:(0,n.useCallback)(()=>{e.current=null},[])}}export{r as t};
