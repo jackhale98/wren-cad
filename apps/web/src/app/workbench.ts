@@ -45,6 +45,7 @@ import {
   validateParamName,
 } from '@wren-cad/document';
 import {
+  canDockBoth,
   type ExportRequest,
   eventBindingId,
   type KeymapOverrides,
@@ -229,8 +230,12 @@ export class Workbench {
     this.capabilities = observable(
       capabilitiesFor(this.tier, { fullEditor: this.fullEditor.get() }),
     );
-    // The inspector panel starts open beside the view on desktop, closed on a tablet until editing opens it.
-    this.ui.set((u) => ({ ...u, inspectorOpen: this.capabilities.get().density === 'compact' }));
+    // The inspector panel starts open beside the view on desktop, closed on a tablet, or where it
+    // would cover the view, until editing opens it.
+    const { density } = this.capabilities.get();
+    const inspectorOpen =
+      density === 'compact' && canDockBoth(window.innerWidth || 1280, undefined, density);
+    this.ui.set((u) => ({ ...u, inspectorOpen }));
     this.pushPull = new PushPullTool(this);
     this.changePreview = new ChangePreview(this);
     this.sectionTool = new SectionTool(this);

@@ -102,11 +102,12 @@ export function DesktopShell(props: DesktopShellProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyWidth = useBodyWidth(bodyRef);
   const [leftWidth, setLeftWidth] = useState(LEFT_DEFAULT);
-  // Both panels beside the view only when the view keeps a usable width (ADR-099). Desktop always docks.
-  const overlay = touch && !canDockBoth(bodyWidth, leftWidth);
-  const [leftOpen, setLeftOpen] = useState(() => !touch || canDockBoth(bodyWidth));
+  const density = touch ? 'touch' : 'compact';
+  // Both panels beside the view only when the view keeps a usable width (ADR-099).
+  const overlay = !canDockBoth(bodyWidth, leftWidth, density);
+  const [leftOpen, setLeftOpen] = useState(() => !overlay);
   // The inspector is controlled when the app drives it (it opens while editing); local otherwise.
-  const [rightLocal, setRightLocal] = useState(!touch);
+  const [rightLocal, setRightLocal] = useState(!touch && !overlay);
   // A pick is due in the view: an overlaid inspector would cover what is to be picked.
   const aside = overlay && props.awaitingPick === true;
   const [asideOpen, setAsideOpen] = useState(false);
@@ -256,7 +257,8 @@ export function DesktopShell(props: DesktopShellProps) {
               // The name gives way first; if the buttons still do not fit (a phone with every chip), the bar scrolls instead of clipping them.
               'flex shrink-0 items-center overflow-x-auto pb-px [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0 [&>[data-name]]:shrink',
               overlay ? 'gap-0.5 px-2' : 'gap-1 px-3',
-              touch ? 'h-14' : 'h-12',
+              // A mouse cannot scroll it well: there it takes a second row.
+              touch ? 'h-14' : overlay ? 'min-h-12 flex-wrap justify-end py-2' : 'h-12',
             )}
             data-testid="top-bar"
             // Narrow (panels overlay): the bar's labels give way to icons (`in-data-[narrow]`).
@@ -400,7 +402,7 @@ export function DesktopShell(props: DesktopShellProps) {
                     )}
                   </RTabs.Content>
                 </RTabs.Root>
-                {touch ? (
+                {touch || overlay ? (
                   <span className="w-2 shrink-0" aria-hidden />
                 ) : (
                   // biome-ignore lint/a11y/useSemanticElements: an <hr> cannot be a focusable resize handle
@@ -439,7 +441,7 @@ export function DesktopShell(props: DesktopShellProps) {
               )}
               // Chrome the app places over the view (library, project panel) keeps clear of an overlaid panel.
               style={
-                touch
+                touch || overlay
                   ? ({ '--chrome-left': 'calc(var(--cover-left, 0px) + 0.75rem)' } as CSSProperties)
                   : undefined
               }
@@ -466,7 +468,7 @@ export function DesktopShell(props: DesktopShellProps) {
                   >
                     <CommandBar
                       toolSet={props.toolSet}
-                      density={touch ? 'touch' : 'compact'}
+                      density={density}
                       onMore={core.openPalette}
                       enabledTools={props.enabledTools}
                       activeTool={props.activeTool}
