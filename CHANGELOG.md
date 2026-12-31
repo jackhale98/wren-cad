@@ -35,6 +35,18 @@
   - **Sketch keys** R (rectangle), C (circle), S (slot) and G (polygon). Dimension and Measure have different icons.
   - **Materials**: C45 (1045), 42CrMo4 (4140), ductile iron and bearing bronze. Dark materials no longer hide edges and holes.
   - **Done stays in reach** in long panels, and an STL export says that it is finished.
+- **Assemblies** (the same review, ADR-124).
+  - **A new mate goes the right way round and shows itself at once.** A screw picked by its head goes into the hole, two plates lie on each other. Flip it or give it a distance, then **Done** or Enter keeps it and Esc takes all of it back.
+  - **Mates find the centre of a hole**, also where its circle starts and ends. That invisible point is no longer picked anywhere.
+  - **Components stay where you last saw them** when a changed part costs a mate its edge. They used to jump back to an older place.
+  - **Why a mate broke** is said by name ("Fillet 1 in Pillow block failed"), with a link to that feature. Components whose part has errors are marked, and the mass says that it is incomplete.
+  - **Duplicate** (Ctrl/Cmd+D) copies components with the mates between them. **Repeat on other holes** puts a copy of a fastened screw on every other hole like its own, in one step.
+  - **New assembly** is always offered, in the list of parts and in the command palette. The first one turns the preview on.
+  - **Undo and Redo name their step**, and say so when it was somewhere you are not looking.
+  - **Home** fits everything in the view, also an exploded one.
+  - **Masses follow one rule**: g below 1 kg, kg from there on. The centre of mass has a line for each axis, and half a turn is 180°, not −180°.
+  - **A part that is used** says where when you try to delete it, instead of asking first.
+  - **A narrow desktop window** shows the model first. The panels open over it, and Export stays in reach.
 - **Dragging in a sketch moves only what it has to** (owner report, ADR-119). An under-constrained sketch no longer swims when you pull one corner: everything a constraint doesn't force to follow stays exactly where it is. Pulling the rim of a circle changes its radius, and pulling an arc bends it between its ends.
 - **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
   - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.

@@ -582,14 +582,17 @@ project's parameters, so one value can drive two parts.
   and choose one to open it. On the phone, use the **Parts** tab.
 - **New part**, **Duplicate**, **Rename** and **Delete** are in the same list (desktop and tablet), and
   **New part**, **Duplicate part** and **Open** are in the command palette. A duplicate is independent:
-  changing it leaves the original as it is. A part that a drawing shows cannot be deleted.
-- **Undo** opens the part it changes, so you always see what it did.
+  changing it leaves the original as it is. A part that a drawing or an assembly uses cannot be deleted; Wren says
+  at once which ones use it.
+- **Undo** opens the part or assembly it changes, so you always see what it did. The tooltip of Undo and Redo
+  names the step, and a message says what was undone when it was somewhere else, such as in a drawing.
 - **Export** writes the open part. Drawings, configurations and materials belong to one part each.
 
 ### Assemblies (preview)
 
-An assembly shows several parts together, each as often as you need it. Turn on **Preview: assemblies** in
-Settings first. This is an early version: an assembly cannot be exported as a 3D file yet.
+An assembly shows several parts together, each as often as you need it. Choose **New assembly** in the list of
+parts or in the command palette (Ctrl/Cmd+K). The first one switches **Preview: assemblies** on in Settings. This is
+an early version: an assembly cannot be exported as a 3D file yet.
 
 - **New assembly** is in the list above the feature tree, below the parts. The assembly takes the place of
   the open part on screen. The same list leads back to a part.
@@ -600,8 +603,8 @@ Settings first. This is an early version: an assembly cannot be exported as a 3D
   message says what holds it.
 - **Fasten** (F) takes two picks: a face, edge or vertex of the component to move, then the place it goes
   to on another component, or the assembly's origin. For a pin in a hole, pick the side of the pin, then the
-  edge of the hole. In the mate's panel, **Flip** turns the component over, and **Distance** and **Angle** set it
-  off. They take expressions and parameters.
+  edge of the hole. It moves there at once. **Flip** turns it over, and **Distance** and **Angle** set it off; they
+  take expressions and parameters. Press **Done** (Enter) to keep the mate, or Esc to take it back.
 - **The other mates** leave a motion. They work the same way, with two picks:
 
   | Mate | Key | What it leaves free | Pick |
@@ -616,6 +619,11 @@ Settings first. This is an early version: an assembly cannot be exported as a 3D
   slider of a crank and the crank turns. The drag is one undo step.
 - **Moves freely** in a mate's panel shows where the component is on what the mate leaves free. Type a value
   to put it there exactly. It is not held there: dragging moves it on. To hold it, choose another **Type**.
+- **Duplicate** (Ctrl/Cmd+D, or the menu of a component) puts a copy beside the assembly. Several selected
+  components are copied together, with the mates between them.
+- **Repeat on other holes** is offered for a component that is fastened to a hole, such as a screw. The holes of
+  the same size that point the same way are listed, and those on the same face are already chosen. Click holes in
+  the view or tick them in the list, then press **Place copies** (Enter).
 - **What can still move** is in the inspector: "Can turn about 1 axis" for a component, the number of degrees
   of freedom for the whole assembly when nothing is selected. A small cross of arrows marks a component in the
   tree that can move.
@@ -623,8 +631,9 @@ Settings first. This is an early version: an assembly cannot be exported as a 3D
   with. Nothing moves to a wrong place. A mate that adds nothing to the others says so; that is no error.
 - **The tree** lists components and mates. Right-click a row, or press its **…** button, to rename, hide,
   suppress, fix or delete it, or to open the part it shows.
-- **Edit a part** and its assemblies follow. When a mate loses the face or edge it was on, its row says so:
-  open the mate and choose **Pick again**.
+- **Edit a part** and its assemblies follow. When a mate loses the face or edge it was on, its row says so, and the
+  components stay where you last saw them. The message names the feature that caused it; click the name to open that
+  feature. Or open the mate and choose **Pick again**.
 - **Mass and centre of mass** are in the inspector, for the whole assembly when nothing is selected, or for the
   components you select. A part needs a material for that. Parts without one are named, and the mass is that of
   the others.
@@ -1281,7 +1290,9 @@ toolbar reads plain letters and Shift.
 | Shift+E / Shift+R | Extruded / revolved cut |
 | M | Measure |
 | Enter | Done with the field being picked: on to the tool's next one; or pick Tab's highlighted candidate |
+| Ctrl/Cmd+D | Duplicate the selected components (assembly) |
 | Tab / Shift+Tab | Step the highlight through the overlapping candidates under a still pointer |
+| Home | Fit everything in the view |
 | 0 or 7 | Isometric view |
 | 1 | Front view |
 | 2 | Back view |
@@ -1312,7 +1323,7 @@ Shift with a letter gives the second tool of a pair (see above).
 | O, V, T, E, F, Shift+F, M | Edit tools: offset, convert, trim, extend, fillet, chamfer, mirror |
 | X | Toggle construction geometry |
 | Delete or Backspace | Delete the selected sketch entities |
-| Esc | Leave the current tool. With no tool active, Esc finishes the sketch. |
+| Esc | Drop what is being drawn, then leave the tool, then clear the selection. The sketch stays open. |
 
 ### Feature tree (when a row has focus)
 

@@ -4356,3 +4356,38 @@ click in the toolbar one is usually open. `keyHandled` in packages/ui tells that
   that the profile lies along. When two are equally likely, or the profile is on both sides of it, the axis is asked for.
 - **Sizes of round things are diameters** when the whole circle is there, radii when it is an arc. The document package
   decides that (`cylinder.ts`), for Measure and for the size of a thread.
+
+## ADR-124: Assemblies (engineer's review 2026-12-28, findings 6, 9, 10, 27, 30, 51 to 54, 65, 66, 77; 2026-12-31, lead)
+
+- **A vertex nobody can see is not picked**, anywhere (`packages/viewport/src/hidden-vertices.ts`): where a circle
+  starts and ends, where a seam meets its rim, the pole of a ball. Decided by the drawn lines through it: a closed line
+  or a seam has no point there unless the lines have a corner or an end there. Rejected: a filter in the mate tool
+  only, because Measure and box select would keep the wrong pick.
+- **Where mates put a component is stored with the change that moved it.** Solved places used to be written by a drag
+  or a mate edit only. When a part changed they were worked out on screen, and when the mate later broke, everything
+  fell back to an older place. Now `AssemblySolver.unstored()` lists them and `DocumentStoreImpl.amend()` folds them into
+  the last step: no step of its own, redo stays, undo gives back the exact old places.
+  - A project that was only opened has no step to join, so nothing is written and it does not count as changed.
+  - An assembly that is not open while a part changes keeps the place it had when it was last open.
+  - Components on a hinge or a slider get their place written too. Two devices that change the same part differently
+    can then get the question about placements that mate edits already cause (ADR-115).
+- **Which way round a new mate goes is found out from the material** (`apps/web/src/assembly/fit.ts`). An edge has no
+  outside, so the picks can't tell. Both sides are tried with the meshes on screen, along lines beside the axis, and
+  the one where the two components are not inside each other wins. A tie takes the smallest turn. Rejected: a rule by the
+  kind of edge, because the edge of a screw's head looks like the end of a pin.
+- **The preview of a mate is the mate itself**, in one step that stays open until Done, like a feature being made
+  (ADR-121). Rejected: a mate that lives in the session only. The tree, the solver and the save would each need a
+  second path.
+- **Why a mate lost its edge** comes from the persistent name, which says what made the edge. Only a feature that is in
+  that name and failed, is suppressed, rolled back or deleted is given as the cause. Another failed feature of the part
+  is said as a sentence of its own, because it is not known to be the cause. Cached shapes keep which features failed
+  (`PartRecord` version 2).
+- **Repeat on other holes** offers a hole of the same radius with a parallel axis whose rim has the same faces on the
+  same sides, so the far end of a hole or the bottom of a counterbore is not offered for its mouth. Only for Fasten:
+  with any other mate, where the copy ends up would be a guess.
+- **The preview setting for assemblies stays**, but the first assembly switches it on. A feature that has to be turned
+  on before it can be found is not found.
+- **A narrow desktop window** gets the overlay panels of the tablet (amends ADR-099, "Desktop always docks"): with a
+  mouse both panels dock from 936 px, where the view keeps 320 px. Not the phone layout, which is for reviewing.
+- **One rule for masses** (`formatMass`): g below 1 kg, kg from there on, three decimals at most. A table on a sheet
+  keeps the unit it was given.
