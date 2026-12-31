@@ -22,6 +22,7 @@ import type { Bounds } from '../model/faces';
 import type { AssemblySource } from './assembly-source';
 import { ConfigDataSource, modelKey } from './config-data';
 import { host } from './host';
+import { endPlacing } from './interact-place';
 import { createDrawingKernel, type DrawingKernel } from './kernel';
 import { drawingName, newDrawing, ratioExpr, suggestScale, usableArea } from './model';
 import { removePlacement } from './ops-annot';
@@ -551,6 +552,7 @@ export class DrawingController {
   }
 
   setTool(tool: DrawingTool): void {
+    if (this.ui.get().placing) endPlacing(this);
     this.ui.set((s) => ({
       ...s,
       tool,

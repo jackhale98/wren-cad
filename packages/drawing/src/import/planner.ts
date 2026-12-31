@@ -49,7 +49,7 @@ import type {
   Vec3,
   ViewProjection,
 } from '@wren-cad/contracts';
-import { cross3, dist2, dot2, dot3, len3, norm2, norm3, sub2 } from '../annotation/geom';
+import { type Box2, cross3, dist2, dot2, dot3, len3, norm2, norm3, sub2 } from '../annotation/geom';
 import { layoutDimensionLabel, type TextBlock } from '../annotation/label-layout';
 import { formatLength } from '../annotation/numbers';
 import { textWidth } from '../annotation/text';
@@ -62,7 +62,15 @@ import {
   projectedSegment,
   spanNormal,
 } from '../placement/anchors';
-import { layoutPlacement } from '../placement/layout';
+import {
+  addInk,
+  clearestPlace,
+  type Ink,
+  leaderPlaces,
+  radialPlaces,
+  sheetInk,
+} from '../placement/clear';
+import { layoutPlacement, type PlacedAnnotation, type PlacementContext } from '../placement/layout';
 import { datumTriangleSize, edgeFaceNames, outwardOffset } from '../placement/leader-forms';
 import { circleSeen, faceProfile, profileToward } from '../placement/profile';
 import type { TableData } from '../sheet/compose';
@@ -111,6 +119,8 @@ export interface ImportInput {
    * reported as `layoutDoesNotFit`.
    */
   moveViews?: boolean;
+  /** What hole callouts say (as the build's `features`), to measure their text. */
+  features?: PlacementContext['features'];
   /** Views the user chose, by candidate key; one that does not show the candidate is not used. */
   viewFor?: ReadonlyMap<string, Id>;
   /** Mints ids (ULIDs) for promoted annotations and new placements, in call order. */
@@ -932,6 +942,116 @@ function leaderRequest(
   return null;
 }
 
+const sizeOf = (v: SolvedView): Vec2 => {
+  const o = viewOutline(v);
+  return [o.max[0] - o.min[0], o.max[1] - o.min[1]];
+};
+
+/**
+ * The second look at radial dimensions and callouts, with everything else in its place: each stands
+ * where its text and leader are clearest of the views' lines, the other annotations and the sheet.
+ */
+function standClear(
+  input: ImportInput,
+  chosen: readonly { c: ImportCandidate; view: SolvedView; p: Pending }[],
+  views: ReadonlyMap<Id, ViewSolution>,
+  tight: ReadonlySet<string>,
+  noRoom: (c: ImportCandidate) => void,
+): void {
+  const { drawing } = input;
+  const resolutions = new Map(input.resolutions);
+  const annotations = new Map((input.part.annotations ?? []).map((a) => [a.id, a]));
+  for (const { c, p } of chosen) {
+    annotations.set(c.annotation.id, c.annotation);
+    if (resolutions.has(c.annotation.id)) continue;
+    const circle = p.layout?.[0]?.kind === 'circle' ? p.layout[0].radius : undefined;
+    const size = circle && (c.annotation.kind === 'diameter' ? 2 : 1) * circle;
+    const value = c.value ?? size;
+    resolutions.set(c.annotation.id, {
+      annotationId: c.annotation.id,
+      state: 'ok',
+      anchors: p.layout ?? [],
+      ...(value !== undefined ? { value } : {}),
+    });
+  }
+  const lay = (p: AnnotationPlacement): PlacedAnnotation | undefined => {
+    const v = views.get(p.viewId);
+    const a = annotations.get(p.annotationId);
+    const projection = input.projections?.get(p.viewId);
+    if (!v?.ok || !a) return undefined;
+    return layoutPlacement(p, a, {
+      view: v,
+      style: drawing.style,
+      standard: drawing.standard.gps,
+      evaluate: input.evaluate ?? (() => undefined),
+      annotations,
+      resolutions,
+      placed: new Map(),
+      ...(input.features ? { features: input.features } : {}),
+      ...(projection ? { projection } : {}),
+    });
+  };
+  const inks = new Map<Id, Ink>();
+  const inkOf = (sheetId: Id): Ink => {
+    let ink = inks.get(sheetId);
+    if (!ink) {
+      ink = sheetInk({
+        drawing,
+        sheetId,
+        views,
+        ...(input.projections ? { projections: input.projections } : {}),
+        ...(input.tables ? { tables: input.tables } : {}),
+      });
+      for (const p of drawing.placements) {
+        const v = views.get(p.viewId);
+        if (v?.ok && v.view.sheetId === sheetId) addInk(ink, lay(p)?.items ?? []);
+      }
+      inks.set(sheetId, ink);
+    }
+    return ink;
+  };
+  const movable = (c: ImportCandidate) => {
+    const l = c.placement?.layout;
+    if (l?.kind === 'radial') return true;
+    const free: Annotation['kind'][] = ['chamfer', 'holeCallout', 'note'];
+    return l?.kind === 'leader' && l.attach.kind === 'ref' && free.includes(c.annotation.kind);
+  };
+  for (const { c, view } of chosen)
+    if (c.placement && !movable(c) && !tight.has(c.key))
+      addInk(inkOf(view.view.sheetId), lay(c.placement)?.items ?? []);
+  const h = drawing.style.text.dimension;
+  for (const { c, view } of chosen) {
+    if (!c.placement) continue;
+    if (!movable(c)) {
+      if (tight.has(c.key)) noRoom(c);
+      continue;
+    }
+    const l = c.placement.layout;
+    const places =
+      l.kind === 'radial'
+        ? radialPlaces(l, h)
+        : l.kind === 'leader'
+          ? [l, ...leaderPlaces(l, h)]
+          : [];
+    // Without anchors it is not laid out here; the build says what is missing.
+    if (!lay(c.placement)?.textBox.length) continue;
+    const ink = inkOf(view.view.sheetId);
+    // Room towards the frame for the view to grow with the model, and to move as its parent does.
+    const grow = (input.headroom ?? 0.1) * Math.max(...sizeOf(view));
+    const { min, max } = ink.frame;
+    const frame: Box2 = {
+      min: [min[0] + grow, min[1] + grow],
+      max: [max[0] - grow, max[1] - grow],
+    };
+    const best = clearestPlace(c.placement, places, lay, { ...ink, frame });
+    if (!best) noRoom(c);
+    else {
+      c.placement.layout = best.layout;
+      addInk(ink, best.placed.items);
+    }
+  }
+}
+
 /** Builds the import plan (deterministic for a given `newId` sequence). */
 export function planImport(input: ImportInput): ImportPlan {
   const { drawing, part } = input;
@@ -1122,29 +1242,30 @@ export function planImport(input: ImportInput): ImportPlan {
     ...(input.moveViews ? { moveViews: true } : {}),
     leaders,
   });
+  const noRoom = (c: ImportCandidate) => {
+    delete c.placement;
+    delete c.viewId;
+    c.reason = 'layoutDoesNotFit';
+    c.checked = false;
+  };
+  const tight = new Set<string>();
   for (const c of candidates) {
     const option = lanePlan.leaders.get(c.key);
     if (option !== undefined) {
-      if (option === null) {
-        delete c.placement;
-        delete c.viewId;
-        c.reason = 'layoutDoesNotFit';
-        c.checked = false;
-      } else leaderApply.get(c.key)?.(option);
+      if (option === null) tight.add(c.key);
+      else leaderApply.get(c.key)?.(option);
       continue;
     }
     const placement = lanePlacement.get(c.key);
     const r = lanePlan.results.get(c.key);
     if (!placement || !r) continue;
     if ('fail' in r) {
-      delete c.placement;
-      delete c.viewId;
-      c.reason = 'layoutDoesNotFit';
-      c.checked = false;
+      noRoom(c);
       continue;
     }
     placement.layout = { kind: 'lane', side: r.side, lane: r.lane };
   }
+  standClear(input, chosen, lanePlan.views, tight, noRoom);
   // A frame bound to a size dimension placed in the same view sits under that dimension's text.
   const placementOf = new Map(chosen.map(({ c }) => [c.annotation.id, c.placement]));
   for (const { c } of chosen) {

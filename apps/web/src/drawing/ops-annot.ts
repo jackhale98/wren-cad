@@ -15,7 +15,6 @@ import type {
   PlacementLayout,
   ProjectedCurve,
   RefPoint,
-  SurfaceFinishAnnotation,
   Vec2,
   Vec3,
 } from '@wren-cad/contracts';
@@ -34,6 +33,7 @@ import {
 import { flattenPrimitive } from '@wren-cad/drawing/annotation';
 import type { DrawingController } from './controller';
 import { host } from './host';
+import { placingKey } from './interact-place';
 import { placeOwn } from './ops-holes';
 import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
@@ -309,11 +309,17 @@ export function exactAxis(n: Vec2): 'x' | 'y' | null {
  * A circle's size in linear form (M4.1, ADR-095): refs [c, c] at ['min', 'max'] along the view's
  * x or y, the extension lines at the circle's extremes, in a lane beside the view.
  */
-export function planAcross(c: DrawingController, pick: EdgePick, axis: 'x' | 'y'): DimensionPlan {
+export function planAcross(
+  c: DrawingController,
+  pick: EdgePick,
+  axis: 'x' | 'y',
+  /** Over two corner arcs, from the outermost point of one to that of the other. */
+  over?: readonly [string, string],
+): DimensionPlan {
   const b = c.partBuilt();
   const sv = b?.build.views.get(pick.viewId);
   if (!b || !sv?.ok) return { ok: false, message: 'That view is not available.' };
-  if (pick.shape !== 'circle') return { ok: false, message: 'Pick a circle.' };
+  if (!over && pick.shape !== 'circle') return { ok: false, message: 'Pick a circle.' };
   return {
     ok: true,
     viewId: pick.viewId,
@@ -527,6 +533,8 @@ export function planDimension(
 
 /** How the picks are dimensioned, beyond what they are (M4.1). */
 export interface DimensionMode {
+  /** With `across`: over these two corner arcs. */
+  over?: readonly [string, string];
   /** A circle's radius instead of its diameter (Alt). */
   radius?: boolean;
   /** One circle in linear form across the view's x or y (Shift on its second pick). */
@@ -559,6 +567,43 @@ async function angleSectorPicked(
   return angleChoiceAt(sv, [a, b], at, [first.at, second.at]) ?? undefined;
 }
 
+/**
+ * Where a new annotation is clearest of what is on the sheet, near `layout`: it is laid out there
+ * with what the model says of it now. Where that is not known, `layout` as it is.
+ */
+export async function standClear(
+  c: DrawingController,
+  annotation: Annotation,
+  viewId: Id,
+  layout: PlacementLayout,
+): Promise<PlacementLayout> {
+  if (layout.kind !== 'radial' && layout.kind !== 'leader') return layout;
+  const own = c.partBuilt()?.main.resolutions.get(annotation.id);
+  let resolution = own?.state === 'ok' ? own : undefined;
+  if (!resolution) {
+    const refs = 'refs' in annotation ? annotation.refs : [];
+    const kind = { annotationKind: annotation.kind };
+    const anchors =
+      refs.length > 0
+        ? await refAnchors(
+            c,
+            refs.map((ref) => ({ ref, ...kind })),
+          )
+        : null;
+    if (!anchors) return layout;
+    const first = anchors[0];
+    const twice = annotation.kind === 'diameter' ? 2 : 1;
+    resolution = {
+      annotationId: annotation.id,
+      state: 'ok',
+      anchors,
+      ...(first?.kind === 'circle' ? { value: twice * first.radius } : {}),
+    };
+  }
+  const placement = { id: annotation.id, viewId, annotationId: annotation.id, layout };
+  return c.partBuilt()?.build.clearLayout(placement, { annotation, resolution }) ?? layout;
+}
+
 /** Creates the dimension for `picks` (one undo step: the annotation and its placement). */
 export async function createDimension(
   c: DrawingController,
@@ -570,7 +615,7 @@ export async function createDimension(
   const first = picks[0];
   const plan =
     m.across && first
-      ? planAcross(c, first, m.across)
+      ? planAcross(c, first, m.across, m.over)
       : m.fromNormal
         ? planAngle(c, picks, true)
         : planDimension(c, picks, m.radius === true);
@@ -579,11 +624,12 @@ export async function createDimension(
     return false;
   }
   // One pick measured from both its ends or both its extremes refs it twice.
-  const names =
-    picks.length === 1 && (picks[0]?.shape === 'line' || m.across)
+  const names = m.over
+    ? [...m.over]
+    : picks.length === 1 && (picks[0]?.shape === 'line' || m.across)
       ? [picks[0]?.name as string, picks[0]?.name as string]
       : picks.map((p) => p.name);
-  const kinds = names.map((_, i) => (picks[i] ?? picks[0])?.ref ?? 'edge');
+  const kinds = names.map((_, i) => (m.over ? undefined : (picks[i] ?? picks[0])?.ref) ?? 'edge');
   const refs = plan.faceRef
     ? [await refOf(c, plan.faceRef, 'face')]
     : await Promise.all(names.map((n, i) => refOf(c, n, kinds[i])));
@@ -600,10 +646,14 @@ export async function createDimension(
     id: host.ulid(),
     viewId: plan.viewId,
     annotationId: id,
-    layout:
+    layout: await standClear(
+      c,
+      annotation,
+      plan.viewId,
       sector?.opposite && plan.layout.kind === 'arc'
         ? { ...plan.layout, opposite: true }
         : plan.layout,
+    ),
   };
   const ok = c.apply(
     {
@@ -613,10 +663,11 @@ export async function createDimension(
       place: { drawingId: b.drawing.id, placement },
     },
     `Add ${annotation.kind} dimension`,
+    placingKey(placement.id),
   );
   if (ok) {
     c.select({ kind: 'placement', id: placement.id });
-    c.patch({ hint: null });
+    c.patch({ hint: null, fresh: [placement.id] });
   }
   return ok;
 }
@@ -727,7 +778,7 @@ export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<
   }
   const same = (a: Annotation) =>
     a.kind === 'chamfer' && a.source?.kind === 'feature' && a.source.featureId === feature.id;
-  if (placeOwn(c, same, pick.viewId, 'This chamfer’s callout')) return true;
+  if (await placeOwn(c, same, pick.viewId, 'This chamfer’s callout')) return true;
   const mode = feature.type === 'chamfer' ? feature.mode.kind : 'distance';
   const annotation: Annotation = {
     id: host.ulid(),
@@ -741,7 +792,7 @@ export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<
     id: host.ulid(),
     viewId: pick.viewId,
     annotationId: annotation.id,
-    layout: LEADER,
+    layout: await standClear(c, annotation, pick.viewId, LEADER),
   };
   const ok = c.apply(
     {
@@ -751,8 +802,12 @@ export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<
       place: { drawingId: b.drawing.id, placement },
     },
     'Add chamfer callout',
+    placingKey(placement.id),
   );
-  if (ok) c.select({ kind: 'placement', id: placement.id });
+  if (ok) {
+    c.select({ kind: 'placement', id: placement.id });
+    c.patch({ fresh: [placement.id] });
+  }
   return ok;
 }
 
@@ -776,7 +831,7 @@ async function addCallout(
     id: host.ulid(),
     viewId: pick.viewId,
     annotationId: annotation.id,
-    layout: LEADER,
+    layout: await standClear(c, annotation, pick.viewId, LEADER),
   };
   const ok = c.apply(
     {
@@ -792,25 +847,6 @@ async function addCallout(
 }
 
 // Datums and tolerance frames attach to surfaces and features of size: ops-gdt.ts (ADR-094).
-
-export const addFinish = (c: DrawingController, pick: EdgePick) =>
-  addCallout(
-    c,
-    pick,
-    (b, ref) => {
-      const f: SurfaceFinishAnnotation = {
-        id: host.ulid(),
-        kind: 'surfaceFinish',
-        origin: { kind: 'drawing', drawingId: b.drawing.id },
-        refs: [ref],
-        standard: b.drawing.standard.surfaceFinish,
-        process: 'any',
-        requirements: [{ parameter: 'Ra', value: '1.6 um' }],
-      };
-      return f;
-    },
-    'Add surface finish',
-  );
 
 export const addNote = (c: DrawingController, pick: EdgePick, text = 'NOTE') =>
   addCallout(

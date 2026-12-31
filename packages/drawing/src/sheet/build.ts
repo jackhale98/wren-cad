@@ -37,6 +37,7 @@ import {
   type PlacedBalloon,
   placeBalloon,
 } from '../balloon/place';
+import { clearestPlace, inkOfSheet, leaderPlaces, radialPlaces } from '../placement/clear';
 import {
   type FeatureCalloutData,
   layoutPlacement,
@@ -46,7 +47,13 @@ import {
 } from '../placement/layout';
 import type { TitleBlockData } from '../template/title-block';
 import type { TemplateLayout } from '../template/types';
-import { type ExprEvaluator, type RefResolver, solveViews, type ViewSolution } from '../view/solve';
+import {
+  type ExprEvaluator,
+  type RefResolver,
+  solveViews,
+  type ViewSolution,
+  viewOutline,
+} from '../view/solve';
 import {
   type ComposedSheet,
   composeSheet,
@@ -124,6 +131,23 @@ export interface DrawingBuild {
     placement: AnnotationPlacement,
     moved?: ReadonlyMap<Id, PlacedAnnotation>,
   ): PlacedAnnotation | undefined;
+  /**
+   * An annotation that is not in the drawing yet, laid out as it would be: what a tool shows while
+   * it is being placed. `resolution`: what is known of it (anchors and value).
+   */
+  layoutNew(
+    placement: AnnotationPlacement,
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ): PlacedAnnotation | undefined;
+  /**
+   * Where a radial dimension or a callout is clearest of what is on its sheet, near where it was
+   * asked for. Its own layout when it cannot be moved or when no place is any better.
+   */
+  clearLayout(
+    placement: AnnotationPlacement,
+    fresh?: { annotation: Annotation; resolution: AnnotationResolution },
+  ): AnnotationPlacement['layout'];
   /** As `relayout`, for a balloon. */
   relayoutBalloon(balloon: Balloon): PlacedBalloon | undefined;
   /** What the balloons of a view are placed from; `undefined` when the view is not drawn. */
@@ -283,9 +307,50 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       placed: moved && moved.size > 0 ? new Map([...base, ...moved]) : base,
     });
   };
+  const layoutNew = (
+    placement: AnnotationPlacement,
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ): PlacedAnnotation | undefined => {
+    const ctx = contexts.get(placement.viewId);
+    if (!ctx) return undefined;
+    return layoutPlacement(placement, annotation, {
+      ...ctx,
+      annotations: new Map([...ctx.annotations, [annotation.id, annotation]]),
+      resolutions: new Map([...ctx.resolutions, [annotation.id, resolution]]),
+      placed: placedMap(),
+    });
+  };
+  const clearLayout: DrawingBuild['clearLayout'] = (placement, fresh) => {
+    const l = placement.layout;
+    const sheetId = drawing.views.find((v) => v.id === placement.viewId)?.sheetId;
+    const sheet = sheets.find((s) => s.sheetId === sheetId);
+    const h = drawing.style.text.dimension;
+    const places =
+      l.kind === 'radial'
+        ? radialPlaces(l, h)
+        : l.kind === 'leader' && l.attach.kind === 'ref'
+          ? [l, ...leaderPlaces(l, h)]
+          : [];
+    if (!sheet || places.length === 0) return l;
+    const ink = inkOfSheet(
+      sheet.list.items,
+      sheet.template,
+      drawing.views.flatMap((v) => {
+        const s = v.sheetId === sheetId ? views.get(v.id) : undefined;
+        return s?.ok ? [viewOutline(s)] : [];
+      }),
+      (item) => item.source?.kind === 'placement' && item.source.placementId === placement.id,
+    );
+    const lay = (p: AnnotationPlacement) =>
+      fresh ? layoutNew(p, fresh.annotation, fresh.resolution) : relayout(p);
+    return clearestPlace(placement, places, lay, ink)?.layout ?? l;
+  };
   return {
     views,
     placed,
+    layoutNew,
+    clearLayout,
     balloons,
     sheets,
     attention,

@@ -250,7 +250,8 @@ export interface RadialLayoutInput {
 }
 
 /**
- * Radius: a line from the centre along `angle` with the arrow on the curve, out to the text.
+ * Radius: with its text outside, a line from the text to the curve and no farther, so that it does
+ * not run through what is inside (a bore); with its text inside, from the centre to the curve.
  * Diameter: a line through the centre with arrows on both sides of the circle. Text outside the
  * curve sits on a horizontal landing (ISO 129-1); text inside sits on the line.
  */
@@ -265,11 +266,8 @@ export function radialLayout(input: RadialLayoutInput): DimensionGeometry {
   let corners: Vec2[];
   let line: [Vec2, Vec2];
   if (input.kind === 'radius') {
-    // Arrow inside the curve pointing out, unless the radius is too small for it.
-    const tooSmall = radius < 2 * style.arrow.length && !inside;
-    const start = tooSmall ? onCurve : center;
-    prims.push({ kind: 'line', a: start, b: inside ? onCurve : end });
-    prims.push(...arrowhead(onCurve, tooSmall ? scale2(u, -1) : u, style.arrow));
+    prims.push({ kind: 'line', a: inside ? center : onCurve, b: inside ? onCurve : end });
+    prims.push(...arrowhead(onCurve, inside ? u : scale2(u, -1), style.arrow));
     line = [center, onCurve];
   } else {
     const opposite = sub2(center, scale2(u, radius));

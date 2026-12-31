@@ -446,6 +446,10 @@ describe('dimension layouts (ADR-055 rules)', () => {
     const fill = r.prims.find((p) => p.kind === 'fill') as Extract<Primitive, { kind: 'fill' }>;
     const tip = fill.loops[0]![0]!;
     expect(Math.hypot(tip[0], tip[1])).toBeCloseTo(10);
+    // Nothing is drawn inside the curve: the text is outside it.
+    for (const p of r.prims)
+      if (p.kind === 'line')
+        for (const q of [p.a, p.b]) expect(Math.hypot(q[0], q[1])).toBeGreaterThan(10 - 1e-9);
     const d = radialLayout({
       center: [0, 0],
       radius: 10,

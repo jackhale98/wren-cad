@@ -29,6 +29,7 @@ import { attentionCount, titleRows } from './adapters';
 import { CONSTRUCTION_TOOLS } from './construction';
 import { DrawingController } from './controller';
 import { beginInteraction, currentSheet, nudgeText, viewHit } from './interact';
+import { dropPlacing, followPointer } from './interact-place';
 import { SheetOverlay } from './Overlay';
 import { openImport } from './ops-annot';
 import { addPartsList, balloonAll, nudgeBalloon } from './ops-balloons';
@@ -349,7 +350,9 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>): boolean | undefined => {
     if (e.key === 'Escape') {
-      if (ui.tool !== 'select' || ui.hint) c.setTool('select');
+      if (dropPlacing(c)) {
+        // The tool stays: the next pick starts another.
+      } else if (ui.tool !== 'select' || ui.hint) c.setTool('select');
       else c.select(null);
       e.preventDefault();
       return true;
@@ -501,6 +504,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           onHover={(p) => {
             if (hoverRef.current) cancelAnimationFrame(hoverRef.current);
             hoverRef.current = requestAnimationFrame(() => {
+              if (followPointer(c, p)) return;
               if (!p || ui.tool === 'select' || readOnly) {
                 if (ui.hover !== null) c.patch({ hover: null });
                 return;
@@ -549,10 +553,12 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             <PromptChip
               size={size}
               count={ui.hint?.picks.length ?? 0}
-              onCancel={() => c.setTool('select')}
+              onCancel={() => {
+                if (!dropPlacing(c)) c.setTool('select');
+              }}
               actions={(ui.hint?.actions ?? []).map((a) => ({
                 label: a.label,
-                onClick: () => void runHintAction(c, a.id),
+                onClick: () => void runHintAction(c, a.id, touch ? 'touch' : 'mouse'),
               }))}
             >
               {hintText}

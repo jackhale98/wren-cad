@@ -40,6 +40,7 @@ import { moveVertex } from './cutline';
 import { arcDrag, detailRadius, textDrag } from './drag-math';
 import { drawnLeaderLayout, handleNodes, leaderHandleDrag } from './interact-leader';
 import { balloonTool, pickTool, viewHit } from './interact-pick';
+import { endPlacing } from './interact-place';
 import { sectionTool, snapVertex, targetsOf } from './interact-section';
 import { dominantAxis, sideForDirection } from './model';
 import { updatePlacement } from './ops-annot';
@@ -526,7 +527,7 @@ export function dragLayout(
   }
 }
 
-function movePlacement(
+export function movePlacement(
   c: DrawingController,
   placementId: Id,
   start: SheetPointer,
@@ -834,6 +835,7 @@ export { viewHit };
 export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDrag | null {
   const tool = c.ui.get().tool;
   if (c.ui.get().editingCell) c.patch({ editingCell: null });
+  if (c.ui.get().placing) return { up: (q) => endPlacing(c, q) };
   switch (tool) {
     case 'section':
       return sectionTool(c, p);

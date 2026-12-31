@@ -92,7 +92,7 @@ import {
   leaderCorners,
   outwardOffset,
 } from './leader-forms';
-import { faceProfile, profileToward } from './profile';
+import { arcSpans, faceProfile, freeSide, onArc, profileToward } from './profile';
 
 /** Placement-level problems (the drawing's needs-attention panel lists them). */
 export type PlacementIssue =
@@ -603,10 +603,14 @@ function dimensionGeometry(
           : 'diameter';
     if (placement.layout.kind === 'radial') {
       if (pc.kind !== 'faceOn') return notMeasurable();
+      // Beside the end of an arc there is nothing for the arrow to touch: it stays on the arc.
+      const asked = (placement.layout.angle * Math.PI) / 180;
+      const spans = a.kind === 'radius' ? arcSpans(v, ctx.projection, pc.center, pc.radius) : [];
+      const on = onArc(asked, spans);
       return radialLayout({
         center: pc.center,
         radius: pc.radius,
-        angle: placement.layout.angle,
+        angle: on === asked ? placement.layout.angle : (on * 180) / Math.PI,
         distance: placement.layout.distance,
         kind: a.kind,
         label: labelFor(a, res, ctx, b, size),
@@ -809,7 +813,9 @@ function leaderGeometry(
       attach = attachPoint(v, anchor, l.attach.t);
       const seg = projectedSegment(v, anchor);
       if (seg && dist2(seg[0], seg[1]) > 1e-9) on = seg;
-      const face = a.kind === 'chamfer' ? a.refs[l.attach.index]?.name : undefined;
+      const target = a.kind === 'chamfer' || a.kind === 'surfaceFinish' ? a.refs : [];
+      const pointed = target[l.attach.index];
+      const face = pointed?.kind === 'face' ? pointed.name : undefined;
       const profile = face ? faceProfile(v, ctx.projection, face, anchor) : [];
       const to = profileToward(profile, l.text);
       if (to) {
@@ -873,6 +879,36 @@ function leaderGeometry(
   if (below) {
     // A frame (or note) with another placement's text (under or beside it): no leader.
     placeAt = add2(attach, [l.text[0], l.text[1] - 0.5 * h - content.box.max[1]]);
+    // A tolerance frame that was moved away from the text keeps saying which feature it is for: a
+    // leader in line with the dimension line, to its free end (ISO 1101: the axis or the median).
+    const other = l.attach.kind === 'placement' ? ctx.placed.get(l.attach.placementId) : undefined;
+    if (a.kind === 'geometricTolerance' && other && Math.hypot(l.text[0], l.text[1]) > 2 * h) {
+      const min = add2(content.box.min, placeAt);
+      const max = add2(content.box.max, placeAt);
+      const line = other.line && dist2(other.line[0], other.line[1]) > 1e-9 ? other.line : null;
+      const middle: Vec2 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2];
+      let end = attach;
+      let turn: Vec2[] = [];
+      if (line) {
+        const wanted = dist2(middle, line[0]) < dist2(middle, line[1]) ? 0 : 1;
+        const e = freeDimensionLineEnd(wanted, line, other.textBox);
+        end = line[e];
+        const out = norm2(sub2(end, line[1 - e] as Vec2));
+        turn = [add2(end, scale2(out, Math.max(h, 2 * style.arrow.length)))];
+      }
+      const from = turn[0] ?? end;
+      const to: Vec2 = [from[0] < middle[0] ? min[0] : max[0], middle[1]];
+      const lg = leaderLayout({
+        attach: end,
+        bends: turn,
+        text: to,
+        contentWidth: 0,
+        terminator: line ? 'arrow' : 'none',
+        style,
+        h,
+      });
+      prims.push(...lg.prims);
+    }
     prims.push(...shift(content.prims, placeAt));
     return finish(prims, content.box, placeAt);
   }
@@ -943,23 +979,52 @@ function leaderGeometry(
   }
 
   if (a.kind === 'surfaceFinish') {
-    // Symbol apex on the surface, or at the end of a leader with an arrow.
-    if (dist2(textAt, attach) < 1e-9) placeAt = attach;
-    else {
-      const pts = [attach, ...bendPts, textAt];
-      prims.push({ kind: 'polyline', points: pts });
-      const lg = leaderLayout({
-        attach,
-        bends: [],
-        text: pts[1] as Vec2,
-        contentWidth: 0,
-        terminator: 'arrow',
-        style,
-        h,
-      });
-      prims.push(...lg.prims.filter((p) => p.kind === 'fill'));
-      placeAt = textAt;
+    // On the surface itself, on its free side, turned so that it reads from the bottom or the
+    // right (ISO 21920-1, ASME Y14.36); a surface facing another way takes a leader.
+    const normal = on
+      ? (across() ?? freeSide(v, ctx.projection, attach, perp2(norm2(sub2(on[1], on[0])))))
+      : null;
+    let end = textAt;
+    extension(0);
+    if (dist2(textAt, attach) < 1e-9 && bendPts.length === 0) {
+      const facing = normal ? (angle2(normal) * 180) / Math.PI : 90;
+      if (facing >= 30 || facing <= -180 + 1e-6) {
+        const turn = (facing < 0 ? facing + 360 : facing) - 90;
+        prims.push(...content.prims.map((p) => movePrimLocal(p, turned(attach, turn), turn)));
+        const { min, max } = content.box;
+        const corners: Vec2[] = [min, [max[0], min[1]], max, [min[0], max[1]]];
+        return {
+          prims,
+          textBox: corners.map(turned(attach, turn)),
+          line: [attach, attach],
+          arrowsOutside: false,
+        };
+      }
+      const out = scale2(normal as Vec2, 4 * h);
+      end = add2(attach, [out[0] + (Math.abs(out[0]) < h ? 2 * h : 0), out[1]]);
+      geometry.text = end;
     }
+    // At the end of a leader the symbol stands on the landing, beside the line and never on it.
+    const prev = bendPts[bendPts.length - 1] ?? attach;
+    const right = end[0] >= prev[0];
+    const width = content.box.max[0] - content.box.min[0] + 0.4 * h;
+    const path: Vec2[] = [attach, ...bendPts, end];
+    geometry.path = path;
+    const lg = leaderLayout({
+      attach,
+      bends: bendPts,
+      text: end,
+      contentWidth: 0,
+      terminator: 'arrow',
+      style,
+      h,
+    });
+    prims.push(...lg.prims);
+    prims.push({ kind: 'line', a: end, b: add2(end, [right ? width : -width, 0]) });
+    placeAt = add2(end, [
+      right ? 0.2 * h - content.box.min[0] : -0.2 * h - content.box.max[0],
+      -Math.min(0, content.box.min[1]),
+    ]);
     prims.push(...shift(content.prims, placeAt));
     return finish(prims, content.box, placeAt);
   }
@@ -1009,6 +1074,13 @@ function finish(prims: Primitive[], box: Box2, at: Vec2): DimensionGeometry {
     line: [at, at],
     arrowsOutside: false,
   };
+}
+
+/** Turns local points by an angle (degrees) and moves them to `at`. */
+function turned(at: Vec2, degrees: number): (q: Vec2) => Vec2 {
+  const a = (degrees * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  return (q) => [at[0] + q[0] * c - q[1] * s, at[1] + q[0] * s + q[1] * c];
 }
 
 function shift(prims: Primitive[], at: Vec2): Primitive[] {

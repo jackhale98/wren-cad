@@ -82,6 +82,8 @@ export interface LanePlan {
   movedFor: Map<Id, Set<string>>;
   /** Per leader request: the option taken (its index), or null when none is clear. */
   leaders: Map<string, number | null>;
+  /** The views where the pushes left them. */
+  views: ReadonlyMap<Id, ViewSolution>;
 }
 
 const OPPOSITE: Record<LaneSide, LaneSide> = {
@@ -670,6 +672,6 @@ export function planLanes(input: LanePlanInput): LanePlan {
       }
       movedFor.set(id, keys);
     }
-    return { results, moved, movedFor, leaders };
+    return { results, moved, movedFor, leaders, views };
   }
 }

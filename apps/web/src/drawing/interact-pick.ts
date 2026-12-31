@@ -12,14 +12,15 @@
  * measures from the second face's normal with Shift.
  */
 
+import { viewToSheet } from '@wren-cad/drawing';
 import type { SheetDrag, SheetPointer } from '@wren-cad/ui/drawing';
 import { hitTest } from '@wren-cad/ui/drawing';
 import { CONSTRUCTION_TOOLS, constructionTargets, pickConstruction } from './construction';
 import type { DrawingController } from './controller';
+import { startPlacing } from './interact-place';
 import {
   acrossAxis,
   addChamfer,
-  addFinish,
   addNote,
   createDimension,
   createOrdinate,
@@ -32,12 +33,14 @@ import { addRadiusOnFace } from './ops-forms';
 import {
   addDatumOnSize,
   addDatumOnSurface,
+  addFinish,
   addFrameOnSize,
   addFrameOnSurface,
   dimensionAt,
 } from './ops-gdt';
 import { addHoleCallout, holeActions, holeOfPick } from './ops-holes';
-import type { DrawingTool, EdgePick } from './state';
+import { cornerActions } from './ops-overall';
+import type { DrawingTool, EdgePick, Selected } from './state';
 
 /** How far from a component's line a press still means it, screen px. */
 const BALLOON_REACH = 14;
@@ -91,6 +94,57 @@ export function edgeAt(
   return null;
 }
 
+const NOTHING: Partial<Record<DrawingTool, string>> = {
+  dimension: 'There is nothing to dimension there. Click an edge, a circle or a centre mark.',
+  angle: 'There is no straight edge there. Click one of the two edges of the angle.',
+  chamfer: 'There is no edge there. Click an edge of the chamfer.',
+};
+
+/** The circle whose centre mark is under the pointer: the mark stands for its circle. */
+export function circleOfMark(
+  c: DrawingController,
+  p: Pick<SheetPointer, 'at' | 'tol'>,
+): EdgePick | null {
+  const b = c.partBuilt();
+  const sheetId = c.sheet()?.id;
+  const list = b?.build.sheets.find((s) => s.sheetId === sheetId)?.list;
+  if (!b || !list) return null;
+  const items = list.items.filter((i) => i.source?.kind === 'centerMark');
+  const hit = hitTest({ ...list, items }, p.at, p.tol)?.source;
+  if (hit?.kind !== 'centerMark') return null;
+  const sv = b.build.views.get(hit.viewId);
+  if (!sv?.ok) return null;
+  let best: { name: string; near: number; radius: number } | null = null;
+  for (const { curve, name, role } of b.projections.get(hit.viewId)?.curves ?? []) {
+    if (curve.kind !== 'arc' || !name || role !== 'visible') continue;
+    const at = viewToSheet(sv, curve.center);
+    const near = Math.hypot(at[0] - p.at[0], at[1] - p.at[1]);
+    // Of circles round one centre, the smallest: the hole, not its chamfer or counterbore.
+    const closer = !best || near < best.near - 1e-3;
+    if (closer || (best && near < best.near + 1e-3 && curve.radius < best.radius))
+      best = { name, near, radius: curve.radius };
+  }
+  return best ? pickEdge(c, hit.viewId, best.name, p.at) : null;
+}
+
+/** Tools whose annotation follows the pointer until it is placed. */
+const FOLLOWS: ReadonlySet<DrawingTool> = new Set(['dimension', 'angle', 'chamfer']);
+
+/** A placement the pick has just made: it follows the pointer, or stays put when there is none. */
+export function afterPick(
+  c: DrawingController,
+  tool: DrawingTool,
+  before: Selected,
+  pointerType: string,
+): void {
+  const now = c.ui.get().selected;
+  if (now?.kind !== 'placement' || now === before) return;
+  if (before?.kind === 'placement' && before.id === now.id) return;
+  if (pointerType === 'mouse' && FOLLOWS.has(tool) && c.ui.get().fresh.includes(now.id))
+    startPlacing(c, now.id);
+  else c.commit();
+}
+
 export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
   const tool = c.ui.get().tool;
   return {
@@ -105,12 +159,17 @@ export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
           return;
         }
       }
-      const pick = edgeAt(c, q, CONSTRUCTION_TOOLS.has(tool));
+      const pick =
+        edgeAt(c, q, CONSTRUCTION_TOOLS.has(tool)) ??
+        (CONSTRUCTION_TOOLS.has(tool) ? circleOfMark(c, q) : null);
       if (!pick) {
-        c.patch({ hint: { text: 'Pick an edge on a view', picks: c.ui.get().hint?.picks ?? [] } });
+        c.toast(NOTHING[tool] ?? 'There is no edge there. Click a line of a view.', 'error');
         return;
       }
-      void onPick(c, tool, pick, { alt: q.alt, shift: q.shift });
+      const before = c.ui.get().selected;
+      void onPick(c, tool, pick, { alt: q.alt, shift: q.shift }).then(() =>
+        afterPick(c, tool, before, q.pointerType),
+      );
     },
   };
 }
@@ -152,7 +211,9 @@ export async function onPick(
         const hole = own && pick.shape !== 'point' ? holeOfPick(own, pick) : null;
         c.patch({
           hint: {
-            ...(own && hole ? { actions: holeActions(own, pick, hole) } : {}),
+            ...(own
+              ? { actions: hole ? holeActions(own, pick, hole) : cornerActions(own, pick) }
+              : {}),
             text:
               hole && pick.shape === 'circle'
                 ? HOLE_WAIT

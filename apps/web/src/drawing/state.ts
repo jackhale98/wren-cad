@@ -77,7 +77,7 @@ export interface ToolHint {
 }
 
 export interface HintAction {
-  id: 'callout' | 'plain';
+  id: 'callout' | 'plain' | 'length' | 'overall';
   label: string;
 }
 
@@ -113,6 +113,8 @@ export interface DrawingUiState {
   hint: ToolHint | null;
   ghost: Ghost;
   hover: string | null;
+  /** A placement just made that follows the pointer until a click places it. */
+  placing: Id | null;
   importPlan: ImportPlan | null;
   importChecked: ReadonlySet<string>;
   /** Views the user chose in the import list, by candidate key. */
@@ -144,6 +146,7 @@ export const initialDrawingUi: DrawingUiState = {
   hint: null,
   ghost: null,
   hover: null,
+  placing: null,
   importPlan: null,
   importChecked: new Set(),
   importViews: new Map(),

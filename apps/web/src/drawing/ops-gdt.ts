@@ -23,6 +23,7 @@ import type {
   GeometricToleranceAnnotation,
   Id,
   PlacementLayout,
+  SurfaceFinishAnnotation,
   Vec2,
 } from '@wren-cad/contracts';
 import {
@@ -43,7 +44,7 @@ import { hitTest, type SheetPointer } from '@wren-cad/ui/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { lettersInUse, nextLetter } from './model';
-import { refAnchors, refOf } from './ops-annot';
+import { LEADER, refAnchors, refOf, standClear } from './ops-annot';
 import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
 
@@ -310,6 +311,34 @@ function frameBase(
     origin: { kind: 'drawing', drawingId: b.drawing.id },
     standard: b.drawing.standard.gps,
   };
+}
+
+/**
+ * A surface texture symbol on the surface a picked line shows, where it was picked and on the side
+ * that is free. A round surface is the line it is seen as; another edge takes a leader.
+ */
+export async function addFinish(c: DrawingController, pick: EdgePick): Promise<boolean> {
+  const s = await surfaceOfPick(c, pick);
+  const b = c.partBuilt();
+  if (!b) return false;
+  const annotation: SurfaceFinishAnnotation = {
+    id: host.ulid(),
+    kind: 'surfaceFinish',
+    origin: { kind: 'drawing', drawingId: b.drawing.id },
+    refs: [s.ok ? s.ref : await refOf(c, pick.name, pick.ref ?? 'edge')],
+    standard: b.drawing.standard.surfaceFinish,
+    process: 'any',
+    requirements: [{ parameter: 'Ra', value: '1.6 um' }],
+  };
+  const layout: PlacementLayout =
+    s.ok || pick.shape === 'line'
+      ? {
+          kind: 'leader',
+          attach: { kind: 'ref', index: 0, ...(s.ok ? { t: s.t } : {}) },
+          text: [0, 0],
+        }
+      : await standClear(c, annotation, pick.viewId, LEADER);
+  return place(c, annotation, pick.viewId, layout, 'Add surface finish');
 }
 
 /** A frame on the surface a picked edge line shows: a leader with an arrow to that line. */

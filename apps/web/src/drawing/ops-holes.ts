@@ -8,8 +8,11 @@ import type { Annotation, HoleCalloutAnnotation, HoleFeature, Id } from '@wren-c
 import { formatLength, holeCalloutLines, type TextRun } from '@wren-cad/drawing/annotation';
 import type { DrawingController } from './controller';
 import { host } from './host';
+import { afterPick } from './interact-pick';
+import { placingKey } from './interact-place';
 import { viewName } from './model';
-import { createDimension, LEADER, refOf } from './ops-annot';
+import { createDimension, LEADER, refOf, standClear } from './ops-annot';
+import { cornersOf } from './ops-overall';
 import { holeCalloutData, type PartBuilt } from './pipeline';
 import { holeOfWall, holeSizeOf } from './rounds';
 import type { EdgePick, HintAction } from './state';
@@ -59,26 +62,40 @@ export function holeActions(b: PartBuilt, pick: EdgePick, hole: HoleFeature): Hi
 }
 
 /** Runs what the prompt offered for the first pick. */
-export async function runHintAction(c: DrawingController, id: HintAction['id']): Promise<void> {
+export async function runHintAction(
+  c: DrawingController,
+  id: HintAction['id'],
+  pointerType = 'mouse',
+): Promise<void> {
   const pick = c.ui.get().hint?.picks[0];
   const b = c.partBuilt();
   const hole = b && pick ? holeOfPick(b, pick) : null;
-  if (!pick || !hole) return;
+  if (!b || !pick) return;
+  const before = c.ui.get().selected;
   c.patch({ hint: null });
-  if (id === 'callout') await addHoleCallout(c, hole, pick);
-  else await createDimension(c, [pick]);
+  if (id === 'length' || id === 'overall') {
+    const corners = id === 'overall' ? cornersOf(b, pick) : null;
+    await createDimension(
+      c,
+      [pick],
+      corners ? { across: corners.axis, over: corners.arcs } : false,
+    );
+  }
+  if (hole && id === 'callout') await addHoleCallout(c, hole, pick);
+  if (id === 'plain') await createDimension(c, [pick]);
+  afterPick(c, 'dimension', before, pointerType);
 }
 
 /**
  * Puts an annotation the part already has on the view, or shows where it is: on the sheet, it is not
  * added twice. `false` when there is none like it.
  */
-export function placeOwn(
+export async function placeOwn(
   c: DrawingController,
   is: (a: Annotation) => boolean,
   viewId: Id,
   what: string,
-): boolean {
+): Promise<boolean> {
   const b = c.partBuilt();
   const own = (b?.part.annotations ?? []).filter(is);
   if (!b || own.length === 0) return false;
@@ -90,15 +107,19 @@ export function placeOwn(
     c.toast(`${what} is already on ${view ? viewName(view) : 'this drawing'}.`);
     return true;
   }
+  const annotation = own[0] as Annotation;
   const placement = {
     id: host.ulid(),
     viewId,
-    annotationId: (own[0] as Annotation).id,
-    layout: LEADER,
+    annotationId: annotation.id,
+    layout: await standClear(c, annotation, viewId, LEADER),
   };
   const items = [{ placement }];
-  if (c.apply({ kind: 'placeAnnotations', drawingId: b.drawing.id, items }, 'Place annotation'))
+  const place = { kind: 'placeAnnotations' as const, drawingId: b.drawing.id, items };
+  if (c.apply(place, 'Place annotation', placingKey(placement.id))) {
     c.select({ kind: 'placement', id: placement.id });
+    c.patch({ fresh: [placement.id] });
+  }
   return true;
 }
 
@@ -110,7 +131,7 @@ export async function addHoleCallout(
   const b = c.partBuilt();
   if (!b) return;
   const same = (a: Annotation) => a.kind === 'holeCallout' && a.source.featureId === hole.id;
-  if (placeOwn(c, same, pick.viewId, 'This hole’s callout')) return;
+  if (await placeOwn(c, same, pick.viewId, 'This hole’s callout')) return;
   // The leader goes to the hole that was picked, not to the first of its copies.
   const wall = [pick.face, ...pick.name.replace(/^edge\(|\)$/g, '').split('|')].find(
     (n) => n !== undefined && holeOfWall(n) === hole.id,
@@ -126,9 +147,12 @@ export async function addHoleCallout(
     id: host.ulid(),
     viewId: pick.viewId,
     annotationId: annotation.id,
-    layout: LEADER,
+    layout: await standClear(c, annotation, pick.viewId, LEADER),
   };
   const place = { drawingId: b.drawing.id, placement };
-  if (c.apply({ kind: 'addAnnotation', partId: b.part.id, annotation, place }, 'Add hole callout'))
+  const add = { kind: 'addAnnotation' as const, partId: b.part.id, annotation, place };
+  if (c.apply(add, 'Add hole callout', placingKey(placement.id))) {
     c.select({ kind: 'placement', id: placement.id });
+    c.patch({ fresh: [placement.id] });
+  }
 }
