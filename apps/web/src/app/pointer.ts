@@ -16,6 +16,7 @@ import type {
 } from '@wren-cad/contracts';
 import { FEATURE_PICKS, TOOL_NEEDS } from '../features/factories';
 import { partDiagonal } from '../model/attention';
+import { sameForField } from '../selection/curves';
 import {
   type Accepts,
   acceptsFor,
@@ -368,7 +369,8 @@ export function tapAt(
   const { best, ties } = resolvePick(wb.pickAt(x, y, pointerType, wb.pickKinds()), {
     pointerType,
   });
-  if (ties.length > 1) {
+  const field = wb.ui.get().picking?.path;
+  if (ties.length > 1 && !sameForField(field, ties, wb.regen.get()?.result)) {
     const r = wb.canvas?.getBoundingClientRect();
     const at = { x: x + (r?.left ?? 0), y: y + (r?.top ?? 0) };
     wb.patchUi({ chooser: { ...at, hits: ties, additive } });
@@ -495,6 +497,8 @@ export async function applyChoice(
       else wb.toast('Pick geometry a feature made, or the feature in the tree.', 'info');
       return;
     }
+    if (f.type === 'hole' && hit.kind === 'face' && u.picking.path.startsWith('/points'))
+      return wb.placeHole(f.id, u.picking.path, hit);
     const ref = await wb.refFor(hit, accepts.as);
     if (!ref) return wb.toast('That can’t be referenced yet — try again in a moment.', 'info');
     wb.pickRef(ref);

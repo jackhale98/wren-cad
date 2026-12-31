@@ -68,7 +68,10 @@ export const DEFAULT_COMMANDS: readonly KeymapCommand[] = [
 
   cmd('sketch:line', 'Line', 'Sketch', 'sketch', K('L')),
   cmd('sketch:arc', 'Arc', 'Sketch', 'sketch', K('A')),
-  cmd('sketch:circle', 'Circle', 'Sketch', 'sketch', `Shift+${K('C')}`),
+  cmd('sketch:rectangle', 'Rectangle', 'Sketch', 'sketch', K('R')),
+  cmd('sketch:circle', 'Circle', 'Sketch', 'sketch', K('C'), `Shift+${K('C')}`),
+  cmd('sketch:slot', 'Slot', 'Sketch', 'sketch', K('S')),
+  cmd('sketch:polygon', 'Polygon', 'Sketch', 'sketch', K('G')),
   cmd('sketch:point', 'Point', 'Sketch', 'sketch', K('P')),
   cmd('sketch:dimension', 'Dimension', 'Sketch', 'sketch', K('D')),
   cmd('sketch:construction', 'Construction geometry', 'Sketch', 'sketch', K('X')),

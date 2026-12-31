@@ -372,6 +372,7 @@ export interface ViewportProbe {
     sectionOffset: number | null;
     capsDrawn: number;
     capColor: string | null;
+    cutSegments: number;
     handleHover: string | null;
   };
   getRenderCount(): number;

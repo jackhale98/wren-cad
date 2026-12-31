@@ -80,5 +80,6 @@ export function getTouchStats(vp: ViewportImpl): TouchStats {
     sectionOffset: vp.section ? vp.section.eq.offset : null,
     capsDrawn,
     capColor,
+    cutSegments: vp.cut?.parts.reduce((n, p) => n + p.triangles.length, 0) ?? 0,
   };
 }

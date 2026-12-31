@@ -279,6 +279,10 @@ export function acceptsFor(path: string, feature?: Feature): Accepts {
     case '/openFaces':
       return { kinds: ['face'], noun: 'faces' };
     case '/points':
+      // On the face itself a click places a hole (app/hole-points.ts).
+      return feature?.type === 'hole' && feature.face.name
+        ? { ...POINTS, kinds: [...POINTS.kinds, 'face'], noun: 'a place on the face, or a point' }
+        : POINTS;
     case '/definition/points':
     case '/definition/point':
     case '/definition/at':

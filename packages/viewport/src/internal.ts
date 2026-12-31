@@ -8,6 +8,7 @@ import type {
 } from '@wren-cad/contracts';
 import type { LineSegments2 } from 'three/addons/lines/webgpu/LineSegments2.js';
 import type {
+  Color,
   Group,
   Line2NodeMaterial,
   Mesh,
@@ -95,6 +96,8 @@ export interface CapSet {
   backMat: MeshBasicNodeMaterial;
   frontMat: MeshBasicNodeMaterial;
   quadMat: MeshBasicNodeMaterial;
+  /** Colour of the hatch lines (a uniform of `quadMat`). */
+  ink: Color;
 }
 
 export type PreviewEntry =

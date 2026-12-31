@@ -226,7 +226,7 @@ describe('SketchToolbar', () => {
     expect(spy).toHaveBeenLastCalledWith('line', 'line');
     await userEvent.keyboard('a');
     expect(spy).toHaveBeenLastCalledWith('arc', 'threePoint');
-    await userEvent.keyboard('{Shift>}c{/Shift}');
+    await userEvent.keyboard('c');
     expect(spy).toHaveBeenLastCalledWith('circle', 'center');
     await userEvent.keyboard('d');
     expect(spy).toHaveBeenLastCalledWith('dimension', undefined);

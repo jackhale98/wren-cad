@@ -13,7 +13,6 @@ import {
   Pencil,
   Pill,
   RectangleHorizontal,
-  Ruler,
   Scissors,
   Slash,
   SquareRoundCorner,
@@ -21,7 +20,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Menu, type MenuItem } from '../components/floating';
-import { ChamferIcon } from '../components/icons';
+import { ChamferIcon, DimensionIcon } from '../components/icons';
 import { Button, cn, keyHandled, Tooltip } from '../components/primitives';
 import {
   ConstraintGlyph,
@@ -88,6 +87,7 @@ export const sketchTools: readonly ToolSpec[] = [
   {
     id: 'rectangle',
     label: 'Rectangle',
+    shortcut: 'R',
     icon: <RectangleHorizontal className={ic} strokeWidth={1.75} />,
     variants: [
       { id: 'corner', label: 'Corner rectangle' },
@@ -98,7 +98,7 @@ export const sketchTools: readonly ToolSpec[] = [
   {
     id: 'circle',
     label: 'Circle',
-    shortcut: '⇧C',
+    shortcut: 'C',
     icon: <Circle className={ic} strokeWidth={1.75} />,
     variants: [
       { id: 'center', label: 'Centre circle' },
@@ -116,11 +116,12 @@ export const sketchTools: readonly ToolSpec[] = [
       { id: 'center', label: 'Centre-point arc' },
     ],
   },
-  { id: 'slot', label: 'Slot', icon: <Pill className={ic} strokeWidth={1.75} /> },
+  { id: 'slot', label: 'Slot', shortcut: 'S', icon: <Pill className={ic} strokeWidth={1.75} /> },
   {
     id: 'polygon',
     label: 'Polygon',
     short: 'Polygon',
+    shortcut: 'G',
     icon: <Hexagon className={ic} strokeWidth={1.75} />,
   },
   /** Sketch points: hole centres (hole wizard), construction and reference points (M3). */
@@ -129,7 +130,7 @@ export const sketchTools: readonly ToolSpec[] = [
     id: 'dimension',
     label: 'Dimension',
     shortcut: 'D',
-    icon: <Ruler className={ic} strokeWidth={1.75} />,
+    icon: <DimensionIcon className={ic} strokeWidth={1.75} />,
   },
 ];
 
@@ -206,7 +207,7 @@ const allSketchTools: readonly ToolSpec[] = [
 export { sketchCurveTools };
 
 /**
- * `⇧C` -> shift + c; `O` -> o. Matches the physical key (`KeyboardEvent.code`, PLAN 9.4) so a
+ * `⇧F` -> shift + f; `O` -> o. Matches the physical key (`KeyboardEvent.code`, PLAN 9.4) so a
  * shortcut sits on the same key on every layout; synthetic events without a code fall back to `key`.
  */
 function matchesShortcut(e: KeyboardEvent, shortcut: string | undefined): boolean {

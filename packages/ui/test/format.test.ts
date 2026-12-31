@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultFormatValue, formatDensity, prettyUnits } from '../src/format';
-import { withArticle } from '../src/inspector/PickField';
+import { defaultFormatValue, fmtNumber, fmtPoint, formatDensity, prettyUnits } from '../src/format';
+import { distinctNames, withArticle } from '../src/inspector/PickField';
 
 describe('display formatting', () => {
   it('densities read 2.70 g/cm³ (two decimals, superscript)', () => {
@@ -16,5 +16,23 @@ describe('display formatting', () => {
     expect(withArticle('axis or edge')).toBe('an axis or edge');
     expect(withArticle('face')).toBe('a face');
     expect(withArticle('sketch region')).toBe('a sketch region');
+  });
+});
+
+describe('names of several picks', () => {
+  it('numbers the ones that would read the same, in the order they were picked', () => {
+    expect(distinctNames(['Edge of Extrude 1', 'Edge of Hole 1', 'Edge of Extrude 1'])).toEqual([
+      'Edge 1 of Extrude 1',
+      'Edge of Hole 1',
+      'Edge 2 of Extrude 1',
+    ]);
+    expect(distinctNames(['Top plane'])).toEqual(['Top plane']);
+  });
+});
+
+describe('a point of the model', () => {
+  it('names each coordinate, and has no minus zero', () => {
+    expect(fmtPoint([30.12549, -0.0001, -8])).toEqual(['X 30.125 mm', 'Y 0 mm', 'Z −8 mm']);
+    expect(fmtNumber(-0)).toBe('0');
   });
 });

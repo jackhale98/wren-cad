@@ -64,6 +64,9 @@ export default function FeatureInspectorPane({
     wb.config.clearFocusField();
   }, [focus, f.id, wb]);
 
+  // The chip under the pointer goes with the panel, without saying that the pointer left it.
+  useEffect(() => () => wb.pointAt(null), [wb]);
+
   const optionOverrides = active
     ? configurableFields(f).filter((c) => c.kind === 'option' && Object.hasOwn(owned, c.pointer))
     : [];
@@ -113,6 +116,7 @@ export default function FeatureInspectorPane({
         onRepickRef={(path) => wb.repick(f.id, path)}
         pickingPath={pickingPath}
         describeRef={(r) => describeRef(doc, r)}
+        onPointRef={(ref) => wb.pointAt(ref)}
         describeFeature={(id) =>
           part?.features.find((x) => x.id === id)?.name ?? wb.rememberedName(id) ?? id
         }

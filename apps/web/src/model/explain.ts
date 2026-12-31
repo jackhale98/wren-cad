@@ -6,10 +6,17 @@
  * the message here names those edges in the user's own terms.
  */
 
-import type { Feature, FeatureStatus, Id, RegenResult, WrenDoc } from '@wren-cad/contracts';
+import type {
+  EntityRef,
+  Feature,
+  FeatureStatus,
+  Id,
+  RegenResult,
+  WrenDoc,
+} from '@wren-cad/contracts';
 import { Namer } from '@wren-cad/sketch';
 import { missingPick } from '../features/factories';
-import { featureIn } from './parts';
+import { featureIn, featureNamed } from './parts';
 
 /** "fillet face of Fillet 1", "side of Arc 2 (Extrude 1)", "end face of Extrude 1". */
 export function describeFaceName(doc: WrenDoc, name: string): string {
@@ -59,6 +66,21 @@ export function describeEdgeName(doc: WrenDoc, name: string): string {
   const a = describeFaceName(doc, body.slice(0, cut));
   const b = describeFaceName(doc, body.slice(cut + 1));
   return `the edge between the ${a} and the ${b}`;
+}
+
+/**
+ * What a reference is, in words, for a report that cannot point at it: "Line 3 of Sketch 2", "the
+ * side of Arc 2 (Extrude 1)", "an axis or centre of Extrude 1".
+ */
+export function describeSpot(doc: WrenDoc, ref: Pick<EntityRef, 'name'>): string {
+  const inSketch = /^S([0-9A-Z]+):[ep]\(([^)]+)\)/.exec(ref.name);
+  const sketch = inSketch ? featureIn(doc, inSketch[1]) : undefined;
+  if (inSketch && sketch?.type === 'sketch')
+    return `${new Namer(sketch.entities).entity(inSketch[2] as Id)} of ${sketch.name}`;
+  if (ref.name.startsWith('edge(')) return describeEdgeName(doc, ref.name);
+  if (/^F[0-9A-Z]+:/.test(ref.name)) return `the ${describeFaceName(doc, ref.name)}`;
+  const owner = featureNamed(doc, ref.name);
+  return owner ? `an axis or centre of ${owner.name}` : 'a plane or axis of the part';
 }
 
 const isBlend = (f: Feature | undefined): f is Extract<Feature, { type: 'fillet' | 'chamfer' }> =>

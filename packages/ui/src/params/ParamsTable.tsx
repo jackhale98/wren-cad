@@ -13,6 +13,7 @@ import { m } from 'motion/react';
 import {
   type KeyboardEvent,
   type PointerEvent,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -128,6 +129,8 @@ interface RowProps {
   onKeyMove(id: Id, to: number): void;
   onHint(text: string): void;
   onFocusParam(id: Id): void;
+  /** Enter: from the name to the value, from the value to the next one (or to Add). */
+  onNext(id: Id, to: 'value' | 'next'): void;
 }
 
 function ParamRow({
@@ -144,6 +147,7 @@ function ParamRow({
   onKeyMove,
   onHint,
   onFocusParam,
+  onNext,
 }: RowProps) {
   const { params, evaluate, formatValue, onUpdate, usage, density } = props;
   const mode = props.mode ?? 'edit';
@@ -172,6 +176,8 @@ function ParamRow({
   const value = result?.ok ? fmt(result.value, result.dimension) : '—';
   /** `80 mm` in the field needs no `80 mm` beside it (still read out, and in the row's text). */
   const sameAsTyped = value.replace(/\s/g, '') === shown.replace(/\s/g, '');
+  /** `42` beside `50 mm` reads as a forgotten unit: say that it is a plain number. */
+  const plain = sameAsTyped && !!result?.ok && result.dimension.every((d) => d === 0);
   const usesId = useId();
   const hintId = useId();
 
@@ -226,46 +232,93 @@ function ParamRow({
             <GripVertical className="size-4" />
           </span>
         ) : null}
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">
-              {structural ? (
-                <input
-                  aria-label={`Name of parameter ${param.name}`}
-                  aria-invalid={nameError ? true : undefined}
-                  value={name}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onBlur={commitName}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      commitName();
-                    } else if (e.key === 'Escape' && nameDraft !== null) {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setNameDraft(null);
-                    }
-                  }}
-                  className={cn(
-                    'w-full min-w-0 rounded-[7px] bg-transparent px-1.5 font-semibold text-fg outline-none transition-shadow duration-fast hover:shadow-[inset_0_0_0_1px_var(--color-border)] focus-visible:bg-surface focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
-                    touch ? 'h-11 text-sm' : 'h-7 text-ui',
-                    nameError && 'shadow-[inset_0_0_0_1.5px_var(--color-danger)]',
-                  )}
+        {/* Two lines to look at, one order to go through: name, value, then what can be done with it. */}
+        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1">
+          <div className="min-w-0">
+            {structural ? (
+              <input
+                aria-label={`Name of parameter ${param.name}`}
+                aria-invalid={nameError ? true : undefined}
+                value={name}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={commitName}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitName();
+                    if (!nameError) onNext(param.id, 'value');
+                  } else if (e.key === 'Escape' && nameDraft !== null) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setNameDraft(null);
+                  }
+                }}
+                className={cn(
+                  'w-full min-w-0 rounded-[7px] bg-transparent px-1.5 font-semibold text-fg outline-none transition-shadow duration-fast hover:shadow-[inset_0_0_0_1px_var(--color-border)] focus-visible:bg-surface focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
+                  touch ? 'h-11 text-sm' : 'h-7 text-ui',
+                  nameError && 'shadow-[inset_0_0_0_1.5px_var(--color-danger)]',
+                )}
+              />
+            ) : (
+              <span
+                data-testid="param-name"
+                className={cn(
+                  'block truncate px-1.5 font-semibold text-fg',
+                  touch ? 'text-sm' : 'text-ui',
+                )}
+              >
+                {param.name}
+              </span>
+            )}
+          </div>
+          <div className="col-span-2 flex min-w-0 flex-col gap-1">
+            {nameError ? (
+              <p role="alert" className="px-1.5 text-2xs text-danger-text">
+                {nameError}
+              </p>
+            ) : null}
+            {cfg && !activeIsDefault ? (
+              <div className="flex min-h-5 items-center gap-1.5 px-1.5">
+                <OverrideMarker
+                  overridden={overridden}
+                  configurationName={cfg.activeName}
+                  fieldLabel={param.name}
+                  onReset={() => cfg.onReset(param.id)}
+                  size={touch ? 'touch' : 'md'}
                 />
-              ) : (
-                <span
-                  data-testid="param-name"
-                  className={cn(
-                    'block truncate px-1.5 font-semibold text-fg',
-                    touch ? 'text-sm' : 'text-ui',
-                  )}
-                >
-                  {param.name}
-                </span>
-              )}
-            </div>
+                <ScopeChip
+                  configurationName={cfg.activeName}
+                  activeIsDefault={false}
+                  scope={oneShot.scope}
+                  onScopeChange={oneShot.setScope}
+                  size={touch ? 'touch' : 'md'}
+                />
+              </div>
+            ) : null}
+            <ExpressionInput
+              label={`Expression for ${param.name}`}
+              value={shown}
+              evaluate={evaluate}
+              formatValue={formatValue}
+              showValue={false}
+              onEnter={() => onNext(param.id, 'next')}
+              paramLinks="complete"
+              disabled={mode === 'view'}
+              size={touch ? 'touch' : 'md'}
+              onCommit={(expr) =>
+                cfg && !activeIsDefault
+                  ? onUpdate?.(
+                      param.id,
+                      { expr },
+                      oneShot.consume() === 'configuration' || overridden ? 'configuration' : 'all',
+                    )
+                  : onUpdate?.(param.id, { expr })
+              }
+            />
+          </div>
+          <div className="col-start-2 row-start-1 flex items-center gap-2">
             <button
               type="button"
               data-testid="param-drag"
@@ -304,6 +357,15 @@ function ParamRow({
             >
               {value}
             </span>
+            {plain ? (
+              <span
+                data-testid="param-plain"
+                title="A number without a unit. As a length it is read in the units of the document."
+                className="shrink-0 text-2xs text-fg-muted"
+              >
+                no unit
+              </span>
+            ) : null}
             {onRemove ? (
               <IconButton
                 label={`Delete ${param.name}`}
@@ -320,174 +382,134 @@ function ParamRow({
               />
             ) : null}
           </div>
-          {nameError ? (
-            <p role="alert" className="px-1.5 text-2xs text-danger-text">
-              {nameError}
-            </p>
-          ) : null}
-          {cfg && !activeIsDefault ? (
-            <div className="flex min-h-5 items-center gap-1.5 px-1.5">
-              <OverrideMarker
-                overridden={overridden}
-                configurationName={cfg.activeName}
-                fieldLabel={param.name}
-                onReset={() => cfg.onReset(param.id)}
-                size={touch ? 'touch' : 'md'}
+          <div className="col-span-2 flex min-w-0 flex-col gap-1 empty:hidden">
+            {!structural ? (
+              param.description ? (
+                <p className="px-1.5 text-2xs text-fg-muted">{param.description}</p>
+              ) : null
+            ) : param.description || describing ? (
+              <input
+                aria-label={`Description of ${param.name}`}
+                placeholder="Add a description"
+                defaultValue={param.description ?? ''}
+                key={param.description ?? ''}
+                // biome-ignore lint/a11y/noAutofocus: opened by an explicit "Add description" press
+                autoFocus={describing && !param.description}
+                onBlur={(e) => {
+                  setDescribing(false);
+                  if (e.target.value !== (param.description ?? ''))
+                    onUpdate?.(param.id, { description: e.target.value });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
+                className={cn(
+                  'w-full rounded-[7px] bg-transparent px-1.5 text-2xs text-fg-muted outline-none placeholder:text-fg-subtle focus-visible:bg-surface focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
+                  touch ? 'h-11' : 'h-6',
+                )}
               />
-              <ScopeChip
-                configurationName={cfg.activeName}
-                activeIsDefault={false}
-                scope={oneShot.scope}
-                onScopeChange={oneShot.setScope}
-                size={touch ? 'touch' : 'md'}
-              />
-            </div>
-          ) : null}
-          <ExpressionInput
-            label={`Expression for ${param.name}`}
-            value={shown}
-            evaluate={evaluate}
-            formatValue={formatValue}
-            showValue={false}
-            paramLinks="complete"
-            disabled={mode === 'view'}
-            size={touch ? 'touch' : 'md'}
-            onCommit={(expr) =>
-              cfg && !activeIsDefault
-                ? onUpdate?.(
-                    param.id,
-                    { expr },
-                    oneShot.consume() === 'configuration' || overridden ? 'configuration' : 'all',
-                  )
-                : onUpdate?.(param.id, { expr })
-            }
-          />
-          {!structural ? (
-            param.description ? (
-              <p className="px-1.5 text-2xs text-fg-muted">{param.description}</p>
-            ) : null
-          ) : param.description || describing ? (
-            <input
-              aria-label={`Description of ${param.name}`}
-              placeholder="Add a description"
-              defaultValue={param.description ?? ''}
-              key={param.description ?? ''}
-              // biome-ignore lint/a11y/noAutofocus: opened by an explicit "Add description" press
-              autoFocus={describing && !param.description}
-              onBlur={(e) => {
-                setDescribing(false);
-                if (e.target.value !== (param.description ?? ''))
-                  onUpdate?.(param.id, { description: e.target.value });
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-              className={cn(
-                'w-full rounded-[7px] bg-transparent px-1.5 text-2xs text-fg-muted outline-none placeholder:text-fg-subtle focus-visible:bg-surface focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
-                touch ? 'h-11' : 'h-6',
-              )}
-            />
-          ) : null}
-          {props.usedBy || canDescribe ? (
-            <div className="flex items-center gap-2">
-              {props.usedBy ? (
-                <button
-                  type="button"
-                  data-testid="param-used-by"
-                  aria-expanded={used > 0 ? showUses : undefined}
-                  aria-controls={used > 0 ? usesId : undefined}
-                  disabled={used === 0}
-                  onClick={() => setShowUses((v) => !v)}
-                  className={cn(
-                    'flex items-center gap-1 rounded-[7px] px-1.5 text-2xs font-medium text-fg-muted enabled:hover:text-fg',
-                    touch ? 'min-h-11' : 'h-6',
-                  )}
-                >
-                  {used > 0 ? (
-                    <ChevronRight
-                      className={cn(
-                        'size-3.5 transition-transform duration-fast',
-                        showUses && 'rotate-90',
-                      )}
-                      aria-hidden
-                    />
-                  ) : null}
-                  {used === 0 ? 'Not used yet' : `Used by ${used}`}
-                </button>
-              ) : null}
-              {canDescribe ? (
-                <button
-                  type="button"
-                  onClick={() => setDescribing(true)}
-                  className={cn(
-                    'rounded-[7px] px-1.5 text-2xs font-medium text-fg-subtle hover:text-fg',
-                    touch ? 'h-11 min-w-11' : 'h-6',
-                    !touch &&
-                      'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 group-focus-within/row:opacity-100',
-                  )}
-                >
-                  Add description
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-          {props.usedBy && showUses && uses && used > 0 ? (
-            <ul id={usesId} aria-label={`Used by, ${param.name}`} className="m-0 list-none p-0">
-              {uses.map((u) => (
-                <li key={u.key}>
+            ) : null}
+            {props.usedBy || canDescribe ? (
+              <div className="flex items-center gap-2">
+                {props.usedBy ? (
                   <button
                     type="button"
-                    data-testid="param-use"
-                    onClick={() =>
-                      u.kind === 'param' && !u.configurationId
-                        ? onFocusParam(u.paramId ?? '')
-                        : props.onSelectUse?.(u)
-                    }
+                    data-testid="param-used-by"
+                    aria-expanded={used > 0 ? showUses : undefined}
+                    aria-controls={used > 0 ? usesId : undefined}
+                    disabled={used === 0}
+                    onClick={() => setShowUses((v) => !v)}
                     className={cn(
-                      'flex w-full items-center gap-2 rounded-[7px] px-1.5 text-left text-ui hover:bg-surface-3',
-                      touch ? 'min-h-11' : 'min-h-7',
+                      'flex items-center gap-1 rounded-[7px] px-1.5 text-2xs font-medium text-fg-muted enabled:hover:text-fg',
+                      touch ? 'min-h-11' : 'h-6',
                     )}
                   >
-                    {u.kind === 'dimension' ? (
-                      <PencilRuler className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                    ) : u.kind === 'param' ? (
-                      <Variable className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                    ) : (
-                      <Box className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
-                    )}
-                    <span className="min-w-0 flex-1 truncate">{u.label}</span>
-                    {u.detail ? (
-                      <span className="shrink-0 text-2xs text-fg-muted">{u.detail}</span>
+                    {used > 0 ? (
+                      <ChevronRight
+                        className={cn(
+                          'size-3.5 transition-transform duration-fast',
+                          showUses && 'rotate-90',
+                        )}
+                        aria-hidden
+                      />
                     ) : null}
+                    {used === 0 ? 'Not used yet' : `Used by ${used}`}
                   </button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {confirmRemove ? (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-[8px] bg-warning-soft px-2 py-1.5 text-2xs text-warning-text"
-            >
-              <span className="flex-1">
-                Used by {used} {used === 1 ? 'expression' : 'expressions'}; they will show errors.
-              </span>
-              <Button
-                size={touch ? 'touch' : 'md'}
-                variant="ghost"
-                onClick={() => setConfirmRemove(false)}
+                ) : null}
+                {canDescribe ? (
+                  <button
+                    type="button"
+                    onClick={() => setDescribing(true)}
+                    className={cn(
+                      'rounded-[7px] px-1.5 text-2xs font-medium text-fg-subtle hover:text-fg',
+                      touch ? 'h-11 min-w-11' : 'h-6',
+                      !touch &&
+                        'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 group-focus-within/row:opacity-100',
+                    )}
+                  >
+                    Add description
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {props.usedBy && showUses && uses && used > 0 ? (
+              <ul id={usesId} aria-label={`Used by, ${param.name}`} className="m-0 list-none p-0">
+                {uses.map((u) => (
+                  <li key={u.key}>
+                    <button
+                      type="button"
+                      data-testid="param-use"
+                      onClick={() =>
+                        u.kind === 'param' && !u.configurationId
+                          ? onFocusParam(u.paramId ?? '')
+                          : props.onSelectUse?.(u)
+                      }
+                      className={cn(
+                        'flex w-full items-center gap-2 rounded-[7px] px-1.5 text-left text-ui hover:bg-surface-3',
+                        touch ? 'min-h-11' : 'min-h-7',
+                      )}
+                    >
+                      {u.kind === 'dimension' ? (
+                        <PencilRuler className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                      ) : u.kind === 'param' ? (
+                        <Variable className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                      ) : (
+                        <Box className="size-3.5 shrink-0 text-fg-subtle" aria-hidden />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{u.label}</span>
+                      {u.detail ? (
+                        <span className="shrink-0 text-2xs text-fg-muted">{u.detail}</span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {confirmRemove ? (
+              <div
+                role="alert"
+                className="flex items-center gap-2 rounded-[8px] bg-warning-soft px-2 py-1.5 text-2xs text-warning-text"
               >
-                Keep
-              </Button>
-              <Button
-                size={touch ? 'touch' : 'md'}
-                variant="secondary"
-                onClick={() => onRemove?.(param.id)}
-              >
-                Delete anyway
-              </Button>
-            </div>
-          ) : null}
+                <span className="flex-1">
+                  Used by {used} {used === 1 ? 'expression' : 'expressions'}; they will show errors.
+                </span>
+                <Button
+                  size={touch ? 'touch' : 'md'}
+                  variant="ghost"
+                  onClick={() => setConfirmRemove(false)}
+                >
+                  Keep
+                </Button>
+                <Button
+                  size={touch ? 'touch' : 'md'}
+                  variant="secondary"
+                  onClick={() => onRemove?.(param.id)}
+                >
+                  Delete anyway
+                </Button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </m.div>
       <span className="sr-only">
@@ -552,12 +574,37 @@ export function ParamsTable(props: ParamsTableProps) {
   }
   const rowsEls = () =>
     Array.from(list.current?.querySelectorAll<HTMLElement>('[data-param-id]') ?? []);
+  const rowsRef = useRef(rowsEls);
+  rowsRef.current = rowsEls;
+  const addButton = useRef<HTMLButtonElement>(null);
 
   function focusParam(id: Id) {
     list.current
       ?.querySelector<HTMLElement>(`[data-param-id="${id}"] input[aria-label^="Name of"]`)
       ?.focus();
   }
+
+  /** Enter goes on: name, value, the next value, and after the last one to "Add parameter". */
+  function next(id: Id, to: 'value' | 'next') {
+    const rows = rowsEls();
+    const at = rows.findIndex((r) => r.dataset.paramId === id) + (to === 'next' ? 1 : 0);
+    const field = rows[at]?.querySelector<HTMLElement>('input[aria-label^="Expression for"]');
+    (field ?? addButton.current ?? undefined)?.focus();
+  }
+
+  // A parameter added here is named first, as every new row of a table is.
+  const known = useRef<ReadonlySet<Id> | null>(null);
+  useEffect(() => {
+    const before = known.current;
+    if (!before) return;
+    const added = params.find((p) => !before.has(p.id));
+    if (!added) return;
+    known.current = null;
+    const row = rowsRef.current().find((r) => r.dataset.paramId === added.id);
+    const name = row?.querySelector<HTMLInputElement>('input[aria-label^="Name of"]');
+    name?.focus();
+    name?.select();
+  }, [params]);
 
   function gripDown(e: PointerEvent<HTMLElement>, id: Id, from: number) {
     if (e.button !== 0) return;
@@ -613,6 +660,7 @@ export function ParamsTable(props: ParamsTableProps) {
               onKeyMove={requestMove}
               onHint={setHint}
               onFocusParam={focusParam}
+              onNext={next}
             />
           ))}
         </ul>
@@ -638,10 +686,14 @@ export function ParamsTable(props: ParamsTableProps) {
       {onAdd ? (
         <div className="px-3 pt-1 pb-3">
           <Button
+            ref={addButton}
             variant="secondary"
             size={touch ? 'touch' : 'md'}
             icon={<Plus className="size-4" />}
-            onClick={onAdd}
+            onClick={() => {
+              known.current = new Set(params.map((p) => p.id));
+              onAdd();
+            }}
             className="w-full"
           >
             Add parameter

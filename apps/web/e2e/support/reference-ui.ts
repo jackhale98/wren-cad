@@ -618,7 +618,15 @@ export class PartDriver {
     const profile = s.profile as PickSpec[];
     await this.view('0');
     await this.page.keyboard.press(s.op === 'cut' ? 'Shift+R' : 'r');
-    for (const [i, p] of profile.entries()) await this.pickInto(i === 0 ? '' : '/profile', p);
+    // The only profile there is is taken at once, and the axis is asked for; else both are picked.
+    const asked = async () => {
+      const u = await this.a.ui();
+      return u.prompt ? 'profile' : u.featureId ? 'axis' : '';
+    };
+    await expect.poll(asked).not.toBe('');
+    if ((await asked()) === 'profile')
+      for (const [i, p] of profile.entries()) await this.pickInto(i === 0 ? '' : '/profile', p);
+    await this.expectRef('/profile', profile[0] as PickSpec);
     const axis = s.axis as PickSpec;
     const f = await this.editing();
     if (f.type === 'revolve' && f.axis.name !== this.translate(axis.name ?? '')) {
@@ -1342,12 +1350,15 @@ class SketchDriver {
     for (const p of await this.spotsOn(id)) {
       const s = await this.screen(p);
       if (!s.ok || !(await this.d.onCanvas(s))) continue;
-      // Ranked as the sketch session ranks a click (sketch-session `pickSketch`, ADR-017): the
-      // user's points, then curves, then the origin, then the axes; nearest within a tier.
+      // Ranked as the sketch session ranks a click (`rankSketchHits`, ADR-017, ADR-122): the user's
+      // points, the origin, the points of the face, the user's curves, the edges of the face, then
+      // the axes; nearest within a tier.
       const norm = (e: string) => (e.startsWith('@origin') ? '@origin' : e);
       const tier = (h: { kind: string; entity?: string }) => {
         const e = norm(h.entity ?? '');
-        return e === '@origin' ? 2 : e.startsWith('@') ? 3 : h.kind === 'sketchPoint' ? 0 : 1;
+        if (e.startsWith('@')) return e === '@origin' ? 1 : 5;
+        if (e.startsWith('model:')) return h.kind === 'sketchPoint' ? 2 : 4;
+        return h.kind === 'sketchPoint' ? 0 : 3;
       };
       const hs = (await this.d.hits(s, ['sketchCurve', 'sketchPoint'], 8))
         .filter((h) => h.bodyId === this.featureId && !h.entity?.startsWith('preview:'))

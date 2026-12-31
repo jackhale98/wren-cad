@@ -12,6 +12,7 @@
 
 import type {
   Annotation,
+  EntityRef,
   Id,
   ImportFeature,
   PmiExportReport,
@@ -67,6 +68,8 @@ export function exportReportUi(
   values: ReadonlyMap<Id, number> = new Map(),
   /** False: written without presentation PMI, so annotation ids do not travel (ADR-100 amendment). */
   presentation = true,
+  /** What a reference is called in the part (persistent names mean nothing to a reader). */
+  nameOf: (ref: EntityRef) => string = (ref) => ref.name,
 ): PmiReportUi {
   const byId = new Map(annotations.map((a) => [a.id, a]));
   const label = (id: Id) => annotationLabel(byId.get(id), id, values.get(id));
@@ -87,7 +90,10 @@ export function exportReportUi(
     entries: [
       ...report.skipped.map((s) => ({
         label: label(s.annotationId),
-        reason: s.reason,
+        reason: (byId.get(s.annotationId)?.refs ?? []).reduce(
+          (text, ref) => (ref.name ? text.replaceAll(ref.name, nameOf(ref)) : text),
+          s.reason,
+        ),
         severity: 'lost' as const,
       })),
       ...notes.map((n) => ({

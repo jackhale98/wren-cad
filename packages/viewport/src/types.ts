@@ -175,6 +175,8 @@ export interface TouchStats {
   capsDrawn: number;
   /** The drawn caps' fill colour (`#rrggbb`, the darkened body colour); null when none is drawn. */
   capColor: string | null;
+  /** Segments of the outline drawn around the cut faces. */
+  cutSegments: number;
 }
 
 export interface NavigationState {

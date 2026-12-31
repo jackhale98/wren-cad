@@ -233,6 +233,11 @@ export interface Measurement {
   length?: number;
   area?: number;
   radius?: number;
+  /**
+   * The circle or cylinder goes all the way round (a bore, a shaft): its size is the diameter. The
+   * app fills this in from the mesh; the kernel does not say.
+   */
+  whole?: boolean;
   /** Vertex or point position. */
   position?: Vec3;
 }

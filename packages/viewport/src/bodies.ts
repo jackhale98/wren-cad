@@ -17,6 +17,7 @@ import { previewColors, rebuildHighlights, refreshPreviewsFor } from './adornmen
 import { fitFirst } from './camera';
 import { effectiveOpacity } from './compare';
 import { buildCompare } from './compareView';
+import { cutChanged } from './cutView';
 import { recolorFeatureSolid } from './featureSolid';
 import { recolorRegionPrism } from './featureTint';
 import { edgesToSegments, meshBuffersToGeometry } from './geometry';
@@ -350,6 +351,7 @@ function measureScene(vp: ViewportImpl): boolean {
 
 /** `measureScene`, and what stands around the model: grid, shadow, light, zoom limits. */
 export function updateSceneBounds(vp: ViewportImpl): void {
+  if (vp.section) cutChanged(vp);
   const anyVisible = measureScene(vp);
   const [cx, cy] = boundsCenter(vp.sceneBounds);
   const { min } = vp.sceneBounds;

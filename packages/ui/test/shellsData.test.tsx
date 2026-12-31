@@ -83,7 +83,7 @@ describe('shells with data', () => {
       <AppShell tier="desktop" layout="full" density="compact" {...base} onTool={onTool} />,
     );
     // Categories open flyouts; the tools inside are disabled with their own hint.
-    await user.click(screen.getByRole('button', { name: 'Extrude, Solid tools' }));
+    await user.click(screen.getByRole('button', { name: 'Solid tools' }));
     const extrude0 = within(screen.getByRole('group', { name: 'Solid tools' })).getByRole(
       'button',
       { name: /^Extrude(?!d)/ },
@@ -105,14 +105,14 @@ describe('shells with data', () => {
         onTool={onTool}
       />,
     );
-    await user.click(screen.getByRole('button', { name: 'Extrude, Solid tools' }));
+    await user.click(screen.getByRole('button', { name: 'Solid tools' }));
     const solid = within(screen.getByRole('group', { name: 'Solid tools' }));
     const extrude = solid.getByRole('button', { name: /^Extrude(?!d)/ });
     expect(extrude).not.toHaveAttribute('aria-disabled');
     expect(extrude).toHaveAttribute('aria-pressed', 'true');
     await user.click(extrude);
     expect(onTool).toHaveBeenCalledWith('extrude');
-    await user.click(screen.getByRole('button', { name: 'Fillet, Modify tools' }));
+    await user.click(screen.getByRole('button', { name: 'Modify tools' }));
     expect(
       within(screen.getByRole('group', { name: 'Modify tools' })).getByRole('button', {
         name: /Fillet/,

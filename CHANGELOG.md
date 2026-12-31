@@ -23,6 +23,18 @@
   - **"2 redundant"** can be pressed: it lists the constraints that say nothing new.
   - **The view stays where you turned it** when the first body appears or a preview changes. The grid follows the plane you look at.
   - Circles are round at any zoom.
+- **Features and the 3D view** (the same review, ADR-123).
+  - **Place holes by clicking on the face.** The places are kept in a sketch under the hole, where you can dimension them.
+  - **Section view** cuts at once, through the middle. The cut is hatched and outlined body by body, its edges can be measured, and the handles are out of the way while you measure.
+  - **Measuring a bore or a shaft gives its diameter.** Cut-off numbers, "−0" and doubled units ("48 mm mm") are gone.
+  - **Revolve** takes the only region there is, and turns around the sketch's centre line instead of always the Z axis.
+  - **Which edge is it?** Picks of the same feature are numbered and light up when you point at them. "Which one?" tells its candidates apart by size and place, and no longer asks when all give the same axis.
+  - **The command bar stays put.** A group no longer turns into the tool you used last, names are not cut, and groups show that they open.
+  - **The tree stays put.** A sketch used by two features stays under the first one.
+  - **Parameters are filled from the keyboard**: Enter goes from the name to the value to the next parameter.
+  - **Sketch keys** R (rectangle), C (circle), S (slot) and G (polygon). Dimension and Measure have different icons.
+  - **Materials**: C45 (1045), 42CrMo4 (4140), ductile iron and bearing bronze. Dark materials no longer hide edges and holes.
+  - **Done stays in reach** in long panels, and an STL export says that it is finished.
 - **Dragging in a sketch moves only what it has to** (owner report, ADR-119). An under-constrained sketch no longer swims when you pull one corner: everything a constraint doesn't force to follow stays exactly where it is. Pulling the rim of a circle changes its radius, and pulling an arc bends it between its ends.
 - **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
   - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.

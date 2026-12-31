@@ -394,7 +394,12 @@ export function pushHighlights(wb: Workbench): void {
   // Refs of the feature being edited show as selected too.
   const editing = u.featureId ? wb.part?.features.find((f) => f.id === u.featureId) : null;
   if (editing && view) selected.push(...wb.highlightsForRefs(editing, view.result));
-  v.setHighlights({ selected, preselected: u.hover ? [fix(toHighlight(u.hover))] : [] });
+  const pointed =
+    editing && view && u.pointedRef ? highlightsOf([u.pointedRef], view.result, editing.id) : [];
+  v.setHighlights({
+    selected,
+    preselected: [...pointed, ...(u.hover ? [fix(toHighlight(u.hover))] : [])],
+  });
 }
 
 export function highlightsForRefs(
@@ -402,9 +407,20 @@ export function highlightsForRefs(
   f: Feature,
   result: RegenResult,
 ): HighlightItem[] {
-  const out: HighlightItem[] = [];
   // Every reference of the feature (M3 features too), except its sketch plane.
-  const refs: EntityRef[] = f.type === 'sketch' ? [] : entityRefs(f);
+  return f.type === 'sketch' ? [] : highlightsOf(entityRefs(f), result);
+}
+
+/**
+ * Where references are in the view. An edge that `madeInto` rounded or cut away is not there any
+ * more: the faces that feature made of it are.
+ */
+function highlightsOf(
+  refs: readonly EntityRef[],
+  result: RegenResult,
+  madeInto?: Id,
+): HighlightItem[] {
+  const out: HighlightItem[] = [];
   for (const ref of refs) {
     // Reference geometry (ADR-093): plane / axis / point features and, while shown, the origin ones.
     if (isReferenceName(ref.name)) {
@@ -427,6 +443,11 @@ export function highlightsForRefs(
       for (const b of result.bodies) {
         const i = b.mesh.edgeNames.indexOf(ref.name);
         if (i >= 0) out.push({ bodyId: b.id, kind: 'edge', index: i });
+        else if (madeInto !== undefined)
+          b.mesh.faceNames.forEach((name, index) => {
+            if (name.startsWith(`F${madeInto}:`) && name.includes(ref.name))
+              out.push({ bodyId: b.id, kind: 'face', index });
+          });
       }
     } else if (ref.kind === 'face') {
       for (const b of result.bodies) {

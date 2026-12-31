@@ -140,7 +140,7 @@ export function SectionPanel({
               label="Section offset value"
               size="touch"
               align="right"
-              className="w-48 shrink-0"
+              className="w-28 shrink-0"
               value={formatLengthMm(offset, units)}
               evaluate={evaluateLength(units)}
               showValue={false}

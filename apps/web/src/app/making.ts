@@ -13,6 +13,8 @@ import type { Workbench } from './workbench';
 
 export class Making {
   private mark = 0;
+  /** Features made along with it (the sketch a hole's clicks go into). */
+  private readonly helpers = new Set<Id>();
 
   constructor(private readonly wb: Workbench) {
     // Another feature, a sketch or nothing is open: the new feature is done.
@@ -35,6 +37,12 @@ export class Making {
   begin(): void {
     this.finish();
     this.mark = this.wb.store.mark();
+    this.helpers.clear();
+  }
+
+  /** A feature that comes and goes with the one being made. */
+  helps(id: Id): void {
+    this.helpers.add(id);
   }
 
   /** An edit of the new feature, or a parameter made from one of its fields. */
@@ -42,7 +50,9 @@ export class Making {
     if (c.kind === 'addParam') return true;
     if (c.kind === 'setConfigurationOverrides')
       return c.edits.every((e) => 'featureId' in e.target && e.target.featureId === this.id);
-    return 'featureId' in c && c.featureId === this.id && c.kind !== 'removeFeature';
+    if (c.kind === 'addFeature') return this.helpers.has(c.feature.id);
+    if (!('featureId' in c) || c.kind === 'removeFeature') return false;
+    return c.featureId === this.id || this.helpers.has(c.featureId);
   }
 
   /** The feature stays as it is; making it becomes one step. */

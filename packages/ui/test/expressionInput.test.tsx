@@ -48,11 +48,47 @@ describe('ExpressionInput', () => {
     expect(onCommit).toHaveBeenCalledTimes(1);
   });
 
+  it('Enter commits once, also when the commit moves the focus on', async () => {
+    const onCommit = vi.fn(() => screen.getByRole('button', { name: 'Next' }).focus());
+    renderUI(
+      <>
+        <Harness onCommit={onCommit} />
+        <button type="button">Next</button>
+      </>,
+    );
+    const input = screen.getByRole('textbox', { name: 'Depth' });
+    await userEvent.click(input);
+    await userEvent.keyboard('{Control>}a{/Control}25mm{Enter}');
+    expect(screen.getByRole('button', { name: 'Next' })).toHaveFocus();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+    // The next edit is a new one: leaving the field commits it.
+    await userEvent.click(input);
+    await userEvent.keyboard('{Control>}a{/Control}30mm{Tab}');
+    expect(onCommit).toHaveBeenCalledTimes(2);
+  });
+
   it('shows the evaluated value for expressions but not for plain literals', () => {
     const { rerender } = renderUI(<Harness initial="width / 2" />);
     expect(screen.getByTestId('expr-readout')).toHaveTextContent('= 30 mm');
     rerender(<Harness initial="12mm" />);
     expect(screen.queryByTestId('expr-readout')).toBeNull();
+  });
+
+  it('writes the unit once: beside a bare number, not beside "48.26 mm" or "360 deg"', () => {
+    for (const [value, hints] of [
+      ['48', 1],
+      ['48.26 mm', 0],
+      ['360 deg', 0],
+      ['30°', 0],
+      ['1.6 µm', 0],
+      ['1/2in', 0],
+    ] as const) {
+      const { unmount } = renderUI(
+        <ExpressionInput label="Depth" value={value} unitHint="mm" onCommit={vi.fn()} />,
+      );
+      expect(screen.queryAllByText('mm'), value).toHaveLength(hints);
+      unmount();
+    }
   });
 
   it('flags errors with an underlined span and message, and refuses to commit them', async () => {

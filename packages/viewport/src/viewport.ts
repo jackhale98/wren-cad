@@ -92,6 +92,7 @@ import {
 } from './camera';
 import type { CompareObjects } from './compare';
 import { setCompare } from './compareView';
+import { type CutOutline, disposeCut } from './cutView';
 import {
   clearFeatureSolid,
   type FeatureSolidEntry,
@@ -220,6 +221,11 @@ export class ViewportImpl implements ViewportEngine {
   readonly sectionPlane = new Plane();
   section: { eq: SectionEq; caps: boolean } | null = null;
   capCounter = 0;
+  /** The outline of the cut (cutView.ts), and whether it has to be made again. */
+  cut: CutOutline | null = null;
+  cutStale = false;
+  cutAt = 0;
+  cutTimer = 0;
   readonly camera = new ViewCamera(FOV_DEG, 1, 0.1, 10000);
   readonly controls: CameraControls;
   readonly bodies = new Map<string, BodyEntry>();
@@ -331,6 +337,7 @@ export class ViewportImpl implements ViewportEngine {
     sectionOffset: null,
     capsDrawn: 0,
     capColor: null,
+    cutSegments: 0,
   };
   followSystemMotion = false;
   previewDirty = false;
@@ -594,6 +601,7 @@ export class ViewportImpl implements ViewportEngine {
     this.references.dispose();
     this.grid.dispose();
     this.shadow.dispose();
+    disposeCut(this);
     this.edgeMaterial.dispose();
     this.envTarget?.dispose();
     this.envTarget = null;

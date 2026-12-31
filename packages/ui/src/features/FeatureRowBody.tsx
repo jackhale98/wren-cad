@@ -20,6 +20,14 @@ import { featureMeta } from './featureMeta';
 import type { StatusLine } from './featureStatus';
 import { SketchEye } from './SketchEye';
 
+/**
+ * How far a row stands in. A nested sketch has no grip and no chevron, so its icon is put past the
+ * icon of its feature, which has both: 48 px (68 on touch) from the start of the row.
+ */
+function rowIndent(indent: number, indentPx: number, nested: boolean, touch: boolean): number {
+  return nested ? (indent - 1) * indentPx + (touch ? 80 : 60) : indent * indentPx;
+}
+
 /** The visible body of a feature row: grip, nest toggle, icon, name (inline rename), status, eye, menu. */
 export function FeatureRowBody({
   shakeKey,
@@ -117,7 +125,7 @@ export function FeatureRowBody({
       initial={isShaking ? { x: 9 } : false}
       animate={{ x: 0 }}
       transition={rejectSpring}
-      style={indent ? { marginLeft: indent * indentPx } : undefined}
+      style={indent ? { marginLeft: rowIndent(indent, indentPx, nested, touch) } : undefined}
       className={cn(
         'flex items-start gap-2 rounded-[9px] pr-1 pl-1 transition-colors duration-fast',
         rowH,

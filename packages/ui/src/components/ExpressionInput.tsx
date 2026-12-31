@@ -17,6 +17,7 @@ import {
   defaultFormatValue,
   type EvalOk,
   type FormatValue,
+  hasUnit,
   isPlainLiteral,
   nudgeExpression,
   splitSpan,
@@ -51,6 +52,8 @@ export interface ExpressionInputProps {
   value: Expr;
   /** Enter, blur with a valid changed value, or a keypad Enter. */
   onCommit(expr: Expr): void;
+  /** Enter on the keyboard, once the value is taken: where to go next. Default: stay, all selected. */
+  onEnter?(): void;
   /** Fires while typing/nudging a *valid* expression so the viewport can preview it. */
   onPreview?(expr: Expr): void;
   /** Fires when Esc reverts an edit (so a preview can be dropped). */
@@ -103,6 +106,7 @@ type Evaluated = { text: string; result: EvalResult | undefined };
 export function ExpressionInput({
   value,
   onCommit,
+  onEnter,
   onPreview,
   onCancel,
   evaluate,
@@ -141,6 +145,11 @@ export function ExpressionInput({
   const input = useRef<HTMLInputElement>(null);
   /** A preview was sent since the last commit or cancel. */
   const previewed = useRef(false);
+  /**
+   * The text that was just committed, until the next edit. Enter commits and may move the focus in
+   * the same event: the blur then still sees the old draft, and must not commit it once more.
+   */
+  const committed = useRef<string | null>(null);
   const mirror = useRef<HTMLSpanElement>(null);
   const errorId = useId();
   const listId = useId();
@@ -192,12 +201,15 @@ export function ExpressionInput({
     setDraft(null);
     // A value that was already previewed is committed too: the host closes its undo group (and,
     // with configurations, ends the one-shot scope) when the edit ends, not when it first changed.
-    if (raw !== value || previewed.current) onCommit(raw);
+    const send = raw !== value || previewed.current;
     previewed.current = false;
+    committed.current = raw; // first: the host may move the focus while it takes the value
+    if (send) onCommit(raw);
     return true;
   }
 
   function edit(next: string) {
+    committed.current = null;
     setDraft(next);
     assistApi.current.onEdit?.();
     if (!onPreview) return;
@@ -227,7 +239,7 @@ export function ExpressionInput({
   }
 
   function leave() {
-    if (draft !== null) {
+    if (draft !== null && committed.current !== draft) {
       if (draft === value) setDraft(null);
       else commit(draft);
     }
@@ -249,7 +261,8 @@ export function ExpressionInput({
         if (keypadOn) {
           closeKeypad();
           input.current?.blur();
-        } else input.current?.select();
+        } else if (onEnter) onEnter();
+        else input.current?.select();
       }
     } else if (e.key === 'Escape') {
       if (draft !== null) {
@@ -430,7 +443,7 @@ export function ExpressionInput({
           >
             = {readout}
           </span>
-        ) : unitHint ? (
+        ) : unitHint && !hasUnit(text) ? (
           <span className="shrink-0 text-ui text-fg-subtle select-none" aria-hidden>
             {unitHint}
           </span>

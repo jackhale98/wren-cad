@@ -138,6 +138,20 @@ describe('parameter autocomplete (ARIA combobox)', () => {
     expect(options()[1]).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('Enter takes the only name that finishes what was typed', async () => {
+    const onCommit = vi.fn();
+    await renderReady(<Harness onCommit={onCommit} />);
+    const f = field();
+    await userEvent.click(f);
+    await userEvent.keyboard('{Control>}a{/Control}hole');
+    expect(await screen.findAllByRole('option')).toHaveLength(1);
+    await userEvent.keyboard('{Enter}');
+    expect(f).toHaveValue('hole_d');
+    expect(onCommit).not.toHaveBeenCalled();
+    await userEvent.keyboard('{Enter}');
+    expect(onCommit).toHaveBeenCalledWith('hole_d');
+  });
+
   it('ArrowUp wraps to the last option; Tab accepts', async () => {
     await renderReady(<Harness />);
     await userEvent.click(field());

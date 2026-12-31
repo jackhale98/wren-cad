@@ -41,6 +41,7 @@ function category(m: Material): string {
   const id = m.libraryId ?? '';
   if (/steel/.test(id)) return 'Steel';
   if (/alumin/.test(id)) return 'Aluminium';
+  if (/iron/.test(id)) return 'Cast iron';
   if (/titan/.test(id)) return 'Titanium';
   if (/brass|copper|bronze/.test(id)) return 'Copper alloys';
   if (/wood|oak|pine|birch|plywood|maple/.test(id)) return 'Wood';
@@ -74,7 +75,8 @@ export function describeRef(doc: WrenDoc, ref: EntityRef): string {
     const n = (ref.name.match(/region\(([^)]*)\)/)?.[1] ?? '').split(/[,|]/).filter(Boolean).length;
     return `${kind} · ${n} curve${n === 1 ? '' : 's'}${owner ? ` of ${owner.name}` : ''}`;
   }
-  return owner ? `${kind} of ${owner.name}` : kind;
+  const what = /^S[^:]+:p\(/.test(ref.name) ? 'Point' : kind; // drawn in a sketch
+  return owner ? `${what} of ${owner.name}` : what;
 }
 
 export function DocumentSection({ wb }: { wb: Workbench }) {

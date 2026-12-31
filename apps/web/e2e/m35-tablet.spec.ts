@@ -160,12 +160,8 @@ test('a sketch hides once the cut-revolve that consumed it is done', async ({ pa
   // An unconsumed sketch is shown.
   expect(await a.shownSketches()).toContain(S2);
 
-  // Revolved cut: pick the profile region with a finger.
+  // Revolved cut: there is one profile, with a centre line, so both are taken and nothing is asked.
   await tool(page, 'revolveCut', 'tap');
-  await expect.poll(async () => (await a.ui()).prompt).toBe('revolveCut');
-  expect(await a.shownSketches(), 'regions are picked on a visible sketch').toContain(S2);
-  const at = await toPage(page, [25, 0, 5]);
-  await t.tap([at]);
   await expect
     .poll(async () => (await a.doc()).parts[0]?.features.some((f) => f.type === 'revolve'))
     .toBe(true);
@@ -173,7 +169,12 @@ test('a sketch hides once the cut-revolve that consumed it is done', async ({ pa
   expect(rev && 'op' in rev ? rev.op : null).toBe('cut');
   // While it is being edited the sketch it uses stays visible.
   expect(await a.shownSketches()).toContain(S2);
-  // The axis comes from the same sketch: pick its construction line with a finger.
+  const axis = async () => {
+    const f = (await a.doc()).parts[0]?.features.find((x) => x.type === 'revolve');
+    return f && 'axis' in f ? f.axis.name : null;
+  };
+  expect(await axis()).toBe(`S${S2}:e(axis)`);
+  // Another axis from the same sketch: pick a line of it with a finger.
   const insp = page.getByTestId('feature-inspector');
   await insp
     .getByLabel('Axis', { exact: true })
@@ -181,13 +182,9 @@ test('a sketch hides once the cut-revolve that consumed it is done', async ({ pa
     .tap();
   await expect.poll(async () => (await a.ui()).picking?.path).toBe('/axis');
   expect(await a.shownSketches(), 'the axis is picked on the visible sketch').toContain(S2);
-  await t.tap([await toPage(page, [0, 0, 5])]);
-  await expect
-    .poll(async () => {
-      const f = (await a.doc()).parts[0]?.features.find((x) => x.type === 'revolve');
-      return f && 'axis' in f ? f.axis.name : null;
-    })
-    .toContain(`S${S2}`);
+  await t.tap([await toPage(page, [20, 0, 5])]);
+  await expect.poll(axis).not.toBe(`S${S2}:e(axis)`);
+  expect(await axis()).toContain(`S${S2}:e(`);
   await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).tap();
   await expect.poll(async () => (await a.ui()).featureId).toBeNull();
   // Not being edited any more: the consumed sketch is hidden.
@@ -236,12 +233,14 @@ test('a sketch drawn and finished in the app hides after its cut-revolve is done
   await expect.poll(async () => (await a.ui()).sketch).toBeNull();
   await cameraStill(page);
 
+  // One profile, but nothing says what it turns about: that is asked.
   await tool(page, 'revolveCut', 'tap');
-  await expect.poll(async () => (await a.ui()).prompt).toBe('revolveCut');
-  await t.tap([{ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 }]);
   await expect
     .poll(async () => (await a.doc()).parts[0]?.features.some((f) => f.type === 'revolve'))
     .toBe(true);
+  await expect.poll(async () => (await a.ui()).picking?.path).toBe('/axis');
+  await t.tap([{ x: p1.x, y: (p1.y + p2.y) / 2 }]); // its left side
+  await expect.poll(async () => (await a.ui()).picking).toBeNull();
   await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).tap();
   await expect.poll(async () => (await a.ui()).featureId).toBeNull();
   await expect.poll(async () => await a.shownSketches()).not.toContain(sk.id);

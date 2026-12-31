@@ -1105,6 +1105,13 @@ export class Workbench {
     pointer.zoomToHit(this, hit);
   }
 
+  /** The chip of a reference in the inspector is pointed at: light that up (null: no more). */
+  pointAt(ref: EntityRef | null): void {
+    if (this.ui.get().pointedRef === ref) return;
+    this.patchUi({ pointedRef: ref });
+    this.pushHighlights();
+  }
+
   /** Hover or Tab in the "Which one?" list preselects that candidate in the view. */
   previewChooser(index: number | null): void {
     pointer.previewChooser(this, index);
@@ -1121,6 +1128,17 @@ export class Workbench {
 
   applyChoice(hit: PickHit | null, additive: boolean): Promise<void> {
     return pointer.applyChoice(this, hit, additive);
+  }
+
+  private placing: Promise<void> = Promise.resolve();
+
+  /** A click on the face that is drilled: one after the other, each needs the sketch of the last. */
+  placeHole(hole: Id, path: string, hit: PickHit): Promise<void> {
+    this.placing = this.placing
+      .then(() => import('./hole-points'))
+      .then((m) => m.placeHole(this, hole, path, hit))
+      .catch((e: unknown) => this.toast(`The hole could not be placed: ${String(e)}`, 'error'));
+    return this.placing;
   }
 
   refFor(hit: PickHit, as?: EntityRef['kind']): Promise<EntityRef | null> {

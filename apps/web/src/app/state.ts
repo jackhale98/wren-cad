@@ -253,6 +253,8 @@ export interface UiState {
   ready: boolean;
   selection: SelectionItem[];
   hover: PickHit | null;
+  /** The reference whose chip in the inspector is pointed at: lit up in the view. */
+  pointedRef: EntityRef | null;
   /** Feature shown in the inspector (tree selection / edit). */
   featureId: Id | null;
   /** The feature being made: new since its tool was chosen, until Done or Cancel (making.ts). */
@@ -315,6 +317,7 @@ export const initialUi: UiState = {
   ready: false,
   selection: [],
   hover: null,
+  pointedRef: null,
   featureId: null,
   making: null,
   picking: null,

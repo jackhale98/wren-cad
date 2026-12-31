@@ -14,6 +14,7 @@ import {
 import { MeshBVH } from 'three-mesh-bvh';
 import { handleAt } from './adornments';
 import { BVH_PREBUILD_QUIET_MS, REST_WORK_DEBOUNCE_MS } from './constants';
+import { cutUnder } from './cutView';
 import { isSeamEdge } from './geometry';
 import type { ArrowHandle } from './handles';
 import {
@@ -85,6 +86,12 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
   const project = projector(vp);
   const sectionEq = vp.section?.eq ?? null;
   const anySketchActive = [...vp.sketches.values()].some((s) => s.overlay.active);
+  const cut = anySketchActive ? null : cutUnder(vp, ray, project, x, y, tol);
+  const along = (p: Vec3) =>
+    (p[0] - ray.origin[0]) * ray.dir[0] +
+    (p[1] - ray.origin[1]) * ray.dir[1] +
+    (p[2] - ray.origin[2]) * ray.dir[2];
+  const behindCut = (p: Vec3) => !!cut?.covers && along(p) > cut.t + 1e-3 * vp.sceneRadius;
 
   // Sketch entities.
   if (want('sketchCurve') || want('sketchPoint') || want('region')) {
@@ -164,13 +171,15 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
     }
   }
   for (const t of thin) {
+    if (behindCut(t.point)) continue;
     if (anySketchActive || isVisiblePoint(vp, ray.origin, t.point)) out.push(t);
   }
 
   // Faces (ID buffer, BVH fallback).
   let faceHit: PickHit | null = null;
   if (want('face') && !anySketchActive) {
-    faceHit = pickFace(vp, x, y, ray);
+    // On the cut face there is nothing to pick but its edges.
+    faceHit = (cut?.covers ? null : pickFace(vp, x, y, ray)) ?? cut?.edge ?? null;
     if (faceHit) out.push(faceHit);
   }
   // A sketch shown but not being edited (beside a feature being edited, say) is behind the body:
@@ -178,10 +187,6 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
   // so without this a region hidden under a face won the click (seen once the orthographic view
   // sent the ray straight through to the sketch plane, ADR-098).
   if (faceHit && !anySketchActive) {
-    const along = (p: Vec3) =>
-      (p[0] - ray.origin[0]) * ray.dir[0] +
-      (p[1] - ray.origin[1]) * ray.dir[1] +
-      (p[2] - ray.origin[2]) * ray.dir[2];
     const faceT = along(faceHit.point);
     const eps = 1e-6 * Math.max(1, vp.sceneRadius);
     for (let i = out.length - 1; i >= 0; i--) {
@@ -194,7 +199,7 @@ export function pick(vp: ViewportImpl, x: number, y: number, options: PickOption
   // plane never blocks the faces behind it (a plane through a part is picked where it is in the
   // open, or from the tree); axes and points are thin hits that compete by screen distance.
   if (vp.references.hasAny && !anySketchActive) {
-    const nearer = faceHit ? 0 : Number.POSITIVE_INFINITY;
+    const nearer = faceHit || cut?.covers ? 0 : Number.POSITIVE_INFINITY;
     // An axis is hidden by a body in front of it, but never at the price of building a BVH for a
     // large body on the pick path (the same guard the orbit start uses).
     const canOcclude = () =>

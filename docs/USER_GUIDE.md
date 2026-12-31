@@ -36,7 +36,8 @@ has Welcome and samples, the demo bracket, New document, Open library, Open or i
 - **Left panel.** Two tabs: **Features** (the feature tree with its rollback bar) and **Params**. Drag
   the edge to resize it.
 - **Viewport (centre).** The 3D view. The units chip and the kernel status are at the top left. The
-  command bar is at the bottom: Sketch, Solid, Modify, Hole, Inspect and More. Solid, Modify and Inspect open a flyout of their tools (arrow keys work inside it) and show the tool you used last; shortcuts such as **E** still run a tool directly. The
+  command bar is at the bottom: Sketch, Solid, Modify, Hole, Inspect and More. Solid, Modify and Inspect have a small arrow and open a flyout of
+  their tools (arrow keys work inside it, and start at the tool you used last); shortcuts such as **E** run a tool directly. The
   **Library** button is under the top bar. A view cube in the top-right corner sets the standard
   views: click a face, edge or corner, and the camera animates to it.
 - **Right panel.** The **Inspector** for whatever you have selected. A **Runtime** section at the
@@ -201,11 +202,11 @@ open its menu with the arrow key or a long press.
 | Tool | Shortcut | Variants |
 | --- | --- | --- |
 | Line | L | Line, polyline |
-| Rectangle | none | Corner, centre, 3-point |
-| Circle | Shift+C | Centre, 3-point |
+| Rectangle | R | Corner, centre, 3-point |
+| Circle | C | Centre, 3-point |
 | Arc | A | 3-point, tangent, centre-point |
-| Slot | none | none |
-| Polygon | none | none |
+| Slot | S | none |
+| Polygon | G | none |
 | Point | P | none |
 | Dimension | D | none |
 | Spline (control points) | B | Open or closed |
@@ -445,6 +446,12 @@ needs another pick after it). Where the inspector would lie over the model, it s
 pick and comes back with the values. If you selected something that fits the first field before choosing the
 tool, it is used.
 
+**Which one?** When several things lie under the pointer, a list asks which you mean. Each row says what it is, its
+size and where it is, and lights up in the view. Two edges that give the same axis are not asked about.
+
+**What is picked** is listed in the inspector. Several edges of one feature are numbered; point at one and it lights
+up in the view, so you know which one to remove.
+
 **While you make a feature** you see what it does. Each pick and each value is tried on the model: a
 hole or a cut shows the material it takes, a fillet or chamfer its new faces. If it does not work, the
 inspector says why straight away, for example "Fillet radius is too large for this edge".
@@ -471,8 +478,9 @@ not available yet"). Leave it empty.
 
 ### Revolve
 
-Select a sketch region, then press **R**. The revolve uses an axis of the sketch's plane by default;
-you can pick a sketch line or a straight edge as the axis instead. Set the angle (default 360
+Select a sketch region, then press **R**. It turns around the centre line of
+the sketch (a construction line the profile lies along), or around the origin axis the profile lies along. If the
+sketch doesn't say, you are asked. You can always pick a sketch line or a straight edge as the axis instead. Set the angle (default 360
 degrees), the direction and the operation in the inspector.
 
 To make a **sphere**, sketch a semicircle (an arc closed by a line along its diameter) and revolve it
@@ -512,9 +520,10 @@ part needs. **Reverse direction** flips that.
 
 ### Hole wizard and threads
 
-**Hole** (O): pick the flat face, then the hole centres (sketch points, or reference points from the
-chips), and press Enter. The points don't have to lie on the face: they are projected onto it, so a sketch on
-the back of a plate works too. The default is an ISO M6 clearance hole through everything. Choose the
+**Hole** (O): pick the flat face, then **click where each hole goes** and press Enter. The places are kept in a
+sketch on that face, **Hole 1 positions**, which is under the hole in the tree: open it to dimension them.
+Points you have already can be picked too: sketch points, or reference points from the chips. They don't have to
+lie on the face: they are projected onto it, so a sketch on the back of a plate works too. The default is an ISO M6 clearance hole through everything. Choose the
 standard (ISO or ANSI), the type (simple, counterbore, countersink or tapped), the size and the fit;
 the dimensions come from the standard's table and are shown read-only. Switch on **Override
 diameter**, **Override counterbore** or **Override countersink** to type your own values. A size the
@@ -688,7 +697,8 @@ split, the merge keeps the folder in one piece and says so in the merge notes.
 ### Showing and hiding sketches
 
 A sketch that a feature used (an extrude, a cut, a revolve…) is hidden, as before. Every sketch row
-in the tree now has an **eye** (nested under its feature, or in the flat list). It shows or hides
+in the tree has an **eye**. A sketch is listed under the first feature that uses it, and says **used by 2** when
+there are more. It shows or hides
 that sketch in the viewport whatever the default is, and the choice is saved with the document.
 
 - A small dot on the eye means **automatic**: shown until a feature uses it, hidden after. Clicking
@@ -751,7 +761,13 @@ A part can have several **configurations**, such as a Long and a Short version, 
 
 A section slices the model open so you can look inside. Turn it on with **Section view** in the
 command palette (Ctrl/Cmd+K), the radial menu, the Inspect tools, or the **Section** tab on the
-phone, then pick X, Y, Z or **Face** (a flat face of the model) as the plane.
+phone. It cuts at once, through the middle of the part; pick X, Y, Z or **Face** (a flat face of the model)
+for another plane.
+
+- **The cut** is hatched and outlined, and every body has its own hatch, so a shaft and the cap around it stay
+  apart.
+- **Measure on it.** The edges of the cut can be picked like edges of the model, for example both sides of a wall
+  for its thickness. The handles of the plane step aside while you measure.
 
 - **Leaving the section.** While a section is on, a floating **Section** chip stays over the view
   with three buttons: **Exit section**, **Flip** (cut away the other side) and **Edit** (open or
@@ -781,8 +797,9 @@ phone, then pick X, Y, Z or **Face** (a flat face of the model) as the plane.
 
 Parameters are named values you can reuse. They live in the **Params** tab.
 
-- **Add parameter** creates `param1`, `param2`, and so on, with the value 10 mm. Rename it, change
-  the expression, or add a description.
+- **Add parameter** creates `param1`, `param2`, and so on, with the value 10 mm, ready for you to type its name.
+  **Enter** goes on to the value, to the next parameter, and from the last one to **Add**, so a table is filled
+  without the mouse. A description is optional.
 - **Rename a parameter** and every reference to it updates in one undo step: features, sketch and drawing
   dimensions, configurations, and material densities. Units are left alone.
 - **Names.** Letters, digits and `_`, starting with a letter. A name must be free, not a unit (`m`, `mm`,
@@ -849,8 +866,8 @@ Document units are millimetres and degrees. The app has no control to change the
 With nothing selected, the inspector shows the part: its name, material and mass.
 
 - **Assign material** (or **Change material**) opens the material picker.
-- The **Library** tab has 16 built-in materials, for example structural steel, aluminium 6061-T6,
-  stainless steel 304, titanium Ti-6Al-4V, ABS, PLA, PETG and nylon PA12, and oak and pine. Search
+- The **Library** tab has 20 built-in materials, for example structural steel, C45 and 42CrMo4,
+  aluminium 6061-T6, ductile iron, bearing bronze, stainless steel 304, titanium Ti-6Al-4V, ABS, PLA, PETG and nylon PA12, and oak and pine. Search
   by name or category.
 - The **Custom** tab takes a name and a density expression, for example `1.2 g/cm^3`. If the density
   stops working later, for example because you deleted a parameter it uses, a message says so, and the part
@@ -859,6 +876,11 @@ With nothing selected, the inspector shows the part: its name, material and mass
 
 The **Mass properties** section shows volume, surface area, mass and centre of mass. Without a
 material, you see the geometry and a prompt to assign one. Inertia is calculated but not shown yet.
+
+### Measuring
+
+**Measure** (M): click one thing for its size, or two for the distance and angle between them. A bore or a shaft
+gives its **diameter**, a rounded corner its radius. Everything else that is known, such as the area, is below it.
 
 ## When a feature fails
 
@@ -1277,7 +1299,10 @@ Shift with a letter gives the second tool of a pair (see above).
 | --- | --- |
 | L | Line |
 | A | Arc |
-| Shift+C | Circle |
+| R | Rectangle |
+| C (or Shift+C) | Circle |
+| S | Slot |
+| G | Polygon |
 | P | Point |
 | D | Dimension |
 | B / Shift+B | Spline: control points / through points |

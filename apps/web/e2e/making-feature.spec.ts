@@ -213,3 +213,60 @@ test('a hole goes where a point on the back of the plate says', async ({ page })
   await app(page).idle();
   expect((await app(page).regen())?.features.at(-1)).toMatchObject({ state: 'ok' });
 });
+
+test('holes are placed by clicking on the face; their sketch holds the positions', async ({
+  page,
+}) => {
+  test.slow();
+  await start(page, pinDoc());
+  const before = await names(page);
+  const features = async () => (await app(page).doc()).parts[0]?.features ?? [];
+  await tool(page, 'hole');
+  await app(page).idle();
+  await click(page, [45, 30, 10]); // the face that is drilled
+  await expect(page.getByTestId('prompt-chip')).toContainText('Click where the holes go');
+  await click(page, [40.2, 9.8, 10]);
+  await click(page, [50, 30, 10]);
+  await expect.poll(async () => (await solid(page))?.shows).toBe('faces');
+  await page.screenshot({ path: 'test-results/making-hole-clicks.png' });
+  const [sketch, hole] = (await features()).slice(-2);
+  expect(sketch).toMatchObject({ type: 'sketch', name: 'Hole 1 positions' });
+  const at = sketch?.type === 'sketch' ? sketch.entities : [];
+  expect(at.map((e) => (e.kind === 'point' ? [e.x, e.y] : null))).toHaveLength(2);
+  expect(hole?.type === 'hole' && hole.points).toHaveLength(2);
+  await expect(inspector(page).getByText('Point 2 of Hole 1 positions')).toBeVisible();
+  // Another face is not the one that is drilled: nothing is placed, and the reason is said.
+  await click(page, [30, 0, 5]);
+  await expect(page.getByTestId('toast')).toContainText('not the face that is drilled');
+  // Undo takes back one click.
+  await pressMod(page, 'z');
+  await app(page).idle();
+  expect((await features()).at(-1)).toMatchObject({ points: [{ kind: 'vertex' }] });
+  await inspector(page).getByRole('button', { name: 'Done' }).click();
+  await app(page).idle();
+  expect((await app(page).regen())?.features.every((f) => f.state === 'ok')).toBe(true);
+  // Done made it one step, the sketch included.
+  await pressMod(page, 'z');
+  await app(page).idle();
+  expect(await names(page)).toEqual(before);
+});
+
+test('an axis is not asked about when everything under the pointer gives the same one', async ({
+  page,
+}) => {
+  test.slow();
+  await start(page, pinDoc());
+  // Where the pin meets the plate lie its edge and the circle it was drawn as.
+  const foot: [number, number, number] = [15 + 2.5 * Math.SQRT1_2, 20 - 2.5 * Math.SQRT1_2, 10];
+  const last = async () => (await app(page).doc()).parts[0]?.features.at(-1);
+  await tree(page)
+    .getByRole('treeitem', { name: /^Pin(,|$| )/ })
+    .first()
+    .click();
+  await tool(page, 'circularPattern');
+  await app(page).idle();
+  await expect(page.getByTestId('prompt-chip')).toContainText('axis');
+  await click(page, foot);
+  await expect(page.getByRole('listbox', { name: 'Candidates under the pointer' })).toHaveCount(0);
+  expect(await last()).toMatchObject({ type: 'circularPattern', axis: { kind: 'edge' } });
+});

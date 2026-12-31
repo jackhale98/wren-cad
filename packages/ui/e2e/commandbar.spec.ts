@@ -91,14 +91,16 @@ test.describe('command bar behaviour', () => {
     await expect(page.locator('[data-tool="revolve"]')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(flyout).toBeHidden();
-    // the chosen tool is now the category's face, and persists
-    await expect(page.getByRole('button', { name: 'Revolve, Solid tools' })).toBeVisible();
+    // the category keeps its name; the keyboard starts at the chosen tool, also after a reload
+    await expect(solid).toHaveText('Solid');
     expect(await page.evaluate(() => localStorage.getItem('whittle.lastTools'))).toContain(
       '"solid":"revolve"',
     );
     await page.reload();
     await page.locator('[data-testid="app-shell"]').waitFor();
-    await expect(page.getByRole('button', { name: 'Revolve, Solid tools' })).toBeVisible();
+    await solid.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.locator('[data-tool="revolve"]')).toBeFocused();
   });
 
   test('disabled tools show their own hint', async ({ page }, info) => {
@@ -186,7 +188,7 @@ for (const [w, h, url] of [
     });
     await inside('Sketch');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(w);
-    await b.getByRole('button', { name: /Extrude/ }).click();
+    await b.getByRole('button', { name: 'Solid tools' }).click();
     const fly = page.getByTestId('tool-flyout');
     await expect(fly).toBeVisible();
     const fb = await fly.boundingBox();

@@ -103,13 +103,6 @@ export function newExtrude(
   };
 }
 
-/** An origin axis lying in the profile's sketch plane (revolve default). */
-export function defaultAxisFor(sketch: SketchFeature | undefined): EntityRef {
-  const on = sketch?.on.name;
-  if (on === 'origin:XZ' || on === 'origin:YZ') return { name: 'origin:Z', kind: 'edge' };
-  return { name: 'origin:Y', kind: 'edge' };
-}
-
 export function newRevolve(
   part: Pick<Part, 'features'>,
   profile: EntityRef[],
@@ -305,7 +298,7 @@ export const FEATURE_PICKS: Record<FeatureTool, readonly PickStep[]> = {
   ],
   hole: [
     { path: '/face', prompt: 'Select the flat face to drill' },
-    { path: '/points', prompt: 'Select sketch points or reference points for the holes' },
+    { path: '/points', prompt: 'Click where the holes go, or select points for them' },
   ],
   thread: [{ path: '/face', prompt: 'Select a cylindrical face to thread' }],
   mirror: [

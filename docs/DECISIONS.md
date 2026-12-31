@@ -4327,3 +4327,32 @@ click in the toolbar one is usually open. `keyHandled` in packages/ui tells that
 - **A double-click opens** a feature from its row, and a sketch from its curves in the view. It used to rename;
   F2, Enter and the menu still do.
 - **The grid lies on the plane you look along**, not always on the floor, and its chip shows the real step.
+
+## ADR-123: Features and the 3D view (engineer's review 2026-12-28, findings 28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78; 2026-12-31, lead)
+
+- **A click on the drilled face places a hole** (`apps/web/src/app/hole-points.ts`). The click becomes a point of a
+  sketch on that face ("Hole 1 positions") that is made with the first one and used by this hole alone. The file does
+  not change: a hole still refers to points of a sketch, so positions can be dimensioned, and old versions read it.
+  A position is rounded to a tenth of the grid. Every click is one step for Undo, whatever it had to make.
+  - A click on another face places nothing and says so. The hole would have to be projected from there, which is
+    right for a point that was drawn on purpose but not for a stray click.
+  - Rejected: coordinates in the hole feature. They could not be dimensioned to an edge.
+- **The outline of a section comes from the mesh** (`packages/viewport/src/contour.ts`, `cutView.ts`): one segment for
+  each triangle the plane cuts, in the main thread, because it is needed in the frame in which the plane moves. Above
+  400,000 cut triangles it waits until the plane rests. The hatch is drawn by the cap's shader, with its own direction
+  and spacing for each body.
+  - **A cut edge stands for the face it runs in.** Measure picks that face, so the thickness of a wall is the exact
+    distance the kernel gives, not one between mesh points. It never becomes a reference of its own: no feature may
+    depend on a view setting.
+- **A sketch is listed under the first feature that uses it** and stays there. It used to leave its parent when a second
+  feature took it, and the rows jumped under the pointer. Deleting a feature offers to delete a sketch with it only if
+  nothing else uses it, and moving one takes along only its own.
+- **A group in the command bar always shows its own icon and name.** The tool used last is only where the arrow keys
+  start. A slot that changes what it does cannot be learnt; the shortcut is for repeating a tool.
+- **"Which one?" is not asked when the answer makes no difference** (`apps/web/src/selection/curves.ts`): all candidates
+  are circles about one axis, or straight edges on one line, and the field takes an axis. That isn't a guess about a
+  reference: the first candidate is taken because the result is the same for all of them.
+- **A revolve takes its axis from the sketch** (`features/revolve-axis.ts`): the centre line, or else the origin axis,
+  that the profile lies along. When two are equally likely, or the profile is on both sides of it, the axis is asked for.
+- **Sizes of round things are diameters** when the whole circle is there, radii when it is an arc. The document package
+  decides that (`cylinder.ts`), for Measure and for the size of a thread.

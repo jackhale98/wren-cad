@@ -315,7 +315,7 @@ test.describe('sketch UI', () => {
     const tool = (n: string) => page.getByRole('button', { name: n, exact: true });
     await page.keyboard.press('a');
     await expect(tool('Arc')).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Shift+C');
+    await page.keyboard.press('c');
     await expect(tool('Circle')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('d');
     await expect(tool('Dimension')).toHaveAttribute('aria-pressed', 'true');

@@ -41,6 +41,13 @@ async function pickAt(page: Page, p: Vec3, kinds: string[] = ['face']): Promise<
   );
 }
 
+/** How near a cut face comes to its colour within the 13 px from one hatch line to the next. */
+async function offCap(page: Page, p: Vec3, cap: RGB): Promise<number> {
+  const c = await page.evaluate((q) => window.__viewport!.viewport.worldToScreen(q), p);
+  const row = Array.from({ length: 13 }, (_, i): [number, number] => [c.x + i, c.y]);
+  return Math.min(...(await samplePoints(page, row)).map((s) => dist(s, cap)));
+}
+
 async function colorAt(page: Page, p: Vec3): Promise<RGB> {
   const s = await screen(page, p);
   return (await samplePoints(page, [[s.x, s.y]]))[0] as RGB;
@@ -368,9 +375,9 @@ test.describe('instances', () => {
     });
     await frame(page);
     const cap: RGB = [144, 151, 161]; // the default colour, 20 % darker, unlit
-    expect(dist(await colorAt(page, [10, 5, 3]), cap)).toBeLessThan(14);
-    expect(dist(await colorAt(page, [10, 25, 3]), cap)).toBeLessThan(14);
-    expect(dist(await colorAt(page, [10, 45, 3]), [168, 47, 47])).toBeLessThan(14);
+    expect(await offCap(page, [10, 5, 3], cap)).toBeLessThan(14);
+    expect(await offCap(page, [10, 25, 3], cap)).toBeLessThan(14);
+    expect(await offCap(page, [10, 45, 3], [168, 47, 47])).toBeLessThan(14);
     expect(dist(await colorAt(page, [10, 15, 3]), BACKGROUND)).toBeLessThan(40); // not between
     expect((await page.evaluate(() => window.__viewport!.viewport.getTouchStats())).capsDrawn).toBe(
       2,

@@ -82,7 +82,6 @@ test('Section in an assembly: the button opens it and closes it', async ({ page 
   await toolButton(page, 'section').click();
   const panel = page.getByTestId('section-panel');
   await expect(panel).toBeVisible();
-  await panel.getByRole('switch', { name: 'Section view' }).click();
   await expect.poll(async () => (await touchStats(page)).sectionActive).toBe(true);
   await expect.poll(async () => (await touchStats(page)).capsDrawn).toBeGreaterThan(0);
   await cameraStill(page);

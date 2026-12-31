@@ -9,7 +9,12 @@ export function fmtNumber(n: number): string {
   if (!Number.isFinite(n)) return '—';
   const s =
     Math.abs(n) >= 1e9 || (n !== 0 && Math.abs(n) < 1e-4) ? n.toExponential(3) : nf.format(n);
-  return s.replace('-', '−');
+  return s === '-0' ? '0' : s.replace('-', '−');
+}
+
+/** A point of the model, as its three coordinates by name: "X 30.125 mm". */
+export function fmtPoint(p: readonly [number, number, number]): string[] {
+  return p.map((v, i) => `${'XYZ'[i]} ${fmtNumber(Number(v.toFixed(3)))} mm`);
 }
 
 const eq = (a: DimensionVector, b: readonly [number, number, number]) =>
@@ -46,6 +51,11 @@ export type FormatValue = (value: number, dimension: DimensionVector) => string;
 /** True when `text` is just a number with an optional unit (so an "= value" readout is redundant). */
 export function isPlainLiteral(text: string): boolean {
   return /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*[a-zA-Z°µ]*(\/[a-zA-Z]+(\^\d)?)?\s*$/.test(text);
+}
+
+/** Whether the text carries its own unit ("50 mm", "30°"), so none has to be written beside it. */
+export function hasUnit(text: string): boolean {
+  return /[\d.]\s*(?:[a-zµ]+|°)/i.test(text);
 }
 
 /** Splits `text` around an error span, clamping to the string. */

@@ -50,8 +50,8 @@ export default function SketchSizes({
   wb: Workbench;
   session: SketchSession;
   draw: DrawState;
-  /** The pointer (or, for a finger, the point the shape starts at) in the overlay's px. */
-  at: { x: number; y: number };
+  /** The pointer in the overlay's px. A finger has none between taps: the fields stay at the top. */
+  at: { x: number; y: number } | null;
   touch: boolean;
 }) {
   const box = useRef<HTMLFieldSetElement>(null);
@@ -117,7 +117,7 @@ export default function SketchSizes({
   };
 
   const width = (wb.canvas?.clientWidth ?? 1e4) - WIDTH;
-  const height = (wb.canvas?.clientHeight ?? 1e4) - (touch ? 160 : 90);
+  const height = (wb.canvas?.clientHeight ?? 1e4) - 90;
   return (
     <fieldset
       ref={box}
@@ -130,15 +130,23 @@ export default function SketchSizes({
       }}
       onKeyDown={onKeyDown}
       className={cn(
-        'absolute z-[2] m-0 flex min-w-0 flex-col gap-1 border-0 p-0',
-        // The mouse draws through them; a finger has to reach them.
-        touch ? 'pointer-events-auto' : 'pointer-events-none',
+        'absolute z-[2] m-0 flex min-w-0 border-0 p-0',
+        // The mouse draws through them. A finger has to reach them, so they are not where it draws:
+        // beside the last point they would take the tap that is meant for the next one.
+        touch ? 'pointer-events-auto gap-1.5' : 'pointer-events-none flex-col gap-1',
       )}
-      style={{
-        width: WIDTH,
-        left: Math.max(8, Math.min(at.x + 22, width)),
-        top: Math.max(8, Math.min(at.y + 40, height)),
-      }}
+      style={
+        touch
+          ? {
+              left: 'var(--chrome-left, 0.75rem)',
+              top: 'calc(var(--chrome-top, 3.5rem) + 6rem)',
+            }
+          : {
+              width: WIDTH,
+              left: Math.max(8, Math.min((at?.x ?? 0) + 22, width)),
+              top: Math.max(8, Math.min((at?.y ?? 0) + 40, height)),
+            }
+      }
     >
       {sizes.map((s) => {
         const typed = draw.typed?.[s.key];
@@ -149,6 +157,7 @@ export default function SketchSizes({
             data-typed={typed ? '' : undefined}
             className={cn(
               'w-panel flex items-center gap-1.5 rounded-control pl-2',
+              touch && 'w-36',
               typed ? 'text-accent-text' : 'text-fg-muted',
             )}
           >

@@ -30,10 +30,26 @@ function strip(r: number, out: 1 | -1, slope = 0, from = 0, to = 2 * Math.PI) {
 
 describe('cylinderOf', () => {
   it('reads the diameter and the side of the material from the mesh', () => {
-    expect(cylinderOf(strip(2.5, 1), 0)).toEqual({ diameter: 5, external: true });
-    expect(cylinderOf(strip(2.5, -1), 0)).toEqual({ diameter: 5, external: false });
+    expect(cylinderOf(strip(2.5, 1), 0)).toEqual({
+      diameter: 5,
+      external: true,
+      whole: true,
+    });
+    expect(cylinderOf(strip(2.5, -1), 0)).toEqual({
+      diameter: 5,
+      external: false,
+      whole: true,
+    });
     // A quarter of one is still the same cylinder.
     expect(cylinderOf(strip(8, 1, 0, 0.3, 1.8), 0)?.diameter).toBeCloseTo(16, 3);
+  });
+
+  it('tells a bore from a rounded corner and a slot end', () => {
+    const whole = (from: number, to: number) => cylinderOf(strip(8, -1, 0, from, to), 0)?.whole;
+    expect(whole(0, Math.PI / 2)).toBe(false);
+    expect(whole(1, 1 + Math.PI)).toBe(false);
+    expect(whole(0, 2 * Math.PI)).toBe(true);
+    expect(whole(0.4, 0.4 + 1.5 * Math.PI)).toBe(true); // a bore cut open by a slot
   });
 
   it('is null for a plane, a cone and a face that is not there', () => {
@@ -47,7 +63,7 @@ describe('cylinderOf', () => {
 
 describe('threadFor', () => {
   const size = (d: number, external: boolean, standard: 'ISO' | 'ANSI' = 'ISO') =>
-    threadFor(standard, { diameter: d, external })?.size;
+    threadFor(standard, { diameter: d, external, whole: true })?.size;
   it('takes the major diameter on a shaft and the tap drill in a bore', () => {
     expect(size(5, true)).toBe('M5');
     expect(size(5, false)).toBe('M6');
@@ -62,7 +78,7 @@ describe('threadFor', () => {
   it('a Ø5 shaft is no M6', () => {
     const m6 = holeRow('ISO', 'M6');
     if (!m6) throw new Error('no M6');
-    expect(threadFits(m6, { diameter: 5, external: true })).toBe(false);
-    expect(threadFits(m6, { diameter: 5, external: false })).toBe(true);
+    expect(threadFits(m6, { diameter: 5, external: true, whole: true })).toBe(false);
+    expect(threadFits(m6, { diameter: 5, external: false, whole: true })).toBe(true);
   });
 });

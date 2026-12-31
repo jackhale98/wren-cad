@@ -74,6 +74,8 @@ export interface FeatureInspectorProps {
   /** M3.8: re-picks the reference of one field (the existing re-pick flow). */
   onRepickRef?(path: string): void;
   describeRef?(ref: EntityRef): string;
+  /** The pointer or the keyboard is on the chip of this reference (null: no more). */
+  onPointRef?(ref: EntityRef | null): void;
   /** Display name for a feature id (mirror / pattern sources, and the cause in error messages). */
   describeFeature?(id: string): string;
   /**
@@ -682,6 +684,7 @@ export function FeatureInspector({
   onAcceptRef,
   onRepickRef,
   describeRef,
+  onPointRef,
   describeFeature,
   onSelectFeature,
   onUndo,
@@ -703,6 +706,7 @@ export function FeatureInspector({
     pickingPath,
     unresolved: status?.unresolved ?? [],
     describeRef,
+    onPointRef,
     describeFeature,
     holeTables,
     onPick,
@@ -789,7 +793,8 @@ export function FeatureInspector({
 
   return (
     <div className={cn('flex min-h-0 flex-col', className)} data-testid="feature-inspector">
-      <header className="flex items-center gap-2.5 px-4 pt-3.5 pb-1">
+      {/* Done and Cancel stay in reach in a panel that scrolls. */}
+      <header className="sticky top-0 z-10 flex items-center gap-2.5 bg-surface px-4 pt-3.5 pb-1">
         <span className="flex size-8 items-center justify-center rounded-control bg-accent-soft text-accent-text">
           <meta.Icon className="size-[18px]" strokeWidth={1.6} aria-hidden />
         </span>

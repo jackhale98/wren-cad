@@ -57,7 +57,7 @@ describe('CommandBar (grouped)', () => {
     ]);
     await userEvent.click(within(assembly).getByRole('button', { name: /Fasten/ }));
     expect(onTool).toHaveBeenCalledWith('fasten');
-    await userEvent.click(within(assembly).getByRole('button', { name: 'Revolute, Motion tools' }));
+    await userEvent.click(within(assembly).getByRole('button', { name: 'Motion tools' }));
     const motion = within(screen.getByRole('group', { name: 'Motion tools' }));
     expect(motion.getAllByRole('button').map((b) => b.dataset.tool)).toEqual([
       'revolute',
@@ -68,8 +68,10 @@ describe('CommandBar (grouped)', () => {
     ]);
     await userEvent.click(motion.getByRole('button', { name: /Slider/ }));
     expect(onTool).toHaveBeenLastCalledWith('slider');
-    // The bar offers the one that was used last.
-    expect(within(assembly).getByRole('button', { name: 'Slider, Motion tools' })).toBeVisible();
+    // The category keeps its name and its place.
+    expect(within(assembly).getByRole('button', { name: 'Motion tools' })).toHaveTextContent(
+      /^Motion$/,
+    );
   });
 
   it('drops the labels when they do not fit, and fades the edge that hides more', () => {
@@ -106,7 +108,7 @@ describe('CommandBar (grouped)', () => {
   it('click opens the flyout, picking runs the tool and closes it', async () => {
     const onTool = vi.fn();
     renderUI(<CommandBar enabledTools={ALL} onTool={onTool} />);
-    const solid = screen.getByRole('button', { name: 'Extrude, Solid tools' });
+    const solid = screen.getByRole('button', { name: 'Solid tools' });
     expect(solid).toHaveAttribute('aria-expanded', 'false');
     await userEvent.click(solid);
     expect(solid).toHaveAttribute('aria-expanded', 'true');
@@ -114,8 +116,9 @@ describe('CommandBar (grouped)', () => {
     await userEvent.click(flyout.getByRole('button', { name: /^Revolve(?!d)/ }));
     expect(onTool).toHaveBeenCalledExactlyOnceWith('revolve');
     expect(screen.queryByRole('group', { name: 'Solid tools' })).toBeNull();
-    // the category now shows the last-used tool
-    expect(screen.getByRole('button', { name: 'Revolve, Solid tools' })).toBeInTheDocument();
+    // the button does not turn into the tool that was used
+    expect(solid).toHaveAccessibleName('Solid tools');
+    expect(solid).toHaveTextContent(/^Solid$/);
   });
 
   it('single-tool groups are direct buttons', async () => {
@@ -130,28 +133,29 @@ describe('CommandBar (grouped)', () => {
 
   it('persists the last-used tool per group across remounts', async () => {
     const first = renderUI(<CommandBar enabledTools={ALL} onTool={() => {}} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Fillet, Modify tools' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Modify tools' }));
     await userEvent.click(screen.getByRole('button', { name: /Chamfer/ }));
     expect(JSON.parse(localStorage.getItem(LAST_TOOLS_KEY) ?? '{}')).toEqual({ modify: 'chamfer' });
     first.unmount();
     renderUI(<CommandBar enabledTools={ALL} />);
-    expect(screen.getByRole('button', { name: 'Chamfer, Modify tools' })).toBeInTheDocument();
+    // The keyboard starts at it the next time.
+    screen.getByRole('button', { name: 'Modify tools' }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: /Chamfer/ })).toHaveFocus();
   });
 
   it('remembers tools that start from a shortcut (the active tool changes)', () => {
     const { rerender } = renderUI(<CommandBar enabledTools={ALL} activeTool={null} />);
-    expect(screen.getByRole('button', { name: 'Extrude, Solid tools' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Solid tools' })).toBeInTheDocument();
     rerender(<CommandBar enabledTools={ALL} activeTool="revolve" />);
-    expect(screen.getByRole('button', { name: 'Revolve, Solid tools' })).toHaveAttribute(
-      'data-active',
-    );
+    expect(screen.getByRole('button', { name: 'Solid tools' })).toHaveAttribute('data-active');
     expect(JSON.parse(localStorage.getItem(LAST_TOOLS_KEY) ?? '{}').solid).toBe('revolve');
   });
 
   it('ignores corrupt or unavailable storage', () => {
     localStorage.setItem(LAST_TOOLS_KEY, '{not json');
     renderUI(<CommandBar enabledTools={ALL} />);
-    expect(screen.getByRole('button', { name: 'Extrude, Solid tools' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Solid tools' })).toBeInTheDocument();
     localStorage.setItem(LAST_TOOLS_KEY, JSON.stringify({ solid: 'fillet', modify: 'nope' }));
     const spy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
       throw new Error('blocked');
@@ -170,7 +174,7 @@ describe('CommandBar (grouped)', () => {
 
   it('disabled tools carry their own hint, not a blanket one', async () => {
     renderUI(<CommandBar enabledTools={['sketch', 'extrude', 'fillet']} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Fillet, Modify tools' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Modify tools' }));
     const flyout = within(screen.getByRole('group', { name: 'Modify tools' }));
     const shell = flyout.getByRole('button', { name: /Shell/ });
     expect(shell).toHaveAttribute('aria-disabled', 'true');
@@ -195,7 +199,7 @@ describe('CommandBar (grouped)', () => {
     it('ArrowUp or Enter opens, arrows move inside, Enter picks, Escape closes', async () => {
       const onTool = vi.fn();
       renderUI(<CommandBar enabledTools={ALL} onTool={onTool} />);
-      const solid = screen.getByRole('button', { name: 'Extrude, Solid tools' });
+      const solid = screen.getByRole('button', { name: 'Solid tools' });
       solid.focus();
       await userEvent.keyboard('{ArrowUp}');
       const flyout = screen.getByRole('group', { name: 'Solid tools' });
@@ -222,13 +226,13 @@ describe('CommandBar (grouped)', () => {
       );
       await userEvent.keyboard('{ArrowDown}{Enter}');
       expect(onTool).toHaveBeenCalledExactlyOnceWith('extrudeCut');
-      expect(screen.getByRole('button', { name: 'Extruded cut, Solid tools' })).toHaveFocus();
+      expect(screen.getByRole('button', { name: 'Solid tools' })).toHaveFocus();
     });
 
     it('disabled tools stay focusable but do not run', async () => {
       const onTool = vi.fn();
       renderUI(<CommandBar enabledTools={['fillet', 'chamfer']} onTool={onTool} />);
-      screen.getByRole('button', { name: 'Fillet, Modify tools' }).focus();
+      screen.getByRole('button', { name: 'Modify tools' }).focus();
       await userEvent.keyboard('{Enter}');
       await vi.waitFor(() =>
         expect(screen.getByRole('button', { name: /Fillet/, pressed: false })).toHaveFocus(),
@@ -248,7 +252,7 @@ describe('CommandBar (grouped)', () => {
     it('a long press opens the flyout (and the click that follows keeps it open)', () => {
       vi.useFakeTimers();
       renderUI(<CommandBar enabledTools={ALL} />);
-      const solid = screen.getByRole('button', { name: 'Extrude, Solid tools' });
+      const solid = screen.getByRole('button', { name: 'Solid tools' });
       press(solid, 100);
       expect(screen.queryByTestId('tool-flyout')).toBeNull();
       act(() => {
@@ -263,7 +267,7 @@ describe('CommandBar (grouped)', () => {
     it('a quick touch tap is a click and opens it once', () => {
       vi.useFakeTimers();
       renderUI(<CommandBar enabledTools={ALL} />);
-      const solid = screen.getByRole('button', { name: 'Extrude, Solid tools' });
+      const solid = screen.getByRole('button', { name: 'Solid tools' });
       press(solid, 100);
       fireEvent.pointerUp(solid);
       act(() => {
@@ -277,7 +281,7 @@ describe('CommandBar (grouped)', () => {
     it('dragging up opens the flyout; releasing over a tool picks it', () => {
       const onTool = vi.fn();
       renderUI(<CommandBar enabledTools={ALL} onTool={onTool} />);
-      const solid = screen.getByRole('button', { name: 'Extrude, Solid tools' });
+      const solid = screen.getByRole('button', { name: 'Solid tools' });
       press(solid, 100);
       fireEvent.pointerMove(solid, {
         pointerType: 'touch',
@@ -301,7 +305,7 @@ describe('CommandBar (grouped)', () => {
     it('mouse presses do not start the hold', () => {
       vi.useFakeTimers();
       renderUI(<CommandBar enabledTools={ALL} />);
-      press(screen.getByRole('button', { name: 'Extrude, Solid tools' }), 100, 'mouse');
+      press(screen.getByRole('button', { name: 'Solid tools' }), 100, 'mouse');
       act(() => {
         vi.advanceTimersByTime(800);
       });
@@ -362,7 +366,7 @@ describe('M3 tool groups', () => {
   it('the Reference flyout lists plane, axis and point and runs them', async () => {
     const onTool = vi.fn();
     renderUI(<CommandBar enabledTools={ALL} onTool={onTool} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Plane, Reference tools' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reference tools' }));
     const fly = within(screen.getByRole('group', { name: 'Reference tools' }));
     expect(fly.getAllByRole('button').map((b) => b.getAttribute('data-tool'))).toEqual([
       'plane',
@@ -375,7 +379,7 @@ describe('M3 tool groups', () => {
 
   it('the Pattern flyout lists mirror, linear and circular', async () => {
     renderUI(<CommandBar enabledTools={ALL} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Mirror, Pattern tools' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pattern tools' }));
     const fly = within(screen.getByRole('group', { name: 'Pattern tools' }));
     for (const n of [/Mirror/, /Linear pattern/, /Circular pattern/])
       expect(fly.getByRole('button', { name: n })).toBeInTheDocument();

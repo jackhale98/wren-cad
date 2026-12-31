@@ -86,6 +86,16 @@ describe('report labels', () => {
     );
   });
 
+  it('export: a reason names geometry as the part does, never by its internal name', () => {
+    const ref = datum.refs[0]?.name ?? '';
+    const reason = `${ref} is construction geometry, not part of the exported solid`;
+    const report = { exported: 0, skipped: [{ annotationId: datum.id, reason }] };
+    const r = exportReportUi([datum], report, [], new Map(), true, () => 'Line 3 of Sketch 2');
+    expect(r.entries[0]?.reason).toBe(
+      'Line 3 of Sketch 2 is construction geometry, not part of the exported solid',
+    );
+  });
+
   it('import: imported n, skipped, presentation only and notes', () => {
     const r = importReportUi('ctc.step', [frame], {
       imported: [{ annotationId: frame.id, kind: 'geometricTolerance' }],

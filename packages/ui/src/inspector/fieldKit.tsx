@@ -62,6 +62,8 @@ export interface Ctx {
   /** Standards tables for the hole wizard and thread size lists. */
   holeTables?: Partial<Record<HoleStandard, HoleTable>>;
   onPick?(path: string): void;
+  /** The pointer is on the chip of this reference: light it up in the view. */
+  onPointRef?(ref: EntityRef | null): void;
   /** M3.7: the active configuration's overrides of this feature's fields (markers with Reset). */
   config?: FieldConfigCtx;
 }
@@ -171,6 +173,7 @@ export function Pick({
         describeRef={c.describeRef}
         onPick={c.onPick}
         onRemove={onRemove}
+        onPoint={c.onPointRef}
         size={c.size}
       />
     </Field>

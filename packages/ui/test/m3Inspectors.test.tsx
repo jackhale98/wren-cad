@@ -578,8 +578,8 @@ describe('hole wizard', () => {
 
   it('placement: points are picked on a face, with a hint when there are none', async () => {
     const { onPick } = setup({ ...hole, points: [] });
-    expect(notes().join(' ')).toMatch(/Each point becomes one hole/);
-    await userEvent.click(screen.getByRole('button', { name: 'Pick a sketch point or vertex' }));
+    expect(notes().join(' ')).toMatch(/Click on the face where each hole goes/);
+    await userEvent.click(screen.getByRole('button', { name: 'Pick a place or a point' }));
     expect(onPick).toHaveBeenCalledWith('/points');
   });
 

@@ -5,6 +5,7 @@ import { depthOf } from './adornments';
 import { createBodyMaterial } from './bodies';
 import { emitCamera } from './camera';
 import { REST_WORK_DEBOUNCE_MS } from './constants';
+import { syncCut } from './cutView';
 import { stepMotion } from './motion/nav';
 import { disposeOverlay, makeDot, makeFill, makeLines, sizeDots } from './overlays';
 import { idFresh, kickIdRefresh } from './picking';
@@ -214,6 +215,7 @@ export function renderOnce(vp: ViewportImpl): void {
   for (const h of vp.handles.values()) {
     h.place(cameraWorldPerPixel(vp, depthOf(vp, h.origin)));
   }
+  syncCut(vp);
   const t0 = performance.now();
   vp.renderer.render(vp.scene, vp.camera);
   const dt = performance.now() - t0;

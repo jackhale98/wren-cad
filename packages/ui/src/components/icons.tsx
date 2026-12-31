@@ -72,3 +72,14 @@ export function BallIcon(props: IconProps) {
   const socket = 'M3.5 11a8.5 8.5 0 0 0 17 0';
   return <Drawn name="ball" d={ball + socket} {...props} />;
 }
+
+/** A dimension: a line with arrows between two extension lines (Measure has the ruler). */
+export function DimensionIcon(p: IconProps) {
+  return (
+    <Drawn
+      {...p}
+      name="dimension"
+      d="M4 4v16M20 4v16M4 12h16M8 8.5 4.5 12 8 15.5M16 8.5l3.5 3.5L16 15.5"
+    />
+  );
+}

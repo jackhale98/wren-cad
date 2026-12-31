@@ -7,7 +7,13 @@ import type {
 } from '@wren-cad/contracts';
 import { newDoc } from '@wren-cad/document';
 import { describe, expect, it } from 'vitest';
-import { describeEdgeName, explainStatus, followBlockedCauses, lastGoodFeature } from './explain';
+import {
+  describeEdgeName,
+  describeSpot,
+  explainStatus,
+  followBlockedCauses,
+  lastGoodFeature,
+} from './explain';
 
 const SK = '01SKETCH000000000000000000';
 const EX = '01EXTRUDE00000000000000000';
@@ -93,6 +99,17 @@ describe('explainStatus (propagate: false, ADR-040)', () => {
       'the edge between the end face of Extrude 1 and the side of Line 1 (Extrude 1)',
     );
     expect(describeEdgeName(docWith(false), 'nonsense')).toBe('an edge');
+  });
+
+  it('describes any reference in words, for a report (review finding 29)', () => {
+    const doc = docWith(false);
+    const sk = doc.parts[0]?.features.find((f) => f.type === 'sketch');
+    const spot = (name: string) => describeSpot(doc, { name });
+    expect(spot(`S${sk?.id}:e(L1)`)).toBe('Line 1 of Sketch 1');
+    expect(spot(top('L1'))).toMatch(/^the edge between the end face of Extrude 1 and/);
+    expect(spot('origin:X')).toBe('a plane or axis of the part');
+    for (const name of [`S${sk?.id}:e(L1)`, top('A1')])
+      expect(spot(name)).not.toMatch(/[0-9A-Z]{10}|:e\(/);
   });
 });
 

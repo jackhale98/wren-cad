@@ -25,6 +25,8 @@ export function setSheet(wb: Workbench, patch: { snap?: SheetSnap; tab?: SheetTa
     if (patch.tab === 'measure') {
       if (!u.measure?.active) void wb.track(wb.measure.start([]));
     } else if (u.sheetTab === 'measure') wb.measure.stop();
+    // Its Section tab is the section tool: the cut is there when it opens.
+    if (patch.tab === 'section' && !u.section.enabled) wb.setSection({ enabled: true });
   }
 }
 
@@ -87,6 +89,8 @@ export function setSection(wb: Workbench, patch: Partial<SectionUi>): void {
 
 export function openSection(wb: Workbench): void {
   wb.patchUi({ section: { ...wb.ui.get().section, open: true }, featureId: null });
+  // Asked for, so it is on, and through the middle: there is nothing to see in one that is off.
+  if (!wb.ui.get().section.enabled) wb.setSection({ enabled: true });
   // auto: closing the panel (Edit, Esc, Exit) puts the sheet or inspector back, so it no longer covers the view.
   if (wb.review) wb.openSheet('section', true);
   else wb.revealInspector(true);

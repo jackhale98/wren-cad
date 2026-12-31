@@ -16,13 +16,17 @@ const toKgMm3 = (gcm3: number) => gcm3 * 1e-6;
 
 const EXPECTED: Record<string, number> = {
   'structural-steel': 7.85,
+  'steel-c45': 7.85,
+  'steel-42crmo4': 7.85,
   'stainless-steel-304': 8.0,
   'aluminium-6061-t6': 2.7,
   'aluminium-7075-t6': 2.81,
   'brass-c360': 8.5,
+  'bronze-c932': 8.93,
   copper: 8.96,
   'titanium-ti-6al-4v': 4.43,
   'cast-iron': 7.2,
+  'ductile-iron-gjs-500-7': 7.1,
   abs: 1.04,
   pla: 1.24,
   petg: 1.27,

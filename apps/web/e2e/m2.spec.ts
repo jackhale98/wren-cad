@@ -220,7 +220,6 @@ test('section: ⌘K Section, axis, offset within the part, flip, off', async ({ 
   await palette(page, 'Section');
   const panel = page.getByTestId('section-panel');
   await expect(panel).toBeVisible();
-  await panel.getByRole('switch', { name: 'Section view' }).click();
   await expect.poll(async () => (await touchStats(page)).sectionActive).toBe(true);
   const s = (await a.ui()).section;
   expect(s.enabled).toBe(true);

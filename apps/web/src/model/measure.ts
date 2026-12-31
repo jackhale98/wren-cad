@@ -4,7 +4,16 @@
  * (`ModelingApi.measure`); this module only describes where to draw it.
  */
 
-import type { Marker, Measurement, MeasureTarget, PickHit, Vec3 } from '@wren-cad/contracts';
+import type {
+  Marker,
+  Measurement,
+  MeasureTarget,
+  MeshBuffers,
+  PickHit,
+  Vec3,
+} from '@wren-cad/contracts';
+import { cylinderOf } from '@wren-cad/document';
+import { add3, cross, dot3, sub3 } from './frames';
 
 export interface MeasurePick {
   id: string;
@@ -112,17 +121,86 @@ const fmt = (n: number, digits = 2) =>
     .toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
     .replace('-', '−');
 
+type Bodies = ReadonlyArray<{ id: string; mesh: MeshBuffers }>;
+
+/**
+ * The measurement of one round edge or face, marked when it goes all the way round: a bore's size is
+ * its diameter, a rounded corner's its radius.
+ */
+export function withRoundness(
+  m: Measurement,
+  pick: Pick<MeasurePick, 'target'>,
+  bodies: Bodies,
+): Measurement {
+  if (m.radius === undefined) return m;
+  const t = pick.target;
+  if (m.length !== undefined)
+    return m.length > 1.999 * Math.PI * m.radius ? { ...m, whole: true } : m;
+  if (!('bodyId' in t) || t.kind !== 'face') return m;
+  const mesh = bodies.find((b) => b.id === t.bodyId)?.mesh;
+  if (!mesh) return m;
+  return cylinderOf(mesh, t.index)?.whole ? { ...m, whole: true } : m;
+}
+
+/** How far off a face a point on it may be (mm): meshes hold 32-bit numbers. */
+const ON_FACE = 1e-3;
+
+/** Does the point lie on the face's triangles? */
+function onFace(p: Vec3, pick: MeasurePick, bodies: Bodies): boolean {
+  const t = pick.target;
+  if (!('bodyId' in t) || t.kind !== 'face') return false;
+  const mesh = bodies.find((b) => b.id === t.bodyId)?.mesh;
+  const from = mesh?.faceRanges[2 * t.index];
+  const count = mesh?.faceRanges[2 * t.index + 1];
+  if (!mesh || from === undefined || count === undefined) return false;
+  const corner = (i: number): Vec3 => {
+    const v = 3 * (mesh.indices[i] as number);
+    return [0, 1, 2].map((k) => mesh.positions[v + k] as number) as Vec3;
+  };
+  for (let i = 3 * from; i < 3 * (from + count); i += 3) {
+    const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
+    const n = cross(sub3(b, a), sub3(c, a));
+    const l = Math.hypot(...n);
+    if (l < 1e-12 || Math.abs(dot3(sub3(p, a), n)) / l > ON_FACE) continue;
+    const inside = (s: Vec3, e: Vec3) => {
+      const side = sub3(e, s);
+      return dot3(cross(side, sub3(p, s)), n) / (l * Math.hypot(...side)) >= -ON_FACE;
+    };
+    if (inside(a, b) && inside(b, c) && inside(c, a)) return true;
+  }
+  return false;
+}
+
+/**
+ * The kernel names one pair of closest points, in a corner of the part perhaps, or in what a section
+ * has cut away. Between parallel faces there are many: take the one at a pick, where one looks.
+ */
+export function atPicks(
+  m: Measurement,
+  picks: readonly MeasurePick[],
+  bodies: Bodies,
+): Measurement {
+  const [p, q] = picks;
+  if (!m.distance || !p || !q) return m;
+  const d = sub3(m.distance.b, m.distance.a);
+  const b = add3(p.at, d);
+  if (onFace(p.at, p, bodies) && onFace(b, q, bodies))
+    return { ...m, distance: { ...m.distance, a: p.at, b } };
+  const a = sub3(q.at, d);
+  if (onFace(q.at, q, bodies) && onFace(a, p, bodies))
+    return { ...m, distance: { ...m.distance, a, b: q.at } };
+  return m;
+}
+
 /** Short label text for the view: "42.50 mm", "90.00°", "Ø 10.00 mm", "1,800.0 mm²". */
 export function labelText(m: Measurement): string | null {
   if (m.distance) {
     const angle = m.angle !== undefined ? ` · ${fmt((m.angle * 180) / Math.PI)}°` : '';
     return `${fmt(m.distance.value)} mm${angle}`;
   }
-  if (m.length !== undefined)
-    return m.radius !== undefined
-      ? `${fmt(m.length)} mm · R ${fmt(m.radius)}`
-      : `${fmt(m.length)} mm`;
-  if (m.radius !== undefined) return `R ${fmt(m.radius)} mm`;
+  if (m.radius !== undefined)
+    return m.whole ? `Ø ${fmt(2 * m.radius)} mm` : `R ${fmt(m.radius)} mm`;
+  if (m.length !== undefined) return `${fmt(m.length)} mm`;
   if (m.area !== undefined) return `${fmt(m.area, 1)} mm²`;
   if (m.angle !== undefined) return `${fmt((m.angle * 180) / Math.PI)}°`;
   if (m.position) return m.position.map((v) => fmt(v)).join(', ');

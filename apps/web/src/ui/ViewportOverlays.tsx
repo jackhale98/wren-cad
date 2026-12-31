@@ -5,7 +5,7 @@
  * `worldToScreen`). Non-modal throughout (PLAN §1, §9.2).
  */
 
-import type { EntityRef, ExtrudeFeature, PickHit, WrenDoc } from '@wren-cad/contracts';
+import type { EntityRef, ExtrudeFeature, PickHit, RegenResult, WrenDoc } from '@wren-cad/contracts';
 import { constraintLabel, Namer } from '@wren-cad/sketch';
 import {
   ConflictPanel,
@@ -29,6 +29,7 @@ import { lastGoodFeature } from '../model/explain';
 import { ORIGIN_FRAMES, type OriginPlane } from '../model/frames';
 import { measureLabel } from '../model/measure';
 import { featureNamed } from '../model/parts';
+import { curvePoints, curveShape, describeCurve, describePoint } from '../selection/curves';
 import { describeRef, useDoc } from './Inspector';
 import { MotionReconnectChip } from './MotionReconnectChip';
 
@@ -156,7 +157,19 @@ function PlaneIcon({ id }: { id: OriginPlane }) {
   );
 }
 
-function candidateFor(doc: WrenDoc, h: PickHit, i: number): PickCandidate {
+/** What tells a candidate from the others: its size and place, not how far the pointer is off. */
+function candidateDetail(result: RegenResult | undefined, h: PickHit): string {
+  const points = curvePoints(result, h);
+  const shape = points && curveShape(points);
+  return shape ? describeCurve(shape) : describePoint(h.point);
+}
+
+function candidateFor(
+  doc: WrenDoc,
+  result: RegenResult | undefined,
+  h: PickHit,
+  i: number,
+): PickCandidate {
   const kind =
     h.kind === 'sketchPoint'
       ? 'vertex'
@@ -172,7 +185,7 @@ function candidateFor(doc: WrenDoc, h: PickHit, i: number): PickCandidate {
     kind,
     ...(h.depth !== undefined ? { depth: h.depth } : {}),
     label: `${noun}${owner ? ` of ${owner.name}` : ''}`,
-    detail: `${h.distancePx.toFixed(1)} px away`,
+    detail: candidateDetail(result, h),
   };
 }
 
@@ -437,7 +450,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
       {ui.chooser ? (
         <WhichOneChooserLazy
           candidates={ui.chooser.hits.map((h, i) => {
-            const c = candidateFor(doc, h, i);
+            const c = candidateFor(doc, wb.regen.get()?.result, h, i);
             return assembly ? { ...c, label: assembly.labelOfHit(h) } : c;
           })}
           at={{ x: ui.chooser.x, y: ui.chooser.y }}

@@ -21,6 +21,7 @@ export * from './codec';
 export * from './commands';
 export * from './configurations';
 export * from './connector-frames';
+export * from './cylinder';
 export * from './drawing-hooks';
 export * from './duplicate-part';
 export * from './evaluate';

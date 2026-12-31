@@ -21,16 +21,20 @@ test.describe('section', () => {
     mkdirSync(SHOTS, { recursive: true });
     await page.locator('canvas').screenshot({ path: join(SHOTS, 'section-caps.png') });
     const box = (await page.locator('canvas').boundingBox())!;
-    const [centre] = await samplePoints(page, [[box.width / 2, box.height / 2]]);
-    expect(dist(centre!, CAP), `centre pixel ${centre}`).toBeLessThan(14);
-
-    // The cap is a flat solid colour: a patch of pixels around the centre is uniform.
-    const patch = await samplePoints(page, [
-      [box.width / 2 - 20, box.height / 2 - 12],
-      [box.width / 2 + 20, box.height / 2 + 12],
-      [box.width / 2 - 15, box.height / 2 + 15],
-    ]);
-    for (const p of patch) expect(dist(p, centre!)).toBeLessThan(4);
+    // Hatched: along a line, the cap's own colour with darker lines at even steps.
+    const row = await samplePoints(
+      page,
+      Array.from({ length: 54 }, (_, i): [number, number] => [
+        box.width / 2 - 27 + i,
+        box.height / 2,
+      ]),
+    );
+    const cap = row.map((p) => dist(p, CAP) < 14);
+    expect(cap.filter(Boolean).length).toBeGreaterThan(27);
+    const starts = cap.flatMap((on, i) => (!on && cap[i - 1] ? [i] : []));
+    expect(starts.length, `hatch lines at ${starts}`).toBeGreaterThanOrEqual(5);
+    for (let i = 1; i < starts.length; i++)
+      expect(Math.abs(starts[i]! - starts[i - 1]! - 9)).toBeLessThanOrEqual(1);
 
     // Large share of pixels is cap coloured and sits roughly in the middle of the canvas.
     const caps = await countColor(page, CAP, 8);
@@ -78,6 +82,60 @@ test.describe('section', () => {
     expect(dist(kept!, BACKGROUND), `kept ${kept}`).toBeGreaterThan(50);
     expect(dist(clipped!, BACKGROUND), `clipped ${clipped}`).toBeLessThan(40);
     expect(box.width).toBeGreaterThan(0);
+  });
+
+  test('the cut is outlined, and its edges pick the faces they run in', async ({ page }) => {
+    await open(page, '?backend=webgl2&reducedMotion=1');
+    // A box of 40 x 30 x 20, cut through its middle and looked at from the cut side.
+    await page.evaluate(() => {
+      const v = window.__viewport!.viewport;
+      v.setView('right', false);
+      v.setSection({ origin: [20, 15, 10], normal: [1, 0, 0], caps: true });
+    });
+    await frame(page);
+    expect(
+      await page.evaluate(() => window.__viewport!.viewport.getTouchStats().cutSegments),
+    ).toBeGreaterThanOrEqual(4);
+    const faceAt = (p: [number, number, number]) =>
+      page.evaluate((q) => {
+        const v = window.__viewport!.viewport;
+        const c = v.worldToScreen(q);
+        return v.pick(c.x, c.y, { kinds: ['face'] });
+      }, p);
+    const [near] = await faceAt([20, 0.2, 10]);
+    const [far] = await faceAt([20, 29.8, 10]);
+    expect(near?.kind).toBe('face');
+    expect(near?.point[1]).toBeCloseTo(0, 3);
+    expect(far?.point[1]).toBeCloseTo(30, 3);
+    expect(near?.index).not.toBe(far?.index);
+    // On the cut face itself there is nothing to pick, whatever lies behind it.
+    expect(await faceAt([20, 15, 10])).toEqual([]);
+  });
+
+  test('what is drawn on top stays on top of the cut', async ({ page }) => {
+    await open(page, '?backend=webgl2&reducedMotion=1');
+    await page.evaluate(() => {
+      const v = window.__viewport!.viewport;
+      v.setView('right', false);
+      v.setSection({ origin: [20, 15, 10], normal: [1, 0, 0], caps: true });
+      const line = {
+        kind: 'line',
+        points: [
+          [20, 5, 10],
+          [20, 25, 10],
+        ],
+        tone: 'accent',
+      } as const;
+      v.setMarkers('test', [line as never]);
+    });
+    await frame(page);
+    const at = await page.evaluate(() =>
+      [8, 12, 16, 20, 23].map((y) => {
+        const c = window.__viewport!.viewport.worldToScreen([20, y, 10]);
+        return [c.x, c.y] as [number, number];
+      }),
+    );
+    for (const [r, , b] of await samplePoints(page, at)) expect(b - r).toBeGreaterThan(60); // blue
   });
 
   test('picking ignores clipped geometry', async ({ page }) => {

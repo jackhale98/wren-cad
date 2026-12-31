@@ -31,7 +31,7 @@ const ex = (id: string, name: string, ...sketches: string[]): Feature => ({
   op: 'new',
 });
 
-// A -> E (nested), B -> F (nested), C shared by G and H, D unused
+// A -> E (nested), B -> F (nested), C shared by G (it nests there) and H, D unused
 const doc: Feature[] = [
   sk('A', 'Sketch 1'),
   ex('E', 'Extrude 1', 'A'),
@@ -64,13 +64,13 @@ const names = () => screen.getAllByRole('treeitem').map((e) => e.getAttribute('d
 describe('nested sketches', () => {
   it('shows nested sketches collapsed, under their feature, as an ARIA tree', async () => {
     go();
-    // A and B tuck away; C (shared) and D (unused) stay top-level
-    expect(names()).toEqual(['E', 'F', 'C', 'G', 'H', 'D']);
+    // A, B and C (shared) tuck away; D (unused) stays top-level
+    expect(names()).toEqual(['E', 'F', 'G', 'H', 'D']);
     const e1 = item(/Extrude 1/);
     expect(e1).toHaveAttribute('aria-expanded', 'false');
     expect(e1).toHaveAttribute('aria-level', '1');
     // a feature without nested sketches has no aria-expanded
-    expect(item(/Extrude 3/)).not.toHaveAttribute('aria-expanded');
+    expect(item(/Extrude 4/)).not.toHaveAttribute('aria-expanded');
     e1.focus();
     await userEvent.keyboard('{ArrowRight}');
     expect(e1).toHaveAttribute('aria-expanded', 'true');
@@ -103,10 +103,11 @@ describe('nested sketches', () => {
     expect(item(/^Sketch 2/)).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('a sketch used by several features stays top-level with a used-by badge', () => {
-    go();
+  it('a sketch used by several features stays under the first, with a used-by badge', () => {
+    go({ selectedId: 'C' });
     const shared = item(/^Sketch 3/);
-    expect(shared).toHaveAttribute('aria-level', '1');
+    expect(names()).toEqual(['E', 'F', 'G', 'C', 'H', 'D']);
+    expect(shared).toHaveAttribute('aria-level', '2');
     expect(within(shared).getByTestId('used-by')).toHaveTextContent('used by 2');
     expect(shared).toHaveAccessibleName(/Used by 2 features/);
     // an unused sketch has no badge
@@ -299,11 +300,12 @@ describe('nested sketches', () => {
       await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
       expect(onDelete).not.toHaveBeenCalled();
     });
-    it('does not ask for a feature without nested sketches', async () => {
+    it('does not ask for a sketch that another feature needs', async () => {
       const onDelete = vi.fn();
       go({ onDelete });
       item(/Extrude 3/).focus();
       await userEvent.keyboard('{Delete}');
+      expect(screen.queryByTestId('delete-prompt')).toBeNull();
       expect(onDelete).toHaveBeenCalledExactlyOnceWith('G');
     });
     it('does not ask in the flat view', async () => {

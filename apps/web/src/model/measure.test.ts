@@ -1,6 +1,7 @@
-import type { PickHit, Vec3 } from '@wren-cad/contracts';
+import type { Measurement, MeshBuffers, PickHit, Vec3 } from '@wren-cad/contracts';
 import { describe, expect, it } from 'vitest';
 import {
+  atPicks,
   labelText,
   type MeasurePick,
   measureLabel,
@@ -9,6 +10,7 @@ import {
   nextPicks,
   pickIdentity,
   remapPicks,
+  withRoundness,
 } from './measure';
 
 const hit = (kind: PickHit['kind'], point: [number, number, number] = [1, 2, 3]): PickHit => ({
@@ -51,12 +53,31 @@ describe('measure display', () => {
     expect(labelText({ distance: { value: 6, a: [0, 0, 0], b: [0, 0, 6] }, angle: Math.PI })).toBe(
       '6.00 mm · 180.00°',
     );
-    expect(labelText({ length: 31.4159, radius: 5 })).toBe('31.42 mm · R 5.00');
+    expect(labelText({ length: 7.85, radius: 5 })).toBe('R 5.00 mm');
+    expect(labelText({ length: 31.4159, radius: 5, whole: true })).toBe('Ø 10.00 mm');
     expect(labelText({ radius: 2.5 })).toBe('R 2.50 mm');
     expect(labelText({ area: 1800 })).toBe('1,800.0 mm²');
     expect(labelText({ angle: -Math.PI / 2 })).toBe('−90.00°');
     expect(labelText({ position: [1, -2, 3] })).toBe('1.00, −2.00, 3.00');
     expect(labelText({})).toBeNull();
+  });
+  it('a circle all the way round is a diameter, an arc and a corner stay a radius', () => {
+    const edge = { target: { bodyId: 'B', kind: 'edge', index: 0 } } as const;
+    expect(withRoundness({ length: 10 * Math.PI, radius: 5 }, edge, []).whole).toBe(true);
+    expect(withRoundness({ length: 7.85, radius: 5 }, edge, []).whole).toBeUndefined();
+    expect(withRoundness({ length: 60 }, edge, []).whole).toBeUndefined();
+    // A face's mesh says how far round it goes (`cylinderOf`); without one it stays a radius.
+    const face = { target: { bodyId: 'B', kind: 'face', index: 0 } } as const;
+    expect(withRoundness({ area: 100, radius: 5 }, face, []).whole).toBeUndefined();
+    const ring = [0, 1, 2, 3, 4, 5].map((i) => (i * Math.PI) / 3);
+    const at = ring.flatMap((a) => [Math.cos(a), Math.sin(a), 0]);
+    const mesh = {
+      positions: new Float32Array(at.map((v) => 5 * v)),
+      normals: new Float32Array(at),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      faceRanges: new Uint32Array([0, 2]),
+    } as unknown as MeshBuffers;
+    expect(withRoundness({ area: 100, radius: 5 }, face, [{ id: 'B', mesh }]).whole).toBe(true);
   });
   it('markers: a dot per pick, the closest points and the line between them', () => {
     const picks = [pick('a', [0, 0, 0]), pick('b', [0, 0, 9])];
@@ -101,6 +122,36 @@ describe('measure display', () => {
       ),
     ).toEqual(['point', 'point']);
   });
+  it('the distance between two parallel faces is shown where it was picked', () => {
+    // Two 20 × 20 walls facing each other, 5 apart; the second one only from y = 10 up.
+    const wall = (x: number, y0: number) => [x, y0, 0, x, y0 + 20, 0, x, y0 + 20, 20, x, y0, 20];
+    const mesh = {
+      positions: new Float32Array([...wall(0, 0), ...wall(5, 10)]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]),
+      faceRanges: new Uint32Array([0, 2, 2, 2]),
+    } as unknown as MeshBuffers;
+    const bodies = [{ id: 'B', mesh }];
+    const pick = (index: number, at: Vec3): MeasurePick => ({
+      id: `${index}`,
+      label: 'Face',
+      kind: 'face',
+      target: { bodyId: 'B', kind: 'face', index },
+      at,
+    });
+    // The kernel's pair is in the top corner.
+    const kernel: Measurement = { distance: { value: 5, a: [0, 10, 20], b: [5, 10, 20] } };
+    const shown = (p: MeasurePick, q: MeasurePick) => atPicks(kernel, [p, q], bodies).distance;
+    expect(shown(pick(0, [0, 15, 3]), pick(1, [5, 28, 8]))).toEqual({
+      value: 5,
+      a: [0, 15, 3],
+      b: [5, 15, 3],
+    });
+    // Nothing is opposite the first pick, but there is opposite the second.
+    expect(shown(pick(0, [0, 2, 3]), pick(1, [5, 12, 8]))?.a).toEqual([0, 12, 8]);
+    // Neither: the closest points as the kernel gave them.
+    expect(shown(pick(0, [0, 2, 3]), pick(1, [5, 28, 8]))).toEqual(kernel.distance);
+  });
+
   it('the label sits mid-distance, else at the pick', () => {
     const picks = [pick('a', [4, 4, 4])];
     expect(measureLabel(picks, { distance: { value: 2, a: [0, 0, 0], b: [0, 0, 2] } })?.at).toEqual(

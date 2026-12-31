@@ -474,8 +474,13 @@ describe('measurement readings', () => {
     expect(measurementKind(m)).toBe('distance');
     expect(readMeasurement(m)?.extra).toEqual([{ label: 'Angle', value: '180.00', unit: '°' }]);
     const edge = readMeasurement({ length: 31.416, radius: 5 });
-    expect(edge?.kind).toBe('length');
-    expect(edge?.extra?.map((x) => x.label)).toEqual(['Radius', 'Diameter']);
+    expect(edge).toMatchObject({ kind: 'radius', mark: 'R', value: '5.00' });
+    expect(edge?.extra?.map((x) => x.label)).toEqual(['Length', 'Diameter']);
+  });
+  it('a bore leads with its diameter', () => {
+    const bore = readMeasurement({ area: 1696.46, radius: 15, whole: true });
+    expect(bore).toMatchObject({ kind: 'diameter', label: 'Diameter', mark: 'Ø', value: '30.00' });
+    expect(bore?.extra?.map((x) => x.label)).toEqual(['Area', 'Radius']);
   });
   it('converts to inches', () => {
     expect(readMeasurement({ length: 25.4 }, 'in')).toMatchObject({

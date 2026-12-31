@@ -34,6 +34,26 @@ const DEFS: Def[] = [
     yield: '250 MPa',
   },
   {
+    slug: 'steel-c45',
+    name: 'Carbon steel C45 (1045)',
+    density: '7.85 g/cm^3',
+    appearance: '#868c95',
+    E: '210 GPa',
+    nu: '0.29',
+    // EN 10083-2, normalised, 16 to 100 mm.
+    yield: '305 MPa',
+  },
+  {
+    slug: 'steel-42crmo4',
+    name: 'Alloy steel 42CrMo4 (4140)',
+    density: '7.85 g/cm^3',
+    appearance: '#7f858f',
+    E: '210 GPa',
+    nu: '0.29',
+    // EN 10083-3, quenched and tempered, 40 to 100 mm.
+    yield: '650 MPa',
+  },
+  {
     slug: 'stainless-steel-304',
     name: 'Stainless steel 304',
     density: '8.00 g/cm^3',
@@ -70,6 +90,15 @@ const DEFS: Def[] = [
     yield: '310 MPa',
   },
   {
+    slug: 'bronze-c932',
+    name: 'Bearing bronze C932 (SAE 660)',
+    density: '8.93 g/cm^3',
+    appearance: '#b5834a',
+    E: '100 GPa',
+    nu: '0.34',
+    yield: '125 MPa',
+  },
+  {
     slug: 'copper',
     name: 'Copper',
     density: '8.96 g/cm^3',
@@ -91,9 +120,19 @@ const DEFS: Def[] = [
     slug: 'cast-iron',
     name: 'Cast iron (grey)',
     density: '7.20 g/cm^3',
-    appearance: '#5b5e63',
+    // Lighter than the casting is: its edges and holes have to be seen (review finding 71).
+    appearance: '#7d8188',
     E: '110 GPa',
     nu: '0.26',
+  },
+  {
+    slug: 'ductile-iron-gjs-500-7',
+    name: 'Ductile iron (EN-GJS-500-7)',
+    density: '7.10 g/cm^3',
+    appearance: '#777b80',
+    E: '169 GPa',
+    nu: '0.275',
+    yield: '320 MPa',
   },
   {
     slug: 'abs',
