@@ -1,9 +1,9 @@
 /**
  * Feature-tree nesting (ADR-015): a view of the flat feature list, never a change to the document.
  *
- * A sketch that exactly one feature consumes is shown under that feature. A sketch several
- * features use, or none, stays top-level (the shared ones get a "used by N" badge). All of it is
- * derived from the features' persistent references, so nothing is stored.
+ * A sketch is shown under the first feature that consumes it, and stays there when others use it as
+ * well (it then gets a "used by N" badge); one that nothing uses is top-level. All of it is derived
+ * from the features' persistent references, so nothing is stored.
  *
  * What counts as consuming a sketch `S`: any other non-sketch feature holding an entity reference
  * (profile regions, a revolve axis, an extrude's up-to target, edges, tools, body scopes, PMI
@@ -79,8 +79,8 @@ export function computeNesting(features: readonly NestingFeature[]): TreeNesting
   const childrenOf = new Map<Id, Id[]>();
   for (const s of sketches) {
     const c = consumers.get(s.id);
-    if (c?.length !== 1) continue;
-    const parent = c[0] as Id;
+    const parent = c?.[0];
+    if (parent === undefined) continue;
     if ((index.get(parent) ?? -1) < (index.get(s.id) ?? 0)) continue;
     parentOf.set(s.id, parent);
     const kids = childrenOf.get(parent);
@@ -90,10 +90,32 @@ export function computeNesting(features: readonly NestingFeature[]): TreeNesting
   return { parentOf, childrenOf, consumers };
 }
 
-/** How many features use a sketch that stays top-level because several do (>= 2), else 0. */
+/** How many features use a sketch that several do (>= 2), else 0. */
 export function sharedCount(nesting: TreeNesting, sketchId: Id): number {
   const n = nesting.consumers.get(sketchId)?.length ?? 0;
   return n >= 2 ? n : 0;
+}
+
+/** The sketches under a feature that nothing else uses: they go with it when it is deleted or moved. */
+export function ownSketches(nesting: TreeNesting, id: Id): Id[] {
+  return (nesting.childrenOf.get(id) ?? []).filter((k) => sharedCount(nesting, k) === 0);
+}
+
+/**
+ * What moves with a feature that is put before `gap` (an index into `features`): its own sketches,
+ * and a shared one only when the feature would otherwise come to stand before it. Moved down with
+ * the feature, a shared sketch would pass the others that need it.
+ */
+export function movedWith(
+  features: readonly NestingFeature[],
+  nesting: TreeNesting,
+  id: Id,
+  gap: number,
+): Id[] {
+  const at = (k: Id) => features.findIndex((f) => f.id === k);
+  return (nesting.childrenOf.get(id) ?? []).filter(
+    (k) => sharedCount(nesting, k) === 0 || gap <= at(k),
+  );
 }
 
 /** Top-level feature ids in display order (the nested sketches are folded into their feature). */
@@ -162,11 +184,12 @@ export function planUnitMove(
 ): MoveStep[] {
   const ids = features.map((f) => f.id);
   const units = topLevel(features, nesting);
-  const members = [...(nesting.childrenOf.get(unitId) ?? []), unitId];
-  const memberSet = new Set(members);
-  const others = ids.filter((id) => !memberSet.has(id));
   const otherUnits = units.filter((u) => u !== unitId);
   const q = Math.max(0, Math.min(otherUnits.length, to));
+  const gap = q === 0 ? 0 : ids.indexOf(otherUnits[q - 1] as Id) + 1;
+  const members = [...movedWith(features, nesting, unitId, gap), unitId];
+  const memberSet = new Set(members);
+  const others = ids.filter((id) => !memberSet.has(id));
   let ref: Id | undefined;
   if (q === 0) ref = others[0];
   else {

@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ExtrudeFeature, Feature, FilletFeature } from '@wren-cad/contracts';
+import type { ExtrudeFeature, Feature, FilletFeature, Param } from '@wren-cad/contracts';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   extrudeSample,
@@ -22,6 +23,13 @@ import { makeEvaluator, renderUI } from './helpers';
 const evaluate = makeEvaluator(sampleParams);
 const lastArg = <T,>(fn: unknown): T =>
   (fn as { mock: { lastCall?: unknown[] } }).mock.lastCall?.[0] as T;
+
+function GrowingTable() {
+  const [params, setParams] = useState(sampleParams.slice(0, 1));
+  const add = () =>
+    setParams((ps) => [...ps, { id: 'NEW', name: 'param1', expr: '10 mm' } as Param]);
+  return <ParamsTable params={params} evaluate={(e) => evaluate(e)} onAdd={add} />;
+}
 
 describe('ParamsTable', () => {
   function setup(extra: Partial<React.ComponentProps<typeof ParamsTable>> = {}) {
@@ -86,6 +94,47 @@ describe('ParamsTable', () => {
     await userEvent.click(field);
     await userEvent.keyboard('{Control>}a{/Control}width / 2{Enter}');
     expect(p.onUpdate).toHaveBeenCalledWith('P2', { expr: 'width / 2' });
+  });
+
+  it('is filled in from the keyboard: Enter goes from name to value to the next one, then to Add', async () => {
+    setup({ params: sampleParams.slice(0, 2) });
+    await userEvent.click(screen.getByRole('textbox', { name: 'Name of parameter width' }));
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('textbox', { name: 'Expression for width' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('textbox', { name: 'Expression for height' })).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Add parameter' })).toHaveFocus();
+  });
+
+  it('Tab goes from the name to its value, and only then to what can be done with it', async () => {
+    setup({ params: sampleParams.slice(0, 1) });
+    await userEvent.click(screen.getByRole('textbox', { name: 'Name of parameter width' }));
+    const order: (string | null)[] = [];
+    for (let i = 0; i < 3; i++) {
+      await userEvent.tab();
+      order.push(document.activeElement?.getAttribute('aria-label') ?? null);
+    }
+    expect(order).toEqual(['Expression for width', 'Use width', 'Delete width']);
+  });
+
+  it('a parameter just added is named first', async () => {
+    renderUI(<GrowingTable />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add parameter' }));
+    const name = screen.getByRole('textbox', { name: 'Name of parameter param1' });
+    expect(name).toHaveFocus();
+    expect((name as HTMLInputElement).selectionEnd).toBe('param1'.length);
+  });
+
+  it('says of a plain number that it has no unit', () => {
+    setup({
+      params: [
+        { id: 'A', name: 'holes', expr: '42' },
+        { id: 'B', name: 'len', expr: '50 mm' },
+      ],
+    });
+    expect(screen.getAllByTestId('param-plain')).toHaveLength(1);
+    expect(screen.getByRole('listitem', { name: 'Parameter holes' })).toHaveTextContent('no unit');
   });
 
   it('rejects invalid and duplicate names before onUpdate', async () => {
@@ -212,7 +261,9 @@ describe('PartInspector / MaterialPicker', () => {
     const mass = screen.getByTestId('mass-readout');
     expect(mass.querySelector('[data-prop="mass"]')).toHaveTextContent('84.3 g');
     expect(mass.querySelector('[data-prop="area"]')).toHaveTextContent('84.205 cm²');
-    expect(mass.querySelector('[data-prop="com"]')).toHaveTextContent('30.125, 20, 6.5 mm');
+    expect(mass.querySelector('[data-prop="com"]')).toHaveTextContent(
+      'X 30.125 mm Y 20 mm Z 6.5 mm',
+    );
     expect(screen.getByText('Aluminium 6061-T6')).toBeInTheDocument();
     expect(screen.queryByText('Assign a material to see mass.')).toBeNull();
   });

@@ -855,7 +855,8 @@ test.describe('errors at their cause', () => {
       'ok',
       'ok',
       'needsAttention',
-      'blocked',
+      // Another edge of the plate: it does not need the floor fillet, so it is not held up by it.
+      'ok',
     ]);
 
     await page.getByRole('tab', { name: 'Features' }).click();
@@ -863,9 +864,8 @@ test.describe('errors at their cause', () => {
     const row = tree.getByRole('treeitem', { name: /^Floor fillet/ });
     await expect(row).toContainText('Floor fillet lost its edge because Plate changed');
     await expect(row).toContainText('depth 10 mm → 4 mm');
-    // The blocked fillet waits on the one that needs attention (the root cause), by name.
-    await expect(tree.getByRole('treeitem', { name: /^Plate fillet/ })).toContainText(
-      'Plate fillet is waiting because Floor fillet failed',
+    await expect(tree.getByRole('treeitem', { name: /^Plate fillet/ })).not.toContainText(
+      'waiting',
     );
 
     // Selecting the message in the tree selects the extrude...

@@ -242,6 +242,44 @@ describe('angle dimensions', () => {
     expect(ann.lines).toHaveLength(2);
   });
 
+  it('a reversed angle has its arc in the corner between the two lines', () => {
+    const b = new SketchBuilder();
+    const l1 = b.segment([0, 0], [20, 0]);
+    const l2 = b.segment([20, 0], [20, 20]);
+    const ann = annotate(
+      b.entities,
+      dim(b, { kind: 'angle', a: l2.line, b: l1.line, reversed: true }, [14, 6]),
+      Math.PI / 2,
+    );
+    expect(ann.arcs).toHaveLength(1);
+    expect(ann.arcs[0]?.center[0]).toBeCloseTo(20, 9);
+    expect(ann.arcs[0]?.start).toBeCloseTo(Math.PI / 2, 9);
+    expect(ann.arcs[0]?.sweep).toBeCloseTo(Math.PI / 2, 9);
+    expect(ann.extensions).toHaveLength(0);
+  });
+
+  it('a diameter across a centre line runs to the mirror image of what it measures', () => {
+    const b = new SketchBuilder();
+    const axis = b.segment([0, 0], [50, 0]);
+    const edge = b.segment([10, 12], [30, 12]);
+    for (const from of [edge.line, edge.start]) {
+      const ann = annotate(
+        b.entities,
+        dim(b, { kind: 'distance', a: from, b: axis.line, across: true }, [-8, -3]),
+        24,
+      );
+      expect(ann.kind).toBe('linear');
+      const tips = ann.arrows.map((a) => a.tip).sort((p, q) => p[1] - q[1]);
+      expect(tips[0]?.[0]).toBeCloseTo(-8, 9);
+      expect(tips[0]?.[1]).toBeCloseTo(-12, 9);
+      expect(tips[1]?.[1]).toBeCloseTo(12, 9);
+      // An extension line from the edge, and one from where its other half will be.
+      expect(ann.extensions.map((e) => Math.round(e[0][1])).sort((p, q) => p - q)).toEqual([
+        -12, 12,
+      ]);
+    }
+  });
+
   it('a label in the vertical sector shows the same angle there; outside, an extension arc', () => {
     const b = new SketchBuilder();
     const l1 = b.segment([-20, 0], [20, 0]);

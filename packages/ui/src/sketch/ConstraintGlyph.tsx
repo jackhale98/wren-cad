@@ -1,8 +1,16 @@
-import type { SketchConstraintKind } from '@wren-cad/contracts';
+import type { GeometricConstraint, SketchConstraintKind } from '@wren-cad/contracts';
 import type { ReactNode } from 'react';
 import { cn } from '../components/primitives';
 
-export const constraintLabels: Record<SketchConstraintKind, string> = {
+/**
+ * What the constraint menu offers: the constraints of the sketch, and "collinear", which is made of
+ * them (a line's ends held on another line).
+ */
+export type SketchRelation = GeometricConstraint['kind'] | 'collinear';
+
+type GlyphKind = SketchConstraintKind | 'collinear';
+
+export const constraintLabels: Record<GlyphKind, string> = {
   coincident: 'Coincident',
   pointOn: 'Point on curve',
   horizontal: 'Horizontal',
@@ -11,6 +19,7 @@ export const constraintLabels: Record<SketchConstraintKind, string> = {
   verticalPoints: 'Vertical points',
   parallel: 'Parallel',
   perpendicular: 'Perpendicular',
+  collinear: 'Collinear',
   tangent: 'Tangent',
   curvature: 'Curvature',
   equal: 'Equal',
@@ -47,6 +56,31 @@ export const geometricConstraintKinds = [
   'verticalPoints',
 ] as const satisfies readonly SketchConstraintKind[];
 
+/**
+ * The constraint menu, each with the picks it takes. "Coincident" also puts a point on a curve, and
+ * "Horizontal" and "Vertical" also line up two points, so those need no entries of their own.
+ */
+export const sketchRelations = [
+  ['coincident', 'two points, or a point and a curve'],
+  ['horizontal', 'a line, or two points'],
+  ['vertical', 'a line, or two points'],
+  ['parallel', 'two lines'],
+  ['perpendicular', 'two lines'],
+  ['collinear', 'two lines'],
+  ['tangent', 'a circle, arc or curve, and what it touches'],
+  ['curvature', 'a spline and a curve that share an end'],
+  ['equal', 'two lines, or two circles or arcs'],
+  ['midpoint', 'a point and a line'],
+  ['concentric', 'two circles or arcs'],
+  ['symmetric', 'two points and the line between them'],
+  ['fix', 'anything you drew'],
+] as const satisfies readonly (readonly [SketchRelation, string])[];
+
+/** The picks a constraint takes ("two lines"). */
+export function relationNeeds(kind: SketchRelation): string {
+  return sketchRelations.find(([k]) => k === kind)?.[1] ?? 'points or curves';
+}
+
 export const dimensionKinds = [
   'distance',
   'hDistance',
@@ -58,7 +92,7 @@ export const dimensionKinds = [
 ] as const satisfies readonly SketchConstraintKind[];
 
 /** 24x24 line glyphs (stroke = currentColor). Fills are used for point dots only. */
-const glyphs: Record<SketchConstraintKind, ReactNode> = {
+const glyphs: Record<GlyphKind, ReactNode> = {
   coincident: (
     <>
       <circle cx="12" cy="12" r="7" />
@@ -101,6 +135,12 @@ const glyphs: Record<SketchConstraintKind, ReactNode> = {
   ),
   parallel: <path d="M6.5 20 12 4M13 20l5.5-16" />,
   perpendicular: <path d="M4 19h16M12 19V5M12 15h4v4" />,
+  collinear: (
+    <>
+      <path d="M3 17 9.5 13.2M14.5 10.3 21 6.5" />
+      <path d="M9.5 13.2 14.5 10.3" strokeDasharray="1.4 1.8" strokeWidth="1.4" />
+    </>
+  ),
   tangent: (
     <>
       <circle cx="12" cy="9" r="6" />
@@ -178,7 +218,7 @@ const tones: Record<GlyphTone, string> = {
 };
 
 export interface ConstraintGlyphProps {
-  kind: SketchConstraintKind;
+  kind: GlyphKind;
   /** Square edge in px (default 24). */
   size?: number;
   /** `hint` = inferred while drawing (subtle), `placed` = existing constraint. */

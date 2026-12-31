@@ -8,6 +8,7 @@
 import type { ExportFormat, Id, Result } from '@wren-cad/contracts';
 import { exportFileNames, resolveConfiguration } from '@wren-cad/document';
 import type { ExportRequest } from '@wren-cad/ui';
+import { describeSpot } from '../model/explain';
 import type { Modeling } from '../model/modeling';
 import { activeIdOf, isMissingActive } from './config-model';
 import { downloadFile } from './download';
@@ -228,6 +229,7 @@ export async function exportAll(wb: Workbench, request: ExportRequest): Promise<
         p.notes,
         new Map(),
         request.options.pmi?.presentation !== false,
+        (ref) => describeSpot(wb.doc, ref),
       ),
     }));
     const exported = pmiReports.reduce((n, p) => n + p.report.exported, 0);

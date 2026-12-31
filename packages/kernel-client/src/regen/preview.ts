@@ -35,8 +35,10 @@ import type {
   ShapeHandle,
 } from '@wren-cad/contracts';
 import { copyMesh } from './buffers';
+import { components } from './cause';
 import type { EngineCore } from './core';
 import { hashKey } from './hash';
+import { namesByIndex } from './outputs';
 import type {
   CacheEntry,
   EntryResult,
@@ -68,11 +70,13 @@ export function notePreview(
   r: Extract<EntryResult, { ok: true }>,
 ): void {
   const want = ctx.preview;
-  if (!want || want.featureId !== featureId || !plan.preview) return;
+  if (want?.featureId !== featureId) return;
   const before = r.touched.flatMap((id) => {
     const b = ctx.state.bodies.get(id);
     return b && !b.meshOnly ? [b] : [];
   });
+  want.made = { before, set: r.set };
+  if (!plan.preview) return;
   want.source = { spec: plan.preview, key: plan.key, before, set: r.set };
 }
 
@@ -223,4 +227,89 @@ export async function featurePreview(
     volume: solids.volume,
   };
   return key === undefined ? { preview } : { preview, key };
+}
+
+/** The triangles and outlines of some faces of a mesh, as a mesh of their own without names. */
+function pickFaces(m: MeshBuffers, face: (name: string) => boolean): MeshBuffers | null {
+  const indices: number[] = [];
+  const faceRanges: number[] = [];
+  m.faceNames.forEach((name, i) => {
+    if (!face(name)) return;
+    const first = m.faceRanges[2 * i] as number;
+    const count = m.faceRanges[2 * i + 1] as number;
+    faceRanges.push(indices.length / 3, count);
+    for (let k = 3 * first; k < 3 * (first + count); k++) indices.push(m.indices[k] as number);
+  });
+  if (indices.length === 0) return null;
+  const edgePositions: number[] = [];
+  const edgeRanges: number[] = [];
+  m.edgeNames.forEach((name, i) => {
+    // An edge is named by the faces beside it.
+    if (!components(name).some(face)) return;
+    const first = m.edgeRanges[2 * i] as number;
+    const count = m.edgeRanges[2 * i + 1] as number;
+    edgeRanges.push(edgePositions.length / 3, count);
+    for (let k = 3 * first; k < 3 * (first + count); k++)
+      edgePositions.push(m.edgePositions[k] as number);
+  });
+  return {
+    positions: m.positions.slice(),
+    normals: m.normals.slice(),
+    indices: Uint32Array.from(indices),
+    faceRanges: Uint32Array.from(faceRanges),
+    edgePositions: Float32Array.from(edgePositions),
+    edgeRanges: Uint32Array.from(edgeRanges),
+    faceNames: [],
+    edgeNames: [],
+    bbox: { min: [...m.bbox.min], max: [...m.bbox.max] },
+  };
+}
+
+/**
+ * What a trial feature without a tool solid would change (ADR-121): the faces it makes, by name, on
+ * the bodies it sets (all of a body it makes). Whether that adds or removes material is the change
+ * in volume. Undefined when it makes no face (a cosmetic thread) or the kernel gives no answer.
+ */
+export async function facesPreview(
+  core: EngineCore,
+  ctx: WalkContext,
+  quality: MeshQuality,
+): Promise<FeaturePreview | undefined> {
+  const want = ctx.preview;
+  if (!want?.made) return undefined;
+  const { before, set } = want.made;
+  const tag = `F${want.featureId}:`;
+  const meshes: MeshBuffers[] = [];
+  for (const b of set) {
+    if (b.meshOnly) return undefined;
+    const mesh = await core.meshOf(b.shape, quality);
+    if (!mesh) return undefined;
+    const whole = !before.some((x) => x.id === b.id);
+    const part = pickFaces(
+      {
+        ...mesh,
+        faceNames: namesByIndex(b.naming, 'face', mesh.faceRanges.length / 2),
+        edgeNames: namesByIndex(b.naming, 'edge', mesh.edgeRanges.length / 2),
+      },
+      whole ? () => true : (name) => name.startsWith(tag),
+    );
+    if (part) meshes.push(part);
+  }
+  if (meshes.length === 0) return undefined;
+  const was = await volumeOf(
+    core,
+    before.map((b) => b.shape),
+  );
+  const is = await volumeOf(
+    core,
+    set.map((b) => b.shape),
+  );
+  if (was === null || is === null) return undefined;
+  return {
+    featureId: want.featureId,
+    effect: is < was ? 'cut' : 'add',
+    shows: 'faces',
+    meshes,
+    volume: Math.abs(is - was),
+  };
 }

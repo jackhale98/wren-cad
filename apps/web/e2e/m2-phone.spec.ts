@@ -116,11 +116,10 @@ test('phone: a cached document is a viewer until the first measurement boots the
   await expect(page.getByTestId('measure-reading')).toHaveAttribute('data-kind', 'area');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/iphone-measure.png` });
 
-  // Section: on, along Y, flipped; caps are drawn by the viewport.
+  // Section: on as the tab opens, along Y; caps are drawn by the viewport.
   await tab(page, 'Section').tap();
   expect((await a.ui()).measure).toBeNull(); // leaving the tab ends measuring
   const panel = page.getByTestId('section-panel');
-  await panel.getByRole('switch', { name: 'Section view' }).tap();
   await expect.poll(async () => (await touchStats(page)).sectionActive).toBe(true);
   await panel.getByRole('radio', { name: 'Y' }).tap();
   expect((await a.ui()).section.axis).toBe('y');

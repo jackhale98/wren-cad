@@ -1,5 +1,5 @@
 import * as RToolbar from '@radix-ui/react-toolbar';
-import { Ellipsis } from 'lucide-react';
+import { ChevronUp, Ellipsis } from 'lucide-react';
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -68,8 +68,8 @@ function readLast(): LastTools {
   return v && typeof v === 'object' ? (v as LastTools) : {};
 }
 
-/** The tool a category button shows: the active one, else the last used, else the first. */
-function faceOf(g: ToolGroupDef, active: ToolId | null, last: LastTools): ToolId {
+/** Where the keyboard starts in a category: the active tool, else the last used, else the first. */
+function startOf(g: ToolGroupDef, active: ToolId | null, last: LastTools): ToolId {
   const inGroup = (id: ToolId | null | undefined): id is ToolId => !!id && g.tools.includes(id);
   if (inGroup(active)) return active;
   const l = last[g.id];
@@ -79,9 +79,10 @@ function faceOf(g: ToolGroupDef, active: ToolId | null, last: LastTools): ToolId
 
 /**
  * Floating command bar (PLAN 9.1): category buttons that open flyouts, rendered from `toolGroups`
- * (the tablet rail uses the same definition). A category button shows its last-used tool (kept per
- * user in localStorage) and a small flyout indicator; single-tool groups are direct buttons, so the
- * bar keeps its width as tools are added.
+ * (the tablet rail uses the same definition). A category button always shows the category, with a
+ * chevron, so a tool is found where it was the last time; single-tool groups are direct buttons, and
+ * the bar keeps its width as tools are added. The tool used last in a category (kept per user in
+ * localStorage) is where the keyboard starts in its flyout.
  *
  * Mouse: click opens the flyout. Touch and pen: a long press or an upward drag opens it, and
  * releasing over a tool picks it. Keyboard: Left/Right roves across the categories (one tab stop),
@@ -153,12 +154,12 @@ export function CommandBar({
     return () => document.removeEventListener('pointerdown', down, true);
   }, [open]);
 
-  /** Focus the face tool if enabled, else the first enabled one, in the open flyout. */
+  /** Focus the tool used last if enabled, else the first enabled one, in the open flyout. */
   function focusInto(g: ToolGroupDef) {
     const items = [...(flyout.current?.querySelectorAll<HTMLElement>('button') ?? [])];
-    const face = faceOf(g, activeTool, last);
+    const start = startOf(g, activeTool, last);
     (
-      items.find((b) => b.dataset.tool === face && !b.hasAttribute('aria-disabled')) ??
+      items.find((b) => b.dataset.tool === start && !b.hasAttribute('aria-disabled')) ??
       items.find((b) => !b.hasAttribute('aria-disabled')) ??
       items[0]
     )?.focus();
@@ -332,38 +333,29 @@ export function CommandBar({
       >
         {toolGroups.map((g) => {
           const single = g.tools.length === 1;
-          const faceId = single ? (g.tools[0] as ToolId) : faceOf(g, activeTool, last);
-          const face = byId.get(faceId);
-          if (!face) return null;
-          const on = single ? enabled(faceId) : g.tools.some(enabled);
+          const onlyId = g.tools[0] as ToolId;
+          const only = single ? byId.get(onlyId) : undefined;
+          const on = g.tools.some(enabled);
           const active = activeTool !== null && g.tools.includes(activeTool);
-          const Icon = face.Icon;
-          // The accessible name contains the visible label (WCAG 2.5.3) and names the category.
-          const name = single ? face.label : `${face.label}, ${g.label} tools`;
-          const tip = single
-            ? on
-              ? face.label
-              : `${face.label} — ${toolHint(faceId)}`
-            : `${g.label} tools`;
+          const Icon = only?.Icon ?? g.Icon;
+          // The accessible name contains the visible label (WCAG 2.5.3).
+          const label = only?.label ?? g.label;
+          const name = single ? label : `${label} tools`;
+          const tip = single && !on ? `${label} — ${toolHint(onlyId)}` : name;
           return (
-            <Tooltip
-              key={g.id}
-              content={tip}
-              shortcut={single ? face.shortcut : undefined}
-              side="top"
-            >
+            <Tooltip key={g.id} content={tip} shortcut={only?.shortcut} side="top">
               <RToolbar.Button
                 aria-label={name}
                 aria-disabled={single && !on ? 'true' : undefined}
                 aria-pressed={single && on ? active : undefined}
                 aria-expanded={single ? undefined : open === g.id}
                 aria-haspopup={single ? undefined : 'true'}
-                data-tool={single ? faceId : undefined}
+                data-tool={single ? onlyId : undefined}
                 data-tool-group={g.id}
                 data-active={active || undefined}
                 onClick={(e) => {
                   if (single) {
-                    if (on) pick(faceId);
+                    if (on) pick(onlyId);
                     else e.preventDefault();
                     return;
                   }
@@ -401,14 +393,19 @@ export function CommandBar({
                     aria-hidden
                     className="max-w-full truncate text-2xs leading-none font-medium"
                   >
-                    {face.label}
+                    {label}
                   </span>
                 )}
                 {single ? null : (
-                  <span
+                  <ChevronUp
                     aria-hidden
                     data-testid="flyout-indicator"
-                    className="absolute top-1.5 right-1.5 size-0 border-r-[4px] border-b-[4px] border-r-transparent border-b-current opacity-55"
+                    strokeWidth={2.5}
+                    className={cn(
+                      'absolute size-3 transition-transform duration-fast',
+                      icons ? 'top-0.5 left-1/2 -ml-1.5' : 'top-3 right-1',
+                      open === g.id && 'rotate-180',
+                    )}
                   />
                 )}
               </RToolbar.Button>

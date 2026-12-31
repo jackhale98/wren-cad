@@ -10,6 +10,7 @@ import {
   labelAnchor,
   makeDimension,
   measure,
+  otherWay,
   removeEntities,
 } from './dimension';
 
@@ -40,6 +41,53 @@ describe('dimension tool', () => {
     expect(ang && measure(rect, ang)).toBeCloseTo(Math.PI / 2);
     expect(initialExpr('length', 39.996)).toBe('40 mm');
     expect(initialExpr('angle', Math.PI / 2)).toBe('90 deg');
+  });
+
+  it('an angle is that of the sector its label is in, and never more than 180°', () => {
+    // Two lines through (0, 0): one along x, one at 60°, each drawn in either direction.
+    const p = (id: string, x: number, y: number): SketchEntity => ({
+      id,
+      kind: 'point',
+      construction: false,
+      x,
+      y,
+    });
+    const h = Math.sqrt(3) * 10;
+    const points = [p('w', -20, 0), p('e', 20, 0), p('sw', -10, -h), p('ne', 10, h)];
+    for (const [a0, a1] of [
+      ['w', 'e'],
+      ['e', 'w'],
+    ] as const) {
+      for (const [b0, b1] of [
+        ['sw', 'ne'],
+        ['ne', 'sw'],
+      ] as const) {
+        const line = (id: string, start: string, end: string): SketchEntity => ({
+          id,
+          kind: 'line',
+          construction: false,
+          start,
+          end,
+        });
+        const sketch = {
+          entities: [...points, line('a', a0, a1), line('b', b0, b1)],
+          constraints: [],
+        };
+        for (const picks of [
+          ['a', 'b'],
+          ['b', 'a'],
+        ]) {
+          const deg = (at: [number, number]) => {
+            const d = dimensionAt(sketch, picks, at);
+            return d?.kind === 'angle' ? ((measure(sketch, d) ?? 0) * 180) / Math.PI : Number.NaN;
+          };
+          expect(deg([8, 3])).toBeCloseTo(60, 9);
+          expect(deg([-8, 3])).toBeCloseTo(120, 9);
+          expect(deg([-8, -3])).toBeCloseTo(60, 9);
+          expect(deg([8, -3])).toBeCloseTo(120, 9);
+        }
+      }
+    }
   });
 
   it('labels sit next to their geometry unless placed', () => {
@@ -100,6 +148,61 @@ describe('dimension tool', () => {
     // A line as both ends (contract: end − start).
     expect(measure(sk, { kind: 'hDistance', a: 'l', b: 'l' })).toBeCloseTo(-10);
     expect(measure(sk, { kind: 'vDistance', a: 'l', b: 'l' })).toBeCloseTo(20);
+  });
+
+  it('a second pick measures a circle to its centre: to an edge, a point or another circle', () => {
+    const at = (id: string, x: number, y: number) =>
+      [
+        { id, kind: 'point' as const, x, y, construction: false },
+        { id: `${id}o`, kind: 'circle' as const, center: id, radius: 4, construction: false },
+      ] as const;
+    const sk = {
+      entities: [...rect.entities, ...at('m', 12, 9), ...at('n', 30, 9)],
+      constraints: [],
+    };
+    expect(dimensionFor(sk, ['mo', 'e5'])).toEqual({ kind: 'distance', a: 'm', b: 'e5' });
+    expect(dimensionFor(sk, ['e5', 'mo'])).toEqual({ kind: 'distance', a: 'm', b: 'e5' });
+    expect(dimensionFor(sk, ['e1', 'mo'])).toEqual({ kind: 'distance', a: 'e1', b: 'm' });
+    expect(dimensionAt(sk, ['mo', 'no'], [20, 25])).toEqual({ kind: 'hDistance', a: 'm', b: 'n' });
+    expect(measure(sk, { kind: 'distance', a: 'm', b: 'n' })).toBeCloseTo(18, 12);
+    expect(dimensionFor(sk, ['mo', 'm'])).toBeNull();
+    expect(dimensionFor(sk, ['mo'])).toEqual({ kind: 'diameter', curve: 'mo' });
+  });
+
+  it('a label beyond the centre line makes a distance to it the diameter about it', () => {
+    const line = (id: string, a: [number, number], b: [number, number], construction = false) => [
+      { id: `${id}1`, kind: 'point' as const, x: a[0], y: a[1], construction },
+      { id: `${id}2`, kind: 'point' as const, x: b[0], y: b[1], construction },
+      { id, kind: 'line' as const, start: `${id}1`, end: `${id}2`, construction },
+    ];
+    const sk = {
+      entities: [
+        ...line('edge', [10, 12], [30, 12]),
+        ...line('axis', [0, 2], [50, 2], true),
+        ...line('other', [0, 4], [50, 4]),
+      ],
+      constraints: [],
+    };
+    const across = { kind: 'distance', a: 'edge', b: 'axis', across: true } as const;
+    // Picked either way round, or by its end point.
+    expect(dimensionAt(sk, ['edge', 'axis'], [20, -5])).toEqual(across);
+    expect(dimensionAt(sk, ['axis', 'edge'], [20, -5])).toEqual(across);
+    expect(dimensionAt(sk, ['axis', 'edge1'], [5, -5])).toEqual({ ...across, a: 'edge1' });
+    expect(measure(sk, across)).toBeCloseTo(20, 12);
+    // On the same side it is the distance; Shift keeps it that; another solid line is no centre line.
+    expect(dimensionAt(sk, ['edge', 'axis'], [20, 8])).toEqual({ ...across, across: undefined });
+    expect(dimensionAt(sk, ['edge', 'axis'], [20, -5], { aligned: true })).not.toHaveProperty(
+      'across',
+    );
+    expect(dimensionAt(sk, ['edge', 'other'], [20, -5])).not.toHaveProperty('across');
+    // The axes of the sketch are centre lines too.
+    expect(dimensionAt(sk, ['edge', '@x'], [20, -5])).toEqual({ ...across, b: '@x' });
+
+    const made = makeDimension(across, 'bore_d');
+    const back = otherWay(made);
+    expect(back).toMatchObject({ kind: 'distance', value: 'bore_d/2' });
+    expect(back).not.toHaveProperty('across');
+    expect(otherWay(back)).toEqual(made);
   });
 
   it('converts radius ↔ diameter expressions', () => {

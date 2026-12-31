@@ -125,17 +125,21 @@ export function boxesOverlap(a: Box3, b: Box3, tol: number): boolean {
 
 const TAU = Math.PI * 2;
 
-function segments(r: number, sweep: number, chord: number): number {
+function segments(r: number, sweep: number, chord: number, turn = 8): number {
   const step = r <= chord ? sweep : 2 * Math.acos(Math.max(-1, 1 - chord / r));
   const n = Math.ceil(sweep / Math.max(step, 1e-6));
-  return Math.min(512, Math.max(Math.ceil((8 * sweep) / TAU), n, 1));
+  return Math.min(512, Math.max(Math.ceil((turn * sweep) / TAU), n, 1));
 }
 
-/** Samples one sketch entity in its local (u, v) frame. Points yield one sample. */
+/**
+ * Samples one sketch entity in its local (u, v) frame. Points yield one sample. `turn`: segments
+ * of a full circle at the least, so a small circle still looks round when it fills the view.
+ */
 export function sampleEntity(
   e: SketchEntity,
   points: ReadonlyMap<string, Vec2>,
   chord: number,
+  turn?: number,
 ): Vec2[] {
   const p = (id: string): Vec2 => points.get(id) ?? [0, 0];
   switch (e.kind) {
@@ -145,7 +149,7 @@ export function sampleEntity(
       return [p(e.start), p(e.end)];
     case 'circle': {
       const c = p(e.center);
-      const n = segments(e.radius, TAU, chord);
+      const n = segments(e.radius, TAU, chord, turn);
       const out: Vec2[] = [];
       for (let i = 0; i <= n; i++) {
         const t = (TAU * i) / n;
@@ -161,7 +165,7 @@ export function sampleEntity(
       const a0 = Math.atan2(s[1] - c[1], s[0] - c[0]);
       let sweep = Math.atan2(t[1] - c[1], t[0] - c[0]) - a0;
       while (sweep <= 0) sweep += TAU;
-      const n = segments(r, sweep, chord);
+      const n = segments(r, sweep, chord, turn);
       const out: Vec2[] = [];
       for (let i = 0; i <= n; i++) {
         const a = a0 + (sweep * i) / n;
@@ -171,7 +175,7 @@ export function sampleEntity(
     }
     case 'ellipse': {
       const c = p(e.center);
-      const n = segments(Math.max(e.majorRadius, e.minorRadius), TAU, chord);
+      const n = segments(Math.max(e.majorRadius, e.minorRadius), TAU, chord, turn);
       const cr = Math.cos(e.rotation);
       const sr = Math.sin(e.rotation);
       const out: Vec2[] = [];
@@ -192,7 +196,7 @@ export function sampleEntity(
       if (!(e.majorRadius > 0 && e.minorRadius > 0)) return [s, t];
       const g = { c: p(e.center), a: e.majorRadius, b: e.minorRadius, rotation: e.rotation };
       const { t0, sweep } = ellipticArcRange(g, s, t);
-      const n = segments(Math.max(e.majorRadius, e.minorRadius), sweep, chord);
+      const n = segments(Math.max(e.majorRadius, e.minorRadius), sweep, chord, turn);
       const out: Vec2[] = [s];
       for (let i = 1; i < n; i++) out.push(ellipsePoint(g, t0 + (sweep * i) / n));
       out.push(t);

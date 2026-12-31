@@ -78,7 +78,7 @@ describe('sketch toolbar: edit tools', () => {
     const onTool = setup();
     fireEvent.keyDown(window, { key: 'l' });
     expect(onTool).toHaveBeenLastCalledWith('line', 'line');
-    fireEvent.keyDown(window, { key: 'C', shiftKey: true });
+    fireEvent.keyDown(window, { key: 'c' });
     expect(onTool).toHaveBeenLastCalledWith('circle', 'center');
     fireEvent.keyDown(window, { key: 'd' });
     expect(onTool).toHaveBeenLastCalledWith('dimension', undefined);

@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+- **Findings of an engineer's review, fixed** (`docs/ux-research/reports/2026-12-28-engineer-review.md`).
+  - **A failed feature stops only what needs it** (ADR-120). One bad fillet used to block every later feature on the body. Now the rest of the part is made, and only a feature that needs the failed one waits.
+  - **An old shape no longer lies over the new one.** The faded last good shape is shown only when a body is missing, and a line over the view says what it is.
+  - **Making a feature** (ADR-121): each pick and value is tried at once, so you see the hole, the cut or the rounded faces, or the reason it doesn't work, before Done. Done makes it **one undo step**. **Esc** or the new **Cancel** drops it, and Redo brings it back. Nothing is red any more before you had a chance to pick, and a missing pick says "Pick the axis to repeat around" instead of "its geometry is gone".
+  - **Esc works the first time.** An open tooltip used to swallow it.
+  - **Warnings are visible.** A cut that misses the body or a thread that doesn't fit is marked orange in the tree and explained in the inspector.
+  - **Threads** take their size from the shaft or bore you pick, and a size that doesn't fit is named with the one that does. A second thread on the same face is pointed out.
+  - **Holes** take points from any sketch and project them onto the face.
+  - **Section** in the toolbar works in an assembly, and is in the command palette only once.
+- **Sketching to size** (the same review, ADR-122).
+  - **Type sizes while you draw**: start typing with a rectangle, circle, line, arc, slot or polygon in hand, Tab to the next size, Enter to place it. Each typed size becomes a dimension.
+  - **Constraints before or after the picks.** Choose one first and it asks for what it needs, as often as you like. The menu says what each one takes.
+  - **Snap and dimension to the edges of the face** a sketch lies on, without converting them first. What you used stays linked to the model.
+  - **Diameters of turned parts**: dimension half the profile to its centre line, and put the label beyond that line.
+  - **Angles** are measured where you put the label, never 300° for 60°. A dimension shows where it will go before you click, also over other geometry. From a hole to an edge, it measures to the centre.
+  - **Trim** shows the piece it will take in red.
+  - **Esc no longer leaves the sketch**, and a message about an edit goes when you undo it.
+  - **Double-click** a feature in the tree, or a line of a sketch in the view, to edit it. Rename with F2.
+  - **"2 redundant"** can be pressed: it lists the constraints that say nothing new.
+  - **The view stays where you turned it** when the first body appears or a preview changes. The grid follows the plane you look at.
+  - Circles are round at any zoom.
+- **Features and the 3D view** (the same review, ADR-123).
+  - **Place holes by clicking on the face.** The places are kept in a sketch under the hole, where you can dimension them.
+  - **Section view** cuts at once, through the middle. The cut is hatched and outlined body by body, its edges can be measured, and the handles are out of the way while you measure.
+  - **Measuring a bore or a shaft gives its diameter.** Cut-off numbers, "−0" and doubled units ("48 mm mm") are gone.
+  - **Revolve** takes the only region there is, and turns around the sketch's centre line instead of always the Z axis.
+  - **Which edge is it?** Picks of the same feature are numbered and light up when you point at them. "Which one?" tells its candidates apart by size and place, and no longer asks when all give the same axis.
+  - **The command bar stays put.** A group no longer turns into the tool you used last, names are not cut, and groups show that they open.
+  - **The tree stays put.** A sketch used by two features stays under the first one.
+  - **Parameters are filled from the keyboard**: Enter goes from the name to the value to the next parameter.
+  - **Sketch keys** R (rectangle), C (circle), S (slot) and G (polygon). Dimension and Measure have different icons.
+  - **Materials**: C45 (1045), 42CrMo4 (4140), ductile iron and bearing bronze. Dark materials no longer hide edges and holes.
+  - **Done stays in reach** in long panels, and an STL export says that it is finished.
 - **Dragging in a sketch moves only what it has to** (owner report, ADR-119). An under-constrained sketch no longer swims when you pull one corner: everything a constraint doesn't force to follow stays exactly where it is. Pulling the rim of a circle changes its radius, and pulling an arc bends it between its ends.
 - **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
   - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.

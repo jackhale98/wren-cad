@@ -158,7 +158,9 @@ export type GeometricConstraint = ConstraintBase &
 /**
  * Conventions (normative): angles are CCW from `a` to `b`, reference values reported in [0, 2π);
  * `hDistance`/`vDistance` are signed b − a (with `a === b` = a line: end − start); distances to
- * circles/arcs measure to the curve; `diameter` solves as radius = value / 2.
+ * circles/arcs measure to the curve; `diameter` solves as radius = value / 2. With `across`, `b` of
+ * a `distance` is a centre line and the value is the diameter about it, twice the distance: how half
+ * a turned part is dimensioned.
  *
  * Dimensions. `driving: true` constrains the solver with `value`; `driving: false` is a reference
  * (driven) dimension whose value is **measured** after solving (planegcs non-driving constraints
@@ -169,14 +171,19 @@ export type DimensionConstraint = ConstraintBase & {
   driving: boolean;
   label?: Vec2;
 } & (
-    | { kind: 'distance'; a: Id; b: Id } // point–point, point–line, line–line (parallel)
+    | { kind: 'distance'; a: Id; b: Id; across?: true } // point–point, point–line, line–line (parallel)
     | { kind: 'hDistance'; a: Id; b: Id }
     | { kind: 'vDistance'; a: Id; b: Id }
     | { kind: 'length'; line: Id }
     /** On an ellipse or elliptic arc, `axis` picks the radius (default `major`). */
     | { kind: 'radius'; curve: Id; axis?: 'major' | 'minor' }
     | { kind: 'diameter'; curve: Id; axis?: 'major' | 'minor' }
-    | { kind: 'angle'; a: Id; b: Id } // between two lines, measured CCW from a to b
+    /**
+     * Between two lines, CCW from the direction of `a` (start → end) to that of `b`, or to the
+     * opposite of `b`'s with `reversed`: the corner between two lines drawn one after the other is
+     * of that kind.
+     */
+    | { kind: 'angle'; a: Id; b: Id; reversed?: true }
     /**
      * M3 Offset Entities: `targets[i]` stays offset from `sources[i]` by `value` (lines parallel at
      * that distance, arcs/circles concentric with radius ± value; positive = to the right of the

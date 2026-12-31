@@ -36,6 +36,8 @@ export interface StoreOptions {
 }
 
 interface Entry {
+  /** Counts up with every new step; a merged or redone step keeps its own. */
+  id: number;
   label: string;
   at: string;
   patches: JsonPatchOp[];
@@ -90,6 +92,7 @@ export class DocumentStoreImpl implements DocumentStore {
   private doc: WrenDoc;
   private past: Entry[] = [];
   private future: Entry[] = [];
+  private lastId = 0;
   private readonly listeners = new Set<Listener>();
   private readonly clock: () => number;
   private readonly coalesceMs: number;
@@ -172,6 +175,7 @@ export class DocumentStoreImpl implements DocumentStore {
     } else {
       this.closeGroup();
       const entry: Entry = {
+        id: ++this.lastId,
         label: options.label ?? compiled.label,
         at,
         patches: ops,
@@ -192,6 +196,28 @@ export class DocumentStoreImpl implements DocumentStore {
 
   commit(): void {
     this.closeGroup();
+  }
+
+  mark(): number {
+    this.closeGroup();
+    return this.lastId;
+  }
+
+  squash(mark: number, label?: string): boolean {
+    this.closeGroup();
+    let from = this.past.length;
+    while (from > 0 && (this.past[from - 1] as Entry).id > mark) from--;
+    const steps = this.past.slice(from);
+    const [first, ...rest] = steps;
+    if (!first) return false;
+    const joined = rest.reduce((a, b) => {
+      const ops = mergeOps(a.patches, b.patches, a.inverse, b.inverse);
+      return { ...a, ...ops, at: b.at, lastTime: b.lastTime };
+    }, first);
+    delete joined.coalesceKey;
+    delete joined.priorFuture;
+    this.past.splice(from, steps.length, { ...joined, label: label ?? first.label });
+    return true;
   }
 
   /**

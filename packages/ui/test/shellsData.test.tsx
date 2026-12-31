@@ -53,6 +53,29 @@ describe('shells with data', () => {
     expect(within(slot).getByRole('heading', { name: 'Extrude 1' })).toBeInTheDocument();
   });
 
+  it('the palette lists a tool once, and a new search leaves nothing behind', async () => {
+    const user = userEvent.setup();
+    render(
+      <AppShell
+        tier="desktop"
+        layout="full"
+        density="compact"
+        {...base}
+        commands={[{ id: 'section', label: 'Section view', run: () => {} }]}
+      />,
+    );
+    await user.keyboard('{Control>}k{/Control}');
+    const search = await screen.findByRole('combobox', { name: 'Search commands' });
+    for (const word of ['section', 'plane', 'section', 'nothing like it']) {
+      await user.clear(search);
+      await user.type(search, word);
+    }
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    await user.clear(search);
+    await user.type(search, 'section');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+  });
+
   it('command bar tools are disabled until enabledTools wires them', async () => {
     const user = userEvent.setup();
     const onTool = vi.fn();
@@ -60,7 +83,7 @@ describe('shells with data', () => {
       <AppShell tier="desktop" layout="full" density="compact" {...base} onTool={onTool} />,
     );
     // Categories open flyouts; the tools inside are disabled with their own hint.
-    await user.click(screen.getByRole('button', { name: 'Extrude, Solid tools' }));
+    await user.click(screen.getByRole('button', { name: 'Solid tools' }));
     const extrude0 = within(screen.getByRole('group', { name: 'Solid tools' })).getByRole(
       'button',
       { name: /^Extrude(?!d)/ },
@@ -82,14 +105,14 @@ describe('shells with data', () => {
         onTool={onTool}
       />,
     );
-    await user.click(screen.getByRole('button', { name: 'Extrude, Solid tools' }));
+    await user.click(screen.getByRole('button', { name: 'Solid tools' }));
     const solid = within(screen.getByRole('group', { name: 'Solid tools' }));
     const extrude = solid.getByRole('button', { name: /^Extrude(?!d)/ });
     expect(extrude).not.toHaveAttribute('aria-disabled');
     expect(extrude).toHaveAttribute('aria-pressed', 'true');
     await user.click(extrude);
     expect(onTool).toHaveBeenCalledWith('extrude');
-    await user.click(screen.getByRole('button', { name: 'Fillet, Modify tools' }));
+    await user.click(screen.getByRole('button', { name: 'Modify tools' }));
     expect(
       within(screen.getByRole('group', { name: 'Modify tools' })).getByRole('button', {
         name: /Fillet/,

@@ -14,6 +14,7 @@ import type {
   EvalResult,
   Expr,
   Feature,
+  FeatureStatus,
   HighlightItem,
   Id,
   JsonPatchOp,
@@ -92,6 +93,7 @@ import {
 } from './input';
 import * as keys from './keyboard';
 import * as librarySave from './library-save';
+import { Making, shownStatuses } from './making';
 import { MeasureTool } from './measure-tool';
 import type { MotionPrefs } from './motion';
 import { type Observable, observable } from './observable';
@@ -153,6 +155,8 @@ export class Workbench {
   readonly camera = observable({ moving: false, rest: 0 });
   /** Every camera change (one per frame while moving), for HTML labels that follow geometry. */
   readonly cameraTick = observable(0);
+  /** Millimetres between two grid lines, as the viewport draws them (status bar). */
+  readonly gridStep = observable(10);
   /** Successful exports (the tutorial's last step). */
   readonly exports = observable(0);
   /** Why the last "Save as project folder" wrote nothing (shown inline in the export form). */
@@ -160,6 +164,8 @@ export class Workbench {
   /** "Take the tour" requests (welcome card, ⌘K); the app runs the tutorial on a new part. */
   readonly tourRequests = observable(0);
   readonly pushPull: PushPullTool;
+  /** The feature being made, from its tool to Done or Cancel (ADR-121). */
+  readonly making: Making;
   /** Change preview (ADR-103): feature tint, extrude volume, Before. */
   readonly changePreview: ChangePreview;
   /** Part configurations (M3.7): what is regenerated, edit scope, the table, background builds. */
@@ -189,7 +195,6 @@ export class Workbench {
   /** Auto-fit once per opened document, then leave the camera to the user. */
   fitPending = true;
   private initialBundle: Promise<StoredBundle | null> | null = null;
-  lastGood = new Map<string, MeshBuffers>();
   firstRendered = false;
   /** Revision of the last live result whose deferred mass fetch finished (ADR-084). */
   massSettledRevision = -1;
@@ -238,6 +243,7 @@ export class Workbench {
     // guards against a forgotten commit, so it is long enough that a drag or a typed value on a
     // busy main thread (software GL, long regens) never splits into several undo steps.
     this.store = createDocumentStore(freshDocument(), { coalesceWindowMs: 10_000 });
+    this.making = new Making(this);
     this.autosaver = createAutosaver({
       save: (doc) => this.saveToLibrary(doc),
       // Failures show as the lasting "Not being saved" notice (library-save.ts), not a toast.
@@ -538,6 +544,17 @@ export class Workbench {
   private lastPickKey = '';
   /** Feature statuses of the last regen of the real (not rolled-back-for-picking) document. */
   readonly treeStatuses = observable<RegenResult['features'] | undefined>(undefined);
+  /** The same as the kernel reported them, before what the app leaves out (making.ts). */
+  statuses: RegenResult['features'] = [];
+
+  /** Statuses for the tree and the inspector; without `next` the last ones are looked at again. */
+  publishStatuses(next?: RegenResult['features'], tried?: FeatureStatus): void {
+    if (next) {
+      const has = !tried || next.some((s) => s.featureId === tried.featureId);
+      this.statuses = has ? next : [...next, tried];
+    } else if (this.treeStatuses.get() === undefined) return;
+    this.treeStatuses.set([...shownStatuses(this, this.statuses)]);
+  }
 
   private onUiChange(): void {
     this.sectionTool.onUiChange();
@@ -702,6 +719,7 @@ export class Workbench {
 
   apply(command: Command, label?: string, coalesceKey?: string): boolean {
     this.ensureKernel(); // phones boot the kernel on the first edit
+    if (this.making.id !== null && !this.making.covers(command)) this.making.finish();
     // Stale reference names the engine rebound ride along with this edit (ADR-008).
     // Heals from a regen of another version (before an undo/redo/load) would rename references
     // that version had: drop them; the next regen of this version computes its own.
@@ -801,6 +819,7 @@ export class Workbench {
   undo(): void {
     const run = () => {
       this.changePreview.clear();
+      this.dismissToast(); // it told of the step that is now undone
       const before = this.doc;
       if (this.store.undo()) parts.followStep(this, before);
       else this.toast('Nothing to undo', 'info');
@@ -813,6 +832,7 @@ export class Workbench {
   redo(): void {
     const run = () => {
       this.changePreview.clear();
+      this.dismissToast();
       const before = this.doc;
       if (this.store.redo()) parts.followStep(this, before);
       else this.toast('Nothing to redo', 'info');
@@ -887,6 +907,11 @@ export class Workbench {
 
   bodyColor(): string | undefined {
     return regenView.bodyColor(this);
+  }
+
+  syncGridStep(): void {
+    const step = this.viewport?.gridStep?.();
+    if (step) this.gridStep.set(step);
   }
 
   syncViewport(): void {
@@ -1080,6 +1105,13 @@ export class Workbench {
     pointer.zoomToHit(this, hit);
   }
 
+  /** The chip of a reference in the inspector is pointed at: light that up (null: no more). */
+  pointAt(ref: EntityRef | null): void {
+    if (this.ui.get().pointedRef === ref) return;
+    this.patchUi({ pointedRef: ref });
+    this.pushHighlights();
+  }
+
   /** Hover or Tab in the "Which one?" list preselects that candidate in the view. */
   previewChooser(index: number | null): void {
     pointer.previewChooser(this, index);
@@ -1096,6 +1128,17 @@ export class Workbench {
 
   applyChoice(hit: PickHit | null, additive: boolean): Promise<void> {
     return pointer.applyChoice(this, hit, additive);
+  }
+
+  private placing: Promise<void> = Promise.resolve();
+
+  /** A click on the face that is drilled: one after the other, each needs the sketch of the last. */
+  placeHole(hole: Id, path: string, hit: PickHit): Promise<void> {
+    this.placing = this.placing
+      .then(() => import('./hole-points'))
+      .then((m) => m.placeHole(this, hole, path, hit))
+      .catch((e: unknown) => this.toast(`The hole could not be placed: ${String(e)}`, 'error'));
+    return this.placing;
   }
 
   refFor(hit: PickHit, as?: EntityRef['kind']): Promise<EntityRef | null> {
@@ -1257,10 +1300,6 @@ export class Workbench {
 
   addPrimitive(shape: 'box' | 'cylinder'): void {
     view.addPrimitive(this, shape);
-  }
-
-  addPlane(): void {
-    view.addPlane(this);
   }
 
   addBoolean(): void {

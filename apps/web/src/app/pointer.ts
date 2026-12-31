@@ -16,6 +16,7 @@ import type {
 } from '@wren-cad/contracts';
 import { FEATURE_PICKS, TOOL_NEEDS } from '../features/factories';
 import { partDiagonal } from '../model/attention';
+import { sameForField } from '../selection/curves';
 import {
   type Accepts,
   acceptsFor,
@@ -282,6 +283,9 @@ export function onPointerDown(wb: Workbench, e: PointerEvent): void {
   if (e.pointerType === 'pen') wb.lastPenAt = performance.now();
   wb.downs.press(e);
   if (wb.ui.get().sketch) {
+    // The toolbar button clicked last keeps the focus: Enter in the sketch would press it again.
+    const held = document.activeElement;
+    if (held instanceof HTMLElement && held.closest('[role="toolbar"]')) held.blur();
     wb.sketch?.onPointerDown(e);
     return;
   }
@@ -365,7 +369,8 @@ export function tapAt(
   const { best, ties } = resolvePick(wb.pickAt(x, y, pointerType, wb.pickKinds()), {
     pointerType,
   });
-  if (ties.length > 1) {
+  const field = wb.ui.get().picking?.path;
+  if (ties.length > 1 && !sameForField(field, ties, wb.regen.get()?.result)) {
     const r = wb.canvas?.getBoundingClientRect();
     const at = { x: x + (r?.left ?? 0), y: y + (r?.top ?? 0) };
     wb.patchUi({ chooser: { ...at, hits: ties, additive } });
@@ -374,8 +379,24 @@ export function tapAt(
   void wb.choose(best, additive);
 }
 
+/** The sketch whose curve or point is double-clicked in the model, when nothing else is going on. */
+function sketchAt(wb: Workbench, g: ViewportGesture): Id | null {
+  const u = wb.ui.get();
+  if (g.kind !== 'doubleTap' || u.sketch || wb.assembly || !wb.capabilities.get().editSketches)
+    return null;
+  if (u.section.picking || u.measure?.active || u.picking || u.prompt) return null;
+  const [hit] = wb.pickAt(g.x, g.y, g.pointerType, ['sketchCurve', 'sketchPoint']);
+  const f = hit ? wb.part?.features.find((x) => x.id === hit.bodyId) : undefined;
+  return f?.type === 'sketch' ? f.id : null;
+}
+
 export function onGesture(wb: Workbench, g: ViewportGesture): void {
   const u = wb.ui.get();
+  const opened = sketchAt(wb, g);
+  if (opened) {
+    wb.editFeature(opened);
+    return;
+  }
   const draw = u.sketch?.draw;
   const probe = g.kind === 'doubleTap' || g.kind === 'longPress' || g.kind === 'contextMenu';
   const best = probe
@@ -476,6 +497,8 @@ export async function applyChoice(
       else wb.toast('Pick geometry a feature made, or the feature in the tree.', 'info');
       return;
     }
+    if (f.type === 'hole' && hit.kind === 'face' && u.picking.path.startsWith('/points'))
+      return wb.placeHole(f.id, u.picking.path, hit);
     const ref = await wb.refFor(hit, accepts.as);
     if (!ref) return wb.toast('That can’t be referenced yet — try again in a moment.', 'info');
     wb.pickRef(ref);
@@ -525,6 +548,7 @@ export function pickRef(wb: Workbench, ref: EntityRef): void {
   if (next !== f)
     wb.apply({ kind: 'updateFeature', partId: part.id, featureId: f.id, feature: next });
   wb.commit();
+  if (f.type === 'thread' && wb.making.id === f.id) void wb.track(wb.making.sizeThread());
   if (!list || once) wb.advancePicking(next, root);
 }
 

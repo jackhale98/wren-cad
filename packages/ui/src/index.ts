@@ -30,6 +30,7 @@ export {
   type MenuProps,
 } from './components/floating';
 export { ChamferIcon, RevoluteIcon } from './components/icons';
+export { LastGoodChip, type LastGoodChipProps } from './components/LastGoodChip';
 export { PromptChip, type PromptChipProps } from './components/PromptChip';
 export {
   type ParamLinks,
@@ -45,6 +46,7 @@ export {
   IconButton,
   type IconButtonProps,
   Kbd,
+  keyHandled,
   Panel,
   type PanelProps,
   Separator,
@@ -478,6 +480,9 @@ export {
   dimensionKinds,
   type GlyphTone,
   geometricConstraintKinds,
+  relationNeeds,
+  type SketchRelation,
+  sketchRelations,
 } from './sketch/ConstraintGlyph';
 export {
   DimensionAnnotation,
@@ -503,13 +508,13 @@ export {
   TrimExtendPanel,
   type TrimExtendPanelProps,
 } from './sketch/EditChrome';
+export { RedundantPanel, type RedundantPanelProps } from './sketch/RedundantPanel';
 export {
   describeSketchStatus,
   SketchStatusChip,
   type SketchStatusChipProps,
 } from './sketch/SketchStatusChip';
 export {
-  type GeometricConstraintKind,
   type SketchCurveToolId,
   type SketchDrawToolId,
   SketchToolbar,

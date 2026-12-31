@@ -447,7 +447,11 @@ export function createDrawingKernelApi(deps: DrawingKernelDeps): DrawingWorkerAp
           ),
         );
       }
-      const facade = toFacadeRequest(request, entry.bounds);
+      const facade = toFacadeRequest(
+        request,
+        entry.bounds,
+        entry.names.components?.map((c) => c.path),
+      );
       if (!facade.ok) return facade;
       const started = now();
       let json: string;

@@ -44,6 +44,7 @@ export default function FeatureInspectorPane({
   density: 'compact' | 'touch';
 }) {
   const { part } = wb;
+  const { making } = useObservable(wb.ui);
   const lineage = featureLineage(doc, f.id);
   const active = wb.config.active;
   const activeId = active?.id ?? null;
@@ -62,6 +63,9 @@ export default function FeatureInspectorPane({
     el?.focus();
     wb.config.clearFocusField();
   }, [focus, f.id, wb]);
+
+  // The chip under the pointer goes with the panel, without saying that the pointer left it.
+  useEffect(() => () => wb.pointAt(null), [wb]);
 
   const optionOverrides = active
     ? configurableFields(f).filter((c) => c.kind === 'option' && Object.hasOwn(owned, c.pointer))
@@ -112,6 +116,7 @@ export default function FeatureInspectorPane({
         onRepickRef={(path) => wb.repick(f.id, path)}
         pickingPath={pickingPath}
         describeRef={(r) => describeRef(doc, r)}
+        onPointRef={(ref) => wb.pointAt(ref)}
         describeFeature={(id) =>
           part?.features.find((x) => x.id === id)?.name ?? wb.rememberedName(id) ?? id
         }
@@ -120,6 +125,7 @@ export default function FeatureInspectorPane({
         {...(tables ? { holeTables: tables } : {})}
         {...(f.type === 'sketch' ? { onEditSketch: () => wb.editFeature(f.id) } : {})}
         onDone={() => wb.selectFeature(null)}
+        {...(making === f.id ? { onCancel: () => wb.making.cancel() } : {})}
         units={{ length: doc.units.length, angle: doc.units.angle === 'deg' ? '°' : 'rad' }}
         {...(active
           ? {

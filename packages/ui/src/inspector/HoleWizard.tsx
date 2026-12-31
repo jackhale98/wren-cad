@@ -73,13 +73,16 @@ export function HoleFields({ f, c, edit }: { f: HoleFeature; c: Ctx; edit: Edit<
           label="Hole centres"
           path="/points"
           refs={f.points}
-          accepts="sketch point or vertex"
+          accepts="place or a point"
           multi
           c={c}
           onRemove={(i) => edit.commit({ ...f, points: f.points.filter((_, j) => j !== i) })}
         />
         {f.points.length === 0 ? (
-          <Note tone="info">Pick points on the face. Each point becomes one hole.</Note>
+          <Note tone="info">
+            Click on the face where each hole goes. The places are kept in a sketch, where you can
+            dimension them. Points you have drawn already can be picked too.
+          </Note>
         ) : null}
       </Section>
       <Section title="Hole">

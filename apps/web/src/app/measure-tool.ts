@@ -7,12 +7,14 @@
 
 import type { PickHit } from '@wren-cad/contracts';
 import {
+  atPicks,
   type MeasurePick,
   measureMarkers,
   measureTargetFor,
   nextPicks,
   pickIdentity,
   remapPicks,
+  withRoundness,
 } from '../model/measure';
 import type { MeasureUi } from './state';
 import type { Workbench } from './workbench';
@@ -130,8 +132,10 @@ export class MeasureTool {
     const r = await this.wb.modeling.measure(part.id, a.target, b?.target);
     if (my !== this.seq || !this.state()) return;
     if (r.ok) {
-      const results = [...(this.state()?.results ?? []), r.value];
-      this.patch({ busy: false, current: r.value, results, error: null });
+      const bodies = this.wb.regen.get()?.result.bodies ?? [];
+      const current = b ? atPicks(r.value, picks, bodies) : withRoundness(r.value, a, bodies);
+      const results = [...(this.state()?.results ?? []), current];
+      this.patch({ busy: false, current, results, error: null });
     } else {
       const hint = r.error.hint ? ` ${r.error.hint}` : '';
       this.patch({ busy: false, current: null, error: `${r.error.message}${hint}` });

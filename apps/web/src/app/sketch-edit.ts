@@ -163,6 +163,41 @@ export class SketchEditTools {
 
   // ------------------------------------------------------------------ clicks
 
+  /** What the tool in hand takes from the sketch, so nothing else is picked in its place. */
+  takes(): (id: Id) => boolean {
+    const e = this.edit;
+    const entities = this.host.feature()?.entities ?? [];
+    const kindOf = (id: Id) => entities.find((x) => x.id === id)?.kind;
+    if (e?.tool === 'sketchFillet' || e?.tool === 'sketchChamfer')
+      return (id) => kindOf(id) === 'point';
+    if (e?.tool === 'sketchMirror' && e.phase === 'axis')
+      return (id) => id === SKETCH_X_AXIS || id === SKETCH_Y_AXIS || kindOf(id) === 'line';
+    if (e?.tool === 'sketchMirror') return (id) => !isSketchReference(id);
+    return (id) => !isSketchReference(id) && kindOf(id) !== 'point';
+  }
+
+  /** The piece a trim at `at` would take off `id`; null when the tool is another one. */
+  cutAt(id: Id, at: Vec2): Vec2[] | null {
+    if (this.edit?.tool !== 'trim' || !this.module) {
+      if (this.edit?.tool === 'trim') void this.load();
+      return null;
+    }
+    const f = this.host.feature();
+    if (!f) return null;
+    const r = this.module.trimEntity(
+      { entities: [...f.entities], constraints: [...f.constraints] },
+      id,
+      at,
+    );
+    return r.ok ? (r.cut ?? null) : null;
+  }
+
+  private module: EditModule | null = null;
+  private async load(): Promise<EditModule> {
+    this.module ??= await loadEdit();
+    return this.module;
+  }
+
   /**
    * A click while an edit tool is active. `hit` is the sketch pick under the pointer (entities,
    * the origin and axes); model picks (convert, re-pick) are taken from the viewport here.
@@ -348,10 +383,10 @@ export class SketchEditTools {
   private async run(
     op: (m: EditModule, cur: SketchData & SketchDataMut) => EditResult,
   ): Promise<boolean> {
-    const m = await loadEdit();
+    const m = await this.load();
     let label = 'Edit sketch';
     let refused: string | null = null;
-    let notes: string[] = [];
+    let said: string | null = null;
     this.patch({ busy: true });
     await this.host.commitEdit(
       (cur) => {
@@ -361,7 +396,7 @@ export class SketchEditTools {
           return cur;
         }
         label = r.description;
-        notes = r.notes;
+        said = editNote(r);
         return r.sketch;
       },
       () => label,
@@ -371,7 +406,7 @@ export class SketchEditTools {
       this.toast(refused);
       return false;
     }
-    if (notes.length) this.toast(notes.join(' '));
+    if (said) this.toast(said);
     return true;
   }
 
@@ -451,6 +486,20 @@ export class SketchEditTools {
     this.toast(message);
     return null;
   }
+}
+
+/**
+ * What an edit has to say, in one line: its note, or how many constraints it could not keep and
+ * which (the first two by name; Undo brings them back).
+ */
+export function editNote(r: {
+  notes: readonly string[];
+  dropped?: readonly string[];
+}): string | null {
+  const dropped = r.dropped ?? [];
+  if (r.notes.length < 2 || dropped.length < 2) return r.notes[0] ?? null;
+  const more = dropped.length - 2;
+  return `Removed ${dropped.length} constraints: ${dropped.slice(0, 2).join(', ')}${more ? ` and ${more} more` : ''}.`;
 }
 
 type SketchDataMut = { entities: SketchEntity[]; constraints: SketchFeature['constraints'] };

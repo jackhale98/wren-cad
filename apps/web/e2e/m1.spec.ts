@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, boot, clickAt, palette, pressMod, sketchOn, tool } from './helpers';
+import { app, boot, clickAt, done, palette, pressMod, sketchOn, tool } from './helpers';
 
 /**
  * M1 modeling flow against the production build with the real regen engine (kernel worker,
@@ -139,7 +139,8 @@ test('sketch a rectangle, dimension it, extrude by width/2, edit history, reload
     'false',
   );
 
-  // 6. Rename in the tree (Enter on the row).
+  // 6. Rename in the tree (Enter on the row). Done first: until then a rename is part of making it.
+  await done(page);
   await tree.getByRole('treeitem', { name: /Extrude 1/ }).focus();
   await page.keyboard.press('Enter');
   const rename = page.getByRole('textbox', { name: 'Rename Extrude 1' });

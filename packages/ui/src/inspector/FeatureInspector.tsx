@@ -74,6 +74,8 @@ export interface FeatureInspectorProps {
   /** M3.8: re-picks the reference of one field (the existing re-pick flow). */
   onRepickRef?(path: string): void;
   describeRef?(ref: EntityRef): string;
+  /** The pointer or the keyboard is on the chip of this reference (null: no more). */
+  onPointRef?(ref: EntityRef | null): void;
   /** Display name for a feature id (mirror / pattern sources, and the cause in error messages). */
   describeFeature?(id: string): string;
   /**
@@ -88,6 +90,8 @@ export interface FeatureInspectorProps {
   onEditSketch?(): void;
   /** Closes the inspector back to selection state. */
   onDone?(): void;
+  /** Drops the feature: given while it is being made. */
+  onCancel?(): void;
   units?: { length: string; angle: string };
   /** M3.7: override markers (with Reset) on the fields the active configuration overrides. */
   configuration?: FieldConfigCtx;
@@ -641,6 +645,25 @@ function StatusBanner({
       </div>
     );
   }
+  if (status.state === 'ok' && status.warnings?.length) {
+    return (
+      <div
+        role="status"
+        data-testid="feature-warnings"
+        className="mx-4 mt-3 flex gap-2 rounded-control bg-warning-soft p-2.5 text-ui text-warning-text"
+      >
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <ul className="m-0 flex min-w-0 flex-1 list-none flex-col gap-1.5 p-0">
+          {status.warnings.map((w) => (
+            <li key={w.message}>
+              <p className="font-medium">{w.message}</p>
+              {w.hint ? <p className="mt-0.5 text-xs">{w.hint}</p> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return null;
 }
 
@@ -661,12 +684,14 @@ export function FeatureInspector({
   onAcceptRef,
   onRepickRef,
   describeRef,
+  onPointRef,
   describeFeature,
   onSelectFeature,
   onUndo,
   holeTables,
   onEditSketch,
   onDone,
+  onCancel,
   units = { length: 'mm', angle: 'deg' },
   configuration,
   density = 'compact',
@@ -681,6 +706,7 @@ export function FeatureInspector({
     pickingPath,
     unresolved: status?.unresolved ?? [],
     describeRef,
+    onPointRef,
     describeFeature,
     holeTables,
     onPick,
@@ -767,7 +793,8 @@ export function FeatureInspector({
 
   return (
     <div className={cn('flex min-h-0 flex-col', className)} data-testid="feature-inspector">
-      <header className="flex items-center gap-2.5 px-4 pt-3.5 pb-1">
+      {/* Done and Cancel stay in reach in a panel that scrolls. */}
+      <header className="sticky top-0 z-10 flex items-center gap-2.5 bg-surface px-4 pt-3.5 pb-1">
         <span className="flex size-8 items-center justify-center rounded-control bg-accent-soft text-accent-text">
           <meta.Icon className="size-[18px]" strokeWidth={1.6} aria-hidden />
         </span>
@@ -778,6 +805,16 @@ export function FeatureInspector({
             {feature.suppressed ? ' · Suppressed' : ''}
           </p>
         </div>
+        {onCancel ? (
+          <Button
+            variant="secondary"
+            size={density === 'touch' ? 'touch' : 'md'}
+            onClick={onCancel}
+            data-testid="feature-cancel"
+          >
+            Cancel
+          </Button>
+        ) : null}
         {onDone ? (
           <Button variant="primary" size={density === 'touch' ? 'touch' : 'md'} onClick={onDone}>
             Done

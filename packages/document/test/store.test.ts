@@ -239,6 +239,37 @@ describe('coalescing', () => {
     expect((part(store).features[0] as Feature & { dx: string }).dx).toBe('41mm');
   });
 
+  it('squash() joins the steps since a mark into one undo step, and only those', () => {
+    const { store } = setup();
+    must(store.apply({ kind: 'renamePart', partId: pid, name: 'before' }));
+    const start = store.getDoc();
+    const mark = store.mark();
+    expect(store.squash(mark)).toBe(false); // nothing since
+    must(add(store, box(10)));
+    must(edit(store, 41));
+    store.commit();
+    must(edit(store, 42, 'other'));
+    const end = store.getDoc();
+    expect(store.history().past).toHaveLength(4);
+    expect(store.squash(mark, 'Box')).toBe(true);
+    expect(store.getDoc()).toBe(end); // the document itself does not change
+    expect(store.history().past.map((e) => e.label)).toEqual(['Rename P', 'Box']);
+    store.undo();
+    expect(store.getDoc().parts).toEqual(start.parts);
+    store.redo();
+    expect(store.getDoc().parts).toEqual(end.parts);
+    // A step taken back and made again counts by when it was made, not by how many there were.
+    store.undo();
+    const again = store.mark();
+    must(add(store, box(10)));
+    must(edit(store, 43));
+    expect(store.squash(again)).toBe(true);
+    expect(store.history().past).toHaveLength(2);
+    // An edit after it starts a step of its own, also with a key used before.
+    must(edit(store, 44));
+    expect(store.history().past).toHaveLength(3);
+  });
+
   it('a different key, an uncoalesced edit, or the idle window starts a new entry', () => {
     const { store, advance } = setup({ coalesceWindowMs: 500 });
     must(add(store, box(10)));

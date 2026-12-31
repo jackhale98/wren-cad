@@ -1,7 +1,17 @@
 import type { SectionPlane } from '@wren-cad/contracts';
 import {
+  fract,
+  materialColor,
+  mix,
+  screenCoordinate,
+  screenDPR,
+  smoothstep,
+  uniform,
+} from 'three/tsl';
+import {
   AlwaysStencilFunc,
   BackSide,
+  Color,
   DecrementWrapStencilOp,
   DoubleSide,
   FrontSide,
@@ -17,6 +27,7 @@ import {
   Vector3,
 } from 'three/webgpu';
 import { drawnIn, drawnOpacity, effectiveBodyColor } from './bodies';
+import { cutChanged } from './cutView';
 import type { Drawn } from './internal';
 import { requestRender } from './renderLoop';
 import { sectionEq, threePlane } from './section';
@@ -45,6 +56,7 @@ export function setSection(vp: ViewportImpl, section: SectionPlane | null): void
     }
     placeCaps(vp);
   }
+  cutChanged(vp);
   vp.touchStats.sectionActive = vp.section !== null;
   vp.viewVersion++;
   requestRender(vp);
@@ -59,6 +71,37 @@ function sameSolid(object: Mesh, material: MeshBasicNodeMaterial): Mesh {
   const mesh = new InstancedMesh(object.geometry, material, object.count);
   mesh.instanceMatrix = object.instanceMatrix;
   return mesh;
+}
+
+/**
+ * Caps are drawn one after the other (each counts in the stencil), after the bodies and their edges
+ * (2 and 3) and before every overlay (5 and up): those write no depth, so a later cap would paint
+ * over what lies in front of it.
+ */
+const CAP_ORDER = 3.5;
+const CAP_STEP = 1e-6;
+
+/** The hatch of a cut face, in CSS px across the screen: how far apart its lines are, and how wide. */
+const HATCH_PX = [9, 9, 13] as const;
+const HATCH_LINE_PX = 1.2;
+
+/**
+ * Slanted lines over the body's own colour, as a cut is drawn on paper. Neighbours get another slant
+ * or spacing, so a shaft and the hub around it stay apart. The lines keep to the screen: they are
+ * as dense near as far, and need nothing when the view zooms.
+ */
+function hatch(material: MeshBasicNodeMaterial, nth: number): Color {
+  const ink = new Color();
+  const slant = nth % 2 === 0 ? 1 : -1;
+  const apart = HATCH_PX[nth % HATCH_PX.length] as number;
+  const p = screenCoordinate.xy.div(screenDPR);
+  const from = fract(p.x.add(p.y.mul(slant)).div(apart))
+    .sub(0.5)
+    .abs()
+    .mul(apart);
+  const line = smoothstep(HATCH_LINE_PX + 0.6, HATCH_LINE_PX - 0.6, from);
+  material.colorNode = mix(materialColor, uniform(ink), line);
+  return ink;
 }
 
 export function ensureCap(vp: ViewportImpl, e: Drawn): void {
@@ -86,21 +129,23 @@ export function ensureCap(vp: ViewportImpl, e: Drawn): void {
   quadMat.stencilFail = ReplaceStencilOp;
   quadMat.stencilZFail = ReplaceStencilOp;
   quadMat.stencilZPass = ReplaceStencilOp;
-  const base = 1000 + 3 * vp.capCounter++;
+  const nth = vp.capCounter++;
+  const ink = hatch(quadMat, nth);
+  const base = CAP_ORDER + 3 * CAP_STEP * nth;
   const back = sameSolid(e.object, backMat);
   const front = sameSolid(e.object, frontMat);
   const quad = new Mesh(new PlaneGeometry(1, 1), quadMat);
   for (const [m, order] of [
     [back, base],
-    [front, base + 1],
-    [quad, base + 2],
+    [front, base + CAP_STEP],
+    [quad, base + 2 * CAP_STEP],
   ] as const) {
     m.frustumCulled = false;
     m.renderOrder = order;
   }
   e.group.add(back, front); // inside the clipping group: only the kept half is counted
   vp.scene.add(quad); // outside it: the cap lies exactly on the plane
-  e.cap = { back, front, quad, backMat, frontMat, quadMat };
+  e.cap = { back, front, quad, backMat, frontMat, quadMat, ink };
 }
 
 export function applyCapState(vp: ViewportImpl, e: Drawn): void {
@@ -110,7 +155,13 @@ export function applyCapState(vp: ViewportImpl, e: Drawn): void {
   cap.back.visible = on;
   cap.front.visible = on;
   cap.quad.visible = on;
-  if (on) cap.quadMat.color.set(mixHex(effectiveBodyColor(vp, e), '#000000', 0.2));
+  if (!on) return;
+  const body = effectiveBodyColor(vp, e);
+  cap.quadMat.color.set(mixHex(body, '#000000', 0.2));
+  // Darker lines on a light part, lighter ones on a dark one.
+  const { r, g, b } = new Color(body);
+  const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.08;
+  cap.ink.set(dark ? mixHex(body, '#ffffff', 0.35) : mixHex(body, '#000000', 0.5));
 }
 
 export function placeCaps(vp: ViewportImpl): void {

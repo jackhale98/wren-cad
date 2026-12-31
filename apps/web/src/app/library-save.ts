@@ -261,6 +261,7 @@ export function adoptStored(
   wb.extra = new Map([...orphans, ...next.extra]);
   const ops = patchTo(wb.doc, next.doc, true);
   if (ops.length) {
+    wb.making.finish(); // a change from elsewhere is no part of the feature being made here
     wb.applyingRemote = true;
     try {
       const r = wb.store.apply({ kind: 'patch', ops }, { label });

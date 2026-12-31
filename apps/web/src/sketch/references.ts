@@ -15,6 +15,7 @@ import {
 } from '@wren-cad/sketch';
 import { type PlaneFrame, toWorld } from '../model/frames';
 import type { SketchData } from './draw';
+import { isModelEdge } from './model-edges';
 
 export { isSketchReference, SKETCH_ORIGIN, SKETCH_X_AXIS, SKETCH_Y_AXIS };
 
@@ -44,16 +45,18 @@ export function isReferenceOverlayId(id: Id): boolean {
 }
 
 /**
- * Picking priority (ADR-017): the user's own geometry always wins over reference geometry at the
- * same spot. Points before curves (as before), then the origin, then the axes; nearest first
- * within a tier.
+ * Picking priority (ADR-017, ADR-122): points before curves, and the user's own geometry before
+ * reference geometry of the same sort at the same spot: own points, the origin, own curves, the
+ * axes; nearest first within a tier. The origin comes before a curve because most sketches run a
+ * line through it, and it could then not be picked at all; the curve is picked anywhere else.
  */
 export function rankSketchHits(hits: readonly PickHit[]): PickHit | null {
   const tier = (h: PickHit): number => {
     const id = pickedEntity(h.entity ?? '');
-    if (id === SKETCH_ORIGIN) return 2;
-    if (isSketchReference(id)) return 3;
-    return h.kind === 'sketchPoint' ? 0 : 1;
+    if (id === SKETCH_ORIGIN) return 1;
+    if (isSketchReference(id)) return 5;
+    if (isModelEdge(id)) return h.kind === 'sketchPoint' ? 2 : 4;
+    return h.kind === 'sketchPoint' ? 0 : 3;
   };
   let best: PickHit | null = null;
   let bestTier = Number.POSITIVE_INFINITY;

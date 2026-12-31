@@ -5,6 +5,7 @@ import { bodyBoundsList, sceneIsEmpty } from './bodies';
 import { compareBounds } from './compare';
 import { rayAt, syncCameraMatrices } from './picking';
 import { lookAtPlanePose, type PlaneFrame, planeScreenAxes, rayToPlane } from './plane';
+import { getCameraState } from './probes';
 import { fitDistanceFor, fitInsetFrameFor, inFrontOfEye, insetPanFor } from './projection';
 import { requestRender } from './renderLoop';
 import type { FitOptions } from './types';
@@ -28,6 +29,23 @@ export function fitAll(vp: ViewportImpl, animate = true, options: FitOptions = {
     if (ob) bounds = unionBounds([...bodyBoundsList(vp), ob]) ?? undefined;
   }
   fitTo(vp, currentDirection(vp), animate, true, bounds);
+}
+
+/**
+ * The first body arrived: frame it, unless the camera has been anywhere since the viewport opened.
+ * Someone who has turned to a sketch plane or zoomed in wants to see the preview from there, and
+ * the last body leaving and coming back (an undo, a rebuild) is no reason to move at all.
+ */
+export function fitFirst(vp: ViewportImpl): void {
+  const home = vp.homePose;
+  vp.homePose = null;
+  if (!home) return;
+  const { position, target } = getCameraState(vp);
+  const moved = Math.hypot(
+    ...position.map((v, i) => v - (home.position[i] as number)),
+    ...target.map((v, i) => v - (home.target[i] as number)),
+  );
+  if (moved <= home.distance * 1e-4) fitAll(vp, false);
 }
 
 export function setView(vp: ViewportImpl, view: StandardView, animate = true): void {

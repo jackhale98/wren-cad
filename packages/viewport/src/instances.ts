@@ -33,6 +33,7 @@ import {
   scheduleEnvironment,
   updateSceneBounds,
 } from './bodies';
+import { fitFirst } from './camera';
 import { edgesToSegments, meshBuffersToGeometry } from './geometry';
 import { NO_FACE } from './ids';
 import { type CapSet, DEFAULT_BODY_COLOR_KEY, DEFAULT_DISPLAY, type IdSlot } from './internal';
@@ -336,7 +337,7 @@ export class InstanceLayer {
     vp.viewVersion++;
     if (wasEmpty && !this.isEmpty) {
       queueMicrotask(() => scheduleEnvironment(vp));
-      vp.fitAll(false);
+      fitFirst(vp);
     }
     rebuildHighlights(vp);
     requestRender(vp);

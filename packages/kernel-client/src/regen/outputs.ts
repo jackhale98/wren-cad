@@ -90,7 +90,7 @@ export async function sketchResult(
       pts.push({ entity: e.id, at: toWorld(s.frame, e.x, e.y), construction: e.construction });
       continue;
     }
-    const samples = sampleEntity(e, points, chord);
+    const samples = sampleEntity(e, points, chord, 96);
     const arr = new Float32Array(samples.length * 3);
     samples.forEach((uv, i) => {
       arr.set(toWorld(s.frame, uv[0], uv[1]), 3 * i);
@@ -171,7 +171,7 @@ function crossY(f: Frame): Vec3 {
 }
 
 /** The first name per index of `kind` (aliases come later in a naming map), "" when unnamed. */
-function namesByIndex(naming: NamingMap, kind: 'face' | 'edge', count: number): string[] {
+export function namesByIndex(naming: NamingMap, kind: 'face' | 'edge', count: number): string[] {
   const out: string[] = Array(count).fill('');
   for (let i = naming.length - 1; i >= 0; i--) {
     const n = naming[i] as NamingMap[number];

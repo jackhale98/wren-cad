@@ -101,7 +101,9 @@ export default function ParamAssist(p: ParamAssistProps) {
   }, [matches, openAll, canMake, text]);
   const listOpen =
     !making && (openAll || autoOpen) && entries.length > 0 && (!p.keypadOn || openAll);
-  const activeIdx = Math.min(active, entries.length - 1);
+  // The one name that finishes what was typed is taken by Enter: as typed it means nothing yet.
+  const sole = !openAll && !p.valid && entries.length === 1;
+  const activeIdx = sole ? 0 : Math.min(active, entries.length - 1);
   const activeEntry = entries[activeIdx];
   const fxOpen = listOpen && openAll;
   const linked = refs.length > 0 ? refs.join(', ') : null;
@@ -190,8 +192,8 @@ export default function ParamAssist(p: ParamAssistProps) {
     return () => document.removeEventListener('pointerdown', down, true);
   }, [making, fxOpen, box]);
 
-  const state = useRef({ listOpen, entries, activeIdx, activeEntry, typed, openAll, canMake });
-  state.current = { listOpen, entries, activeIdx, activeEntry, typed, openAll, canMake };
+  const state = useRef({ listOpen, entries, activeIdx, activeEntry, sole });
+  state.current = { listOpen, entries, activeIdx, activeEntry, sole };
   const fns = useRef({ pick, openList });
   fns.current = { pick, openList };
   const { api } = p;
@@ -222,9 +224,11 @@ export default function ParamAssist(p: ParamAssistProps) {
             setDismissed(true);
             return true;
           }
-          // Only an entry the user moved onto is accepted; otherwise Enter commits the field as
+          // Only an entry the user moved onto is accepted (or, by Enter, the only one there is for
+          // a text that means nothing as typed); otherwise Enter commits the field as
           // typed and Tab leaves it.
-          if ((e.key === 'Enter' || e.key === 'Tab') && s.activeEntry && !e.shiftKey) {
+          const takes = e.key === 'Enter' || (e.key === 'Tab' && !s.sole);
+          if (takes && s.activeEntry && !e.shiftKey) {
             e.preventDefault();
             e.stopPropagation();
             fns.current.pick(s.activeEntry);

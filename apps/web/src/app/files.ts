@@ -9,6 +9,7 @@ import { ensureDrawingSupport } from '../doc/drawing-support';
 import type { OpenedFile, ProjectBundle } from '../doc/library';
 import { folderFiles, saveProjectFolder } from '../doc/project-folder';
 import { pruneAttachments as pruneAttachmentFiles, savedExtra } from '../model/attachments';
+import { describeSpot } from '../model/explain';
 import { IMPORT_EXTENSIONS, importFeature, importFormat } from '../model/import';
 import type { Attachment } from '../model/modeling';
 import { setLink } from '../sync/store';
@@ -430,15 +431,20 @@ export async function exportDoc(wb: Workbench, request: ExportRequest): Promise<
       const { exportMeshes } = await import('./config-export');
       const m = await exportMeshes(modeling, part.id, request, wb.bodyColor());
       if (!m.ok) return wb.toast(m.error.message, 'error');
-      await lib.saveFile(m.value, `${base}.${request.target}`, lib.MIME[request.target]);
+      const file = `${base}.${request.target}`;
+      const saved = await lib.saveFile(m.value, file, lib.MIME[request.target]);
       wb.exports.set((n) => n + 1);
+      if (saved === 'saved') wb.toast(`Saved ${file}.`, 'info');
       return;
     }
     const r = await modeling.exportPart(part.id, request.target, request.options);
     if (!r.ok) return wb.toast(r.error.message, 'error');
     const ext = request.target === 'step' ? 'step' : request.target;
-    await lib.saveFile(r.bytes, `${base}.${ext}`, lib.MIME[request.target]);
+    const file = `${base}.${ext}`;
+    const saved = await lib.saveFile(r.bytes, file, lib.MIME[request.target]);
     wb.exports.set((n) => n + 1);
+    // Where a download goes to is the browser's to know; that it worked is not left to be guessed.
+    if (saved === 'saved' && !r.pmi) wb.toast(`Saved ${file}.`, 'info');
     // M5a: the PMI summary (exported n, each one left out with its reason), non-modal.
     if (r.pmi) {
       const pmi = await import('./pmi');
@@ -449,6 +455,7 @@ export async function exportDoc(wb: Workbench, request: ExportRequest): Promise<
           r.pmi.notes ?? [],
           pmi.resolutionValues(view?.result),
           request.options.pmi?.presentation !== false,
+          (ref) => describeSpot(wb.doc, ref),
         ),
       });
     }

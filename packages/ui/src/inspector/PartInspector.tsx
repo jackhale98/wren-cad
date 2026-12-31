@@ -6,7 +6,7 @@ import { Button, cn } from '../components/primitives';
 import { ConfigStatusLabel } from '../config/ConfigStatusLabel';
 import { OverrideMarker, ScopeChip, useOneShotScope } from '../config/markers';
 import type { ConfigStatus, EditScope } from '../config/model';
-import { type FormatValue, fmtNumber, prettyUnits } from '../format';
+import { type FormatValue, fmtNumber, fmtPoint, prettyUnits } from '../format';
 import type { MaterialLibraryItem } from './materials';
 
 const MaterialPicker = lazy(() => import('./MaterialPicker'));
@@ -136,11 +136,7 @@ export function MassReadout({
       ? ([['Surface area', format.area(mass.area), 'area']] as Array<[string, string, string]>)
       : []),
     ['Mass', mass.mass !== undefined ? format.mass(mass.mass) : '—', 'mass'],
-    [
-      'Centre of mass',
-      `${mass.centroid.map((v) => fmtNumber(Number(v.toFixed(3)))).join(', ')} mm`,
-      'com',
-    ],
+    ['Centre of mass', fmtPoint(mass.centroid).join('\n'), 'com'],
   ];
   return (
     <div>
@@ -151,7 +147,7 @@ export function MassReadout({
         {rows.map(([k, v, id]) => (
           <div key={k} className="contents">
             <dt className="text-fg-muted">{k}</dt>
-            <dd data-prop={id} className="truncate text-right font-medium text-fg">
+            <dd data-prop={id} className="truncate whitespace-pre text-right font-medium text-fg">
               {v}
             </dd>
           </div>

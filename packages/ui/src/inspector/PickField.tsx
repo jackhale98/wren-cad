@@ -10,6 +10,20 @@ export function withArticle(noun: string): string {
 export const defaultDescribeRef = (r: EntityRef): string =>
   `${r.kind[0]?.toUpperCase()}${r.kind.slice(1)} ${r.name}`;
 
+/**
+ * A name for each of several picks. Those that would read the same ("Edge of Extrude 1" four times)
+ * are numbered in the order they were picked: "Edge 1 of Extrude 1", "Edge 2 of Extrude 1".
+ */
+export function distinctNames(names: readonly string[]): string[] {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    if (names.indexOf(name) === names.lastIndexOf(name)) return name;
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    return name.replace(/^\S+/, (first) => `${first} ${n}`);
+  });
+}
+
 export type PickSize = 'md' | 'touch';
 
 /** The chip of one picked thing, the buttons inside it, and "Add": 44 px high for a finger. */
@@ -46,6 +60,8 @@ export interface PickFieldProps {
   /** `path` is `/edges` to add, or `/edges/2` to replace that entry. */
   onPick?(path: string): void;
   onRemove?(index: number): void;
+  /** The pointer or the keyboard is on this pick's chip: light it up in the view (null: no more). */
+  onPoint?(ref: EntityRef | null): void;
   label: string;
   /** `touch`: 44 px targets (ADR-012 item 6). */
   size?: PickSize;
@@ -65,10 +81,12 @@ export function PickField({
   describeRef = defaultDescribeRef,
   onPick,
   onRemove,
+  onPoint,
   label,
   size = 'md',
 }: PickFieldProps) {
   const showAdd = multi || refs.length === 0;
+  const names = distinctNames(refs.map(describeRef));
   return (
     <ul
       aria-label={label}
@@ -79,9 +97,16 @@ export function PickField({
         const bad = unresolved?.find(
           (u) => u.path === `${path}/${i}` || (!multi && u.path === path),
         );
-        const text = describeRef(r);
+        const text = names[i] ?? describeRef(r);
         return (
-          <li key={`${r.kind}:${r.name}`} className="list-none">
+          <li
+            key={`${r.kind}:${r.name}`}
+            className="list-none"
+            onMouseEnter={() => onPoint?.(r)}
+            onMouseLeave={() => onPoint?.(null)}
+            onFocus={() => onPoint?.(r)}
+            onBlur={() => onPoint?.(null)}
+          >
             <span
               data-state={bad ? 'needs-attention' : 'ok'}
               className={cn(
@@ -127,7 +152,10 @@ export function PickField({
               {onRemove ? (
                 <button
                   type="button"
-                  onClick={() => onRemove(i)}
+                  onClick={() => {
+                    onPoint?.(null); // the chip goes, so it never sees the pointer leave
+                    onRemove(i);
+                  }}
                   aria-label={`Remove ${text}`}
                   className={pickChipRemove(size)}
                 >

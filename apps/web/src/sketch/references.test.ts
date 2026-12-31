@@ -1,7 +1,6 @@
 import type { PickHit, SketchEntity, Vec2 } from '@wren-cad/contracts';
 import { rectangleCornerTool } from '@wren-cad/sketch';
 import { describe, expect, it } from 'vitest';
-import { applicableConstraints, constraintFrom } from '../app/sketch-session';
 import { dimensionAt, dimensionFor, labelAnchor, makeDimension, measure } from './dimension';
 import { click, type DrawState, move, type SketchData, startDraw } from './draw';
 import {
@@ -73,7 +72,7 @@ describe('dimensions to the origin and axes', () => {
     expect(ang).toEqual({ kind: 'angle', a: X, b: 's' });
     expect(ang && measure(circle, ang)).toBeCloseTo(Math.PI / 4);
     const angY = dimensionFor(circle, [Y, 's']);
-    expect(angY && measure(circle, angY)).toBeCloseTo((7 * Math.PI) / 4);
+    expect(angY && measure(circle, angY)).toBeCloseTo(Math.PI / 4);
   });
 
   it('axis or origin ↔ circle/arc: to the centre', () => {
@@ -133,13 +132,11 @@ describe('picking priority', () => {
     ).toBe(O);
   });
 
-  it('the user’s curves beat the origin and the axes at the same spot', () => {
+  it('the user’s curves beat the axes; the origin can be picked under a line', () => {
     expect(rankSketchHits([hit(X, 'sketchCurve', 0), hit('l1', 'sketchCurve', 3)])?.entity).toBe(
       'l1',
     );
-    expect(rankSketchHits([hit(O, 'sketchPoint', 0), hit('l1', 'sketchCurve', 4)])?.entity).toBe(
-      'l1',
-    );
+    expect(rankSketchHits([hit(O, 'sketchPoint', 2), hit('l1', 'sketchCurve', 0)])?.entity).toBe(O);
     // Among the user's geometry: points first, then the nearest.
     expect(
       rankSketchHits([
@@ -262,44 +259,5 @@ describe('drawing snaps to the origin and axes', () => {
     };
     const s = move(startDraw('line'), own, [0.2, 0.2], 1);
     expect(s.hover?.pointId).toBe('p');
-  });
-});
-
-describe('constraint tools with the origin and axes', () => {
-  const ents = rect.entities;
-
-  it('offers relations to the user’s geometry only', () => {
-    expect(applicableConstraints(ents, ['e1', O])).toEqual([
-      'coincident',
-      'horizontalPoints',
-      'verticalPoints',
-    ]);
-    expect(applicableConstraints(ents, ['e5', X])).toEqual(['parallel', 'perpendicular']);
-    expect(applicableConstraints(ents, ['e1', Y])).toEqual(['pointOn']);
-    expect(applicableConstraints(ents, [O, 'e5'])).toEqual(['midpoint', 'pointOn']);
-    expect(applicableConstraints(ents, ['e1', 'e3', Y])).toEqual(['symmetric']);
-    expect(applicableConstraints(ents, [X])).toEqual([]);
-    expect(applicableConstraints(ents, [X, Y])).toEqual([]);
-    expect(applicableConstraints(ents, [O, X])).toEqual([]);
-  });
-
-  it('builds them with the reserved ids', () => {
-    expect(constraintFrom('coincident', ents, ['e1', O])).toMatchObject({
-      kind: 'coincident',
-      a: 'e1',
-      b: O,
-    });
-    expect(constraintFrom('pointOn', ents, [X, 'e2'])).toMatchObject({
-      kind: 'pointOn',
-      point: 'e2',
-      on: X,
-    });
-    expect(constraintFrom('symmetric', ents, ['e1', 'e2', Y])).toMatchObject({
-      kind: 'symmetric',
-      a: 'e1',
-      b: 'e2',
-      about: Y,
-    });
-    expect(constraintFrom('parallel', ents, ['e7', X])).toMatchObject({ a: 'e7', b: X });
   });
 });

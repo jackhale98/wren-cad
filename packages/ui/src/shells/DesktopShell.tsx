@@ -88,6 +88,7 @@ export function DesktopShell(props: DesktopShellProps) {
   const {
     documentName,
     kernelStatus,
+    gridStep,
     viewport,
     diagnostics,
     kernelMemory,
@@ -451,7 +452,7 @@ export function DesktopShell(props: DesktopShellProps) {
                       right: `calc(var(--cover-right, 0px) + ${touch ? '8.25rem' : '7.25rem'})`,
                     }}
                   >
-                    <UnitsChip />
+                    <UnitsChip {...(gridStep ? { grid: gridStep } : {})} />
                     <StatusChip status={kernelStatus} className="pointer-events-auto min-w-0" />
                   </div>
                   <ViewportOverlays props={props} />

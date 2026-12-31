@@ -143,6 +143,8 @@ export interface PreviewSolids {
  */
 export interface PreviewWalk {
   featureId: Id;
+  /** A trial: what the feature changed and made, for features that have no tool solid. */
+  made?: { before: BodyState[]; set: BodyState[] };
   source?: {
     spec: PreviewSpec;
     /** The feature's cache key (its own inputs and the content keys of the bodies it acts on). */
@@ -257,6 +259,19 @@ export class ModelState {
   merged = new Map<string, string[]>();
   version = 0;
 
+  /** The same state to go on from without changing this one (a trial feature, ADR-121). */
+  fork(): ModelState {
+    const s = new ModelState();
+    s.bodies = new Map(this.bodies);
+    s.sketches = new Map(this.sketches);
+    s.planes = new Map(this.planes);
+    s.datums = new Map(this.datums);
+    s.tools = new Map(this.tools);
+    s.merged = new Map([...this.merged].map(([k, v]) => [k, [...v]]));
+    s.version = this.version;
+    return s;
+  }
+
   apply(r: Extract<EntryResult, { ok: true }>): void {
     for (const id of r.remove) this.bodies.delete(id);
     for (const b of r.set) {
@@ -362,7 +377,10 @@ export interface WalkContext {
   pc: PartCache;
   state: ModelState;
   failed: Set<Id>;
-  /** Tainted body → the feature that failed on it first (what later features wait on). */
+  /**
+   * Tainted body → the feature that failed on it first: the body lacks what that feature would have
+   * made of it (or was never made). Later features still run on it (ADR-120).
+   */
   tainted: Map<string, Id>;
   used: Set<string>;
   hits: number;
@@ -373,11 +391,20 @@ export interface WalkContext {
   importIds: Set<Id>;
   /** Imports used by this regen (sha256). */
   usedImports: Set<string>;
+  /** Face name → the thread feature already on it. */
+  threads: Map<string, string>;
   /**
    * The feature being planned: id, the refs rebound so far, those resolved through a merge and
-   * those whose entity grew (M3.8).
+   * those whose entity grew (M3.8). `waits`: a ref only matched under another name on a body that
+   * lacks this failed feature, so the feature has to wait for it.
    */
-  current: { featureId: Id; rebound: ReboundRef[]; merged: MergedRef[]; grown: GrownRef[] };
+  current: {
+    featureId: Id;
+    rebound: ReboundRef[];
+    merged: MergedRef[];
+    grown: GrownRef[];
+    waits?: Id;
+  };
   /** This regen's walk (cause.ts) and the walk entry of the feature being run. */
   walk: Walk;
   rec: WalkEntry | null;

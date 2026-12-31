@@ -14,7 +14,14 @@ export type { Measurement };
 export type Vec3 = readonly [number, number, number];
 
 /** The quantity a reading leads with (`readMeasurement`). */
-export type MeasurementKind = 'distance' | 'angle' | 'length' | 'area' | 'radius' | 'position';
+export type MeasurementKind =
+  | 'distance'
+  | 'angle'
+  | 'length'
+  | 'area'
+  | 'radius'
+  | 'diameter'
+  | 'position';
 
 /** A picked thing the measurement is computed from (shown in the panel's "Picked" list). */
 export interface MeasureTargetItem {
@@ -34,15 +41,19 @@ const KIND_LABEL: Record<MeasurementKind, string> = {
   length: 'Length',
   area: 'Area',
   radius: 'Radius',
+  diameter: 'Diameter',
   position: 'Position',
 };
 
-/** The leading quantity: distance, then length, area, radius, angle, position. */
+/**
+ * The leading quantity: distance, then the size of something round (a bore by its diameter, a
+ * rounded corner by its radius), then length, area, angle, position.
+ */
 export function measurementKind(m: Measurement): MeasurementKind | null {
   if (m.distance) return 'distance';
+  if (m.radius !== undefined) return m.whole ? 'diameter' : 'radius';
   if (m.length !== undefined) return 'length';
   if (m.area !== undefined) return 'area';
-  if (m.radius !== undefined) return 'radius';
   if (m.angle !== undefined) return 'angle';
   if (m.position) return 'position';
   return null;
@@ -68,6 +79,8 @@ export interface MeasurementReading {
   label: string;
   /** Number text with a true minus sign and fixed decimals so columns line up. */
   value: string;
+  /** In front of the number: Ø or R. */
+  mark?: string;
   unit: string;
   /** Extra axis readouts (ΔX/ΔY/ΔZ, or X/Y/Z for a position). */
   parts?: ReadonlyArray<{ axis: string; value: string }>;
@@ -99,7 +112,7 @@ export function readMeasurement(
     extra.push({ label: 'Area', value: area(m.area), unit: `${units}²` });
   if (kind !== 'radius' && m.radius !== undefined)
     extra.push({ label: 'Radius', value: len(m.radius), unit: units });
-  if (m.radius !== undefined)
+  if (kind !== 'diameter' && m.radius !== undefined)
     extra.push({ label: 'Diameter', value: len(2 * m.radius), unit: units });
 
   const label = KIND_LABEL[kind];
@@ -124,7 +137,9 @@ export function readMeasurement(
     case 'length':
       return base(len(m.length as number), units);
     case 'radius':
-      return base(len(m.radius as number), units);
+      return { ...base(len(m.radius as number), units), mark: 'R' };
+    case 'diameter':
+      return { ...base(len(2 * (m.radius as number)), units), mark: 'Ø' };
     case 'angle':
       return base(deg(m.angle as number), '°');
     case 'area':

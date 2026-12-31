@@ -23,7 +23,7 @@ function Header({
   touch: boolean;
 }) {
   return (
-    <header className="flex items-center gap-2.5 px-4 pt-3.5 pb-2">
+    <header className="sticky top-0 z-10 flex items-center gap-2.5 bg-surface px-4 pt-3.5 pb-2">
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-sm leading-5 font-semibold">{title}</h2>
         <p className="text-2xs text-fg-muted">{hint}</p>

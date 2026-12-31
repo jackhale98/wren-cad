@@ -31,6 +31,7 @@ export function buildSketch(vp: ViewportImpl, overlay: SketchOverlay): SketchEnt
   const { sketch } = overlay;
   const onTop = overlay.active === true;
   const conflicting = new Set(overlay.conflicting ?? []);
+  const faint = new Set(overlay.faint ?? []);
   const group = new Group();
   const dots: Dot[] = [];
   const curves: SketchEntry['curves'] = [];
@@ -52,12 +53,20 @@ export function buildSketch(vp: ViewportImpl, overlay: SketchOverlay): SketchEnt
   const dash = Math.max(diag / 60, 1e-3);
 
   // Bucket curve segments by (colour, dashed) -> one fat-line object each.
-  const buckets = new Map<string, { color: string; dashed: boolean; segs: number[] }>();
+  const buckets = new Map<
+    string,
+    { color: string; dashed: boolean; wrong: boolean; faint: boolean; segs: number[] }
+  >();
   for (const c of sketch.curves) {
     const count = Math.floor(c.points.length / 3);
     const isPoint = count === 1;
     curves.push({ entity: c.entity, points: c.points, isPoint });
-    const color = entityColor(ui, overlay.dof?.[c.entity], conflicting.has(c.entity));
+    const wrong = conflicting.has(c.entity);
+    const ghost = faint.has(c.entity);
+    if (ghost && isPoint) continue;
+    const color = ghost
+      ? mixHex(ui.fg, vp.palette.background, 0.45)
+      : entityColor(ui, overlay.dof?.[c.entity], wrong);
     if (isPoint) {
       const dot = makeDot(8, color, vp.palette.background, 31, [
         c.points[0] as number,
@@ -69,8 +78,9 @@ export function buildSketch(vp: ViewportImpl, overlay: SketchOverlay): SketchEnt
       continue;
     }
     if (count < 2) continue;
-    const key = `${color}|${c.construction ? 'd' : 's'}`;
-    const b = buckets.get(key) ?? { color, dashed: c.construction, segs: [] as number[] };
+    const dashed = c.construction && !ghost;
+    const key = `${color}|${dashed ? 'd' : 's'}`;
+    const b = buckets.get(key) ?? { color, dashed, wrong, faint: ghost, segs: [] as number[] };
     buckets.set(key, b);
     for (let i = 0; i < count - 1; i++) {
       for (let k = 0; k < 6; k++) b.segs.push(c.points[3 * i + k] as number);
@@ -79,11 +89,12 @@ export function buildSketch(vp: ViewportImpl, overlay: SketchOverlay): SketchEnt
   for (const b of buckets.values()) {
     const lines = makeLines(Float32Array.from(b.segs), {
       color: b.color,
-      width: b.dashed ? 1.8 : 2.4,
+      width: b.faint ? 1.2 : b.dashed ? 1.8 : 2.4,
       dashed: b.dashed,
       dash,
       onTop,
-      renderOrder: onTop ? 30 : 6,
+      // Red goes over the rest: the piece a trim would cut lies on the curve it is cut from.
+      renderOrder: (onTop ? 30 : 6) + (b.wrong ? 0.5 : b.faint ? -0.5 : 0),
     });
     group.add(lines);
   }

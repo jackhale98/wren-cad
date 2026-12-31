@@ -34,6 +34,8 @@ import {
   allowedRollbacks,
   computeNesting,
   type MoveStep,
+  movedWith,
+  ownSketches,
   sharedCount,
   snapRollback,
 } from '../logic/treeNesting';
@@ -182,10 +184,10 @@ const BAR_GAP_PX = 44;
  * Feature history (PLAN 2.2, 9.1): type icons, inline rename, failure badges with a one-line
  * explanation, a draggable rollback bar, drag-to-reorder with refusal feedback, context actions.
  *
- * Sketches that exactly one feature uses nest under it (ADR-015): collapsible, collapsed by
- * default, an ARIA tree with `aria-level` / `aria-expanded`. A shared sketch stays top-level with a
- * "used by N" badge. A feature moves with its sketches, and the rollback bar skips the gap between
- * them. This is a view only: the document keeps the flat serial order.
+ * A sketch nests under the first feature that uses it (ADR-015, ADR-123): collapsible, collapsed by
+ * default, an ARIA tree with `aria-level` / `aria-expanded`. One that others use too has a "used by
+ * N" badge there. A feature moves with its sketches, and the rollback bar skips the gap between them.
+ * This is a view only: the document keeps the flat serial order.
  *
  * Folders (M3.6, ADR-066) group a contiguous run of features. Dragging the folder row moves the
  * run, dragging a member out takes it out (after an inline "Take X out of Y?"), dropping a feature
@@ -500,8 +502,8 @@ export function FeatureTree({
     })();
   }
 
-  /** The block a feature row moves as: its nested sketches, then itself. */
-  const blockOf = (id: Id): Id[] => [...(nesting.childrenOf.get(id) ?? []), id];
+  /** The block a feature row moves as when it goes before `gap`: its sketches, then itself. */
+  const blockOf = (id: Id, gap: number): Id[] => [...movedWith(features, nesting, id, gap), id];
 
   /** Every place `row` could be dropped, in display order (no geometry yet: `y` is 0). */
   function computeSlots(row: TreeRow): Slot[] {
@@ -523,7 +525,7 @@ export function FeatureTree({
         if (plan.ok === true) out.push({ g, before, kind: 'top', toIndex: plan.toIndex, y: 0 });
         continue;
       }
-      const block = blockOf(row.id);
+      const block = blockOf(row.id, g);
       const ref = features[g]?.id;
       if (ref !== undefined && block.includes(ref)) continue;
       const steps = planBlockMove(ids, block, ref);
@@ -579,10 +581,10 @@ export function FeatureTree({
     );
   }
 
-  /** Asks (inline) before deleting a feature that has nested sketches. */
+  /** Asks (inline) before deleting a feature with sketches that nothing else uses. */
   function requestDelete(id: Id): boolean {
     if (!onDelete) return false;
-    if ((nesting.childrenOf.get(id)?.length ?? 0) > 0) {
+    if (ownSketches(nesting, id).length > 0) {
       setConfirm(id);
       return true;
     }
@@ -590,9 +592,10 @@ export function FeatureTree({
     return false;
   }
   function answerDelete(id: Id, alsoSketches: boolean) {
-    const kids = nesting.childrenOf.get(id) ?? [];
+    const kids = ownSketches(nesting, id);
     const at = visible.findIndex((r) => r.key === id);
-    const next = visible[at + 1 + (expanded.has(id) ? kids.length : 0)] ?? visible[at - 1];
+    const below = expanded.has(id) ? (nesting.childrenOf.get(id)?.length ?? 0) : 0;
+    const next = visible[at + 1 + below] ?? visible[at - 1];
     setConfirm(null);
     if (alsoSketches) onDelete?.(id, kids);
     else onDelete?.(id);
@@ -753,7 +756,7 @@ export function FeatureTree({
   const targetsOf = (id: Id): Id[] =>
     effective.length > 1 && effective.includes(id) ? [...effective] : [id];
 
-  /** Ids to group: the picks plus the sketches nested under them, in history order. */
+  /** Ids to group: the picks plus the sketches only they use, in history order. */
   const folderIdsFor = (ids: readonly Id[]) => runWithNested(features, nesting, ids);
   function addFolder(ids: readonly Id[]) {
     const run = folderIdsFor(ids);
@@ -1032,6 +1035,7 @@ export function FeatureTree({
       status?.state === 'error' ? 'error' : '',
       status?.state === 'needsAttention' ? 'needs attention' : '',
       status?.state === 'blocked' ? 'blocked' : '',
+      status?.state === 'ok' && status.warnings?.length ? 'warning' : '',
       status?.grown?.length
         ? 'check a reference'
         : status?.merged?.length
@@ -1134,6 +1138,7 @@ export function FeatureTree({
           suppressOverridden={suppressOverridden}
           renaming={renaming === row.key}
           rowKey={row.key}
+          onEdit={onEdit}
           onRename={onRename}
           setRenaming={setRenaming}
           refocus={refocus}
@@ -1150,7 +1155,7 @@ export function FeatureTree({
         {confirm === f.id ? (
           <DeletePrompt
             name={f.name}
-            sketches={kids.length}
+            sketches={ownSketches(nesting, f.id).length}
             touch={touch}
             onAnswer={(also) => answerDelete(f.id, also)}
             onCancel={() => {

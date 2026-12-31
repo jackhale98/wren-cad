@@ -15,10 +15,12 @@
  * every feature that consumes its output, and nothing upstream. Annotations (M4) are part-level
  * and resolved after the walk (annotations.ts): they never enter a feature's key.
  *
- * Failure semantics: a failing (`error` / `needsAttention`) feature is skipped — the state keeps
- * its pre-feature geometry, which therefore stays visible. Its id joins the failed set and the
- * bodies it would have acted on are tainted; a later feature that references the failed feature
- * (by name tag) or acts on / references a tainted body is `blocked` (and propagates the same way).
+ * Failure semantics (ADR-120): a failing (`error` / `needsAttention`) feature is skipped, the state
+ * keeps its pre-feature geometry and later features go on from there. Its id joins the failed set
+ * and the bodies it would have acted on are tainted (they lack what it does). A later feature is
+ * `blocked`, and fails in the same way for the ones after it, only when it needs what is missing:
+ * it references the failed feature by name tag, one of its references is not found on a tainted
+ * body or only under another name, or the only body it could act on was never made.
  *
  * Module map (H1): this file keeps orchestration only, i.e. the public API, the regen walk
  * (`regen`), one feature (`runFeature`) and the per-type dispatch (`planFeature`). Shared services
@@ -63,8 +65,8 @@ import { copiedFeatures, evaluateFeatureValues, featureReferences } from '@wren-
 import { zipSync } from 'fflate';
 import type { MeasureSubject } from '../kernel-api';
 import { queryAnchors, resolveAnnotations } from './annotations';
-import { attachCauses, fieldLabel, walkDelta, walkEntry } from './attribution';
-import { newWalk, pushWalk, type WalkEntry } from './cause';
+import { attachCauses, fieldLabel, lostTo, walkDelta, walkEntry } from './attribution';
+import { nameTags, newWalk, pushWalk, type WalkEntry } from './cause';
 import { type CompareOutput, type DiffSide, geometricDiff } from './compare';
 import { ConnectorReader, Unreadable } from './connectors';
 import { EngineCore } from './core';
@@ -81,7 +83,7 @@ import { allBodiesFor, definition, isVolatile, kerr, meshOnlyError } from './hel
 import { sha256Hex } from './imports';
 import { bodyResult, densityOf, referenceResults, sketchResult } from './outputs';
 import type { ImportedPmi } from './pmi';
-import { featurePreview, notePreview, previewWalk } from './preview';
+import { facesPreview, featurePreview, notePreview, previewWalk } from './preview';
 import { absorbedInto, fingerprintOf, rememberAbsorbed } from './refs';
 import {
   capitalise,
@@ -989,6 +991,7 @@ export class RegenEngine {
       attachments: request.attachments ?? {},
       importIds: new Set(part.features.filter((f) => f.type === 'import').map((f) => f.id)),
       usedImports: new Set(),
+      threads: new Map(),
       current: { featureId: '', rebound: [], merged: [], grown: [] },
       walk: newWalk(),
       rec: null,
@@ -1109,8 +1112,11 @@ export class RegenEngine {
     } else if (pc.lastGood) {
       ghosts = [];
       for (const g of pc.lastGood.bodies) {
-        const now = ctx.state.bodies.get(g.id);
-        if (now && now.shape === g.shape) continue;
+        // A body that is still there is shown as it is now, without the failed feature (ADR-120):
+        // its old shape over it would hide what is true. Only one whose own feature didn't come
+        // about would leave nothing to see. One that was deleted or joined to another isn't failed.
+        if (ctx.state.bodies.has(g.id)) continue;
+        if (!nameTags(g.id, 'body').outer.some((id) => ctx.failed.has(id))) continue;
         const out = await bodyResult(this.core, g, request.quality, false, undefined);
         // Not tried again: a restart forgets the last good geometry.
         check(() => hashKey({ t: 'ghost', key: g.key }));
@@ -1130,11 +1136,41 @@ export class RegenEngine {
     // Change preview (ADR-103): the edited feature's scratch solid, after everything real. Its
     // entry stays with this regen, so asking again with the same inputs computes nothing.
     // A preview that fails is no preview: it must never fail the regen it rides on.
-    const previewCrash = () => hashKey({ t: 'preview', of: ctx.preview?.source?.key ?? null });
+    // A feature whose references are being picked stands right after the bar: it is tried on a fork
+    // of the state, so nothing of it is in the result but its status and its preview (ADR-121).
+    let shownOf = ctx;
+    let trial: RegenFeatureStatus | undefined;
+    const tried = ctx.preview ? part.features[rollback] : undefined;
+    if (tried && tried.id === ctx.preview?.featureId && !tried.suppressed) {
+      shownOf = {
+        ...ctx,
+        state: ctx.state.fork(),
+        failed: new Set(ctx.failed),
+        tainted: new Map(ctx.tainted),
+        bodyOwner: new Map(ctx.bodyOwner),
+        used: new Set(),
+        threads: new Map(ctx.threads),
+        rec: null,
+        preview: { featureId: tried.id },
+      };
+      delete shownOf.crashKey;
+      const tt = this.now();
+      trial = await this.runFeature(shownOf, tried);
+      check(() => shownOf.crashKey ?? `feature:${tried.id}`, tried.id);
+      trial.ms = this.now() - tt;
+      // Kept with this regen: taking the feature in next computes nothing.
+      for (const k of shownOf.used) pc.latest.keys.add(k);
+    }
+    const previewCrash = () =>
+      hashKey({ t: 'preview', of: shownOf.preview?.source?.key ?? shownOf.rec?.key ?? null });
     let shown: Awaited<ReturnType<typeof featurePreview>> = {};
     if (this.core.crashes.empty || !this.core.crashes.refused(previewCrash())) {
       try {
-        shown = await featurePreview(this.core, ctx, request.quality);
+        shown = await featurePreview(this.core, shownOf, request.quality);
+        if (trial && !shownOf.preview?.source) {
+          const faces = await facesPreview(this.core, shownOf, request.quality);
+          if (faces) shown = { preview: faces };
+        }
       } catch {
         shown = {};
       }
@@ -1158,6 +1194,7 @@ export class RegenEngine {
     if (references.length > 0) result.references = references;
     if (annotations) result.annotations = annotations;
     if (shown.preview) result.preview = shown.preview;
+    if (trial) result.trial = trial;
     if (warnings.length > 0) result.warnings = warnings;
     return result;
   }
@@ -1188,12 +1225,15 @@ export class RegenEngine {
     const copied = copiedFeatures(f);
     const rec = walkEntry(ctx, f, evaluated.values, exprErrors, copied);
     ctx.rec = rec;
-    /** What a blocked feature waits on: the feature that failed first on one of its bodies. */
-    const taintCause = (bodies: readonly string[]): { cause?: AttentionCause } => {
-      const b = bodies.find((x) => ctx.tainted.has(x));
-      const id = b === undefined ? undefined : ctx.tainted.get(b);
-      return id === undefined ? {} : { cause: { featureId: id, kind: 'failed' } };
-    };
+    /** Blocked: it needs something the failed feature `id` would have made. */
+    const waitFor = (id: Id, extra: Partial<RegenFeatureStatus> = {}) =>
+      status('blocked', {
+        ...extra,
+        error: kerr('UNRESOLVED_REFERENCE', 'An upstream feature this one depends on failed', {
+          hint: 'Fix the features marked above first.',
+        }),
+        cause: { featureId: id, kind: 'failed' },
+      });
 
     // 1. References into failed features (a copied feature counts) → blocked.
     const waitsOn = [...ctx.failed].filter((id) => featureReferences(f, id));
@@ -1205,12 +1245,7 @@ export class RegenEngine {
           return st === 'error' || st === 'needsAttention';
         }) ?? (waitsOn[0] as Id);
       fail(allBodiesFor(f, allBodies()));
-      return status('blocked', {
-        error: kerr('UNRESOLVED_REFERENCE', 'An upstream feature this one depends on failed', {
-          hint: 'Fix the features marked above first.',
-        }),
-        cause: { featureId: root, kind: 'failed' },
-      });
+      return waitFor(root);
     }
 
     /** Known to crash the kernel, planned or run: left out, the rest of the model stays usable. */
@@ -1261,16 +1296,17 @@ export class RegenEngine {
     // Nothing read from a kernel that is gone can be trusted; the caller starts again.
     if (this.core.crashed()) return status('error');
 
-    // 3. Acting on a tainted body → blocked.
-    if (planned.plan?.involved.some((b) => ctx.tainted.has(b))) {
-      const waits = taintCause(planned.plan.involved);
+    // 3. What it needs is missing because an earlier feature failed → blocked. Bodies that were
+    // never made count when nothing else is left to act on (`unmade`, also after running).
+    const unmade = planned.plan?.involved.find((b) => !ctx.state.bodies.has(b));
+    const unmadeBy = unmade === undefined ? undefined : ctx.tainted.get(unmade);
+    const waits =
+      ctx.current.waits ??
+      lostTo(ctx, planned.unresolved) ??
+      (planned.plan?.reads?.length === 0 ? unmadeBy : undefined);
+    if (waits !== undefined) {
       fail(planned.taint);
-      return status('blocked', {
-        error: kerr('UNRESOLVED_REFERENCE', 'An upstream feature on this body failed', {
-          hint: 'Fix the features marked above first.',
-        }),
-        ...waits,
-      });
+      return waitFor(waits);
     }
 
     // 4. Expression errors.
@@ -1357,17 +1393,14 @@ export class RegenEngine {
       fail(planned.taint);
       return status('error', { error: r.error, cached });
     }
-    if (r.touched.some((b) => ctx.tainted.has(b))) {
-      const waits = taintCause(r.touched);
+    if (unmadeBy !== undefined && r.touched.length === 0) {
       fail(planned.taint);
-      return status('blocked', {
-        cached,
-        error: kerr('UNRESOLVED_REFERENCE', 'An upstream feature on this body failed', {
-          hint: 'Fix the features marked above first.',
-        }),
-        ...waits,
-      });
+      return waitFor(unmadeBy, { cached });
     }
+    // What is made from a body that lacks a failed feature lacks it too.
+    const lacking = r.touched.map((b) => ctx.tainted.get(b)).find((id) => id !== undefined);
+    if (lacking !== undefined)
+      for (const b of r.set) if (!ctx.tainted.has(b.id)) ctx.tainted.set(b.id, lacking);
     notePreview(ctx, f.id, plan, r);
     ctx.state.apply(r);
     rec.delta = walkDelta(r);

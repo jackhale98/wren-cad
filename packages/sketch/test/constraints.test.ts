@@ -339,6 +339,40 @@ describe('dimensions', () => {
     }
   });
 
+  it('a reversed angle is measured to the opposite of b, and drives and reports that', async () => {
+    // The corner at (10, 0) of two lines drawn one after the other: 60° between them.
+    const b = new SketchBuilder();
+    const a = b.segment([0, 0], [10, 0]);
+    b.geo({ kind: 'fix', entity: a.line });
+    const c = b.segment([10, 0], [4, 8]);
+    b.geo({ kind: 'coincident', a: a.end, b: c.start });
+    b.dim({ kind: 'length', line: c.line }, 10);
+    b.dim({ kind: 'angle', a: c.line, b: a.line, reversed: true }, deg(60));
+    const ref = b.dim({ kind: 'angle', a: a.line, b: c.line, reversed: true }, 0, false);
+    const r = await solved(b);
+    const e = pos(r, c.end);
+    expect(e[0]).toBeCloseTo(5, 6);
+    expect(e[1]).toBeCloseTo(Math.sqrt(75), 6);
+    expect(r.driven[ref]).toBeCloseTo(deg(300), 6);
+  });
+
+  it('a diameter across a centre line is twice the distance to it, driving and measured', async () => {
+    for (const line of [false, true]) {
+      const b = new SketchBuilder();
+      const axis = b.segment([0, 0], [50, 0]);
+      b.geo({ kind: 'fix', entity: axis.line });
+      const edge = b.segment([10, 7], [30, 7]);
+      b.geo({ kind: 'parallel', a: edge.line, b: axis.line });
+      const from = line ? edge.line : edge.start;
+      b.dim({ kind: 'distance', a: from, b: axis.line, across: true }, 24);
+      const ref = b.dim({ kind: 'distance', a: edge.end, b: axis.line, across: true }, 0, false);
+      const r = await solved(b);
+      expect(pos(r, edge.start)[1]).toBeCloseTo(12, 6);
+      expect(pos(r, edge.end)[1]).toBeCloseTo(12, 6);
+      expect(r.driven[ref]).toBeCloseTo(24, 6);
+    }
+  });
+
   it('a reference angle reports the CCW angle in [0, 2π)', async () => {
     const b = new SketchBuilder();
     const a = b.segment([0, 0], [10, 0]);

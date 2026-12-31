@@ -129,7 +129,9 @@ export class SectionTool {
 
   private wanted(): boolean {
     const u = this.wb.ui.get();
-    return u.section.enabled && !u.section.picking && !u.sketch && !u.pushPull;
+    // While measuring, a press on the cut is for the measurement, not for the plane.
+    const busy = u.section.picking || !!u.sketch || !!u.pushPull || !!u.measure?.active;
+    return u.section.enabled && !busy;
   }
 
   /** Test hook: where each grip is (canvas CSS px, the middle of its arrow) and its unit screen direction; null when hidden. */

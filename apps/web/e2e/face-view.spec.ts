@@ -1,5 +1,16 @@
 import { devices, expect, type Page, test } from '@playwright/test';
-import { addBox, app, boot, cameraStill, palette, sketchOn, tool, toPage, touch } from './helpers';
+import {
+  addBox,
+  app,
+  boot,
+  cameraStill,
+  done,
+  palette,
+  sketchOn,
+  tool,
+  toPage,
+  touch,
+} from './helpers';
 import { standDoc } from './support/assembly-parts';
 
 /**
@@ -61,7 +72,7 @@ async function start(page: Page) {
   await boot(page);
   await addBox(page);
   await app(page).idle();
-  await page.keyboard.press('Escape');
+  await done(page);
   await page.keyboard.press('0');
   await cameraStill(page);
 }

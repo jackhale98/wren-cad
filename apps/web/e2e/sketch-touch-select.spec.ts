@@ -64,9 +64,9 @@ test('taps build a multi-selection, the constraint menu applies to it, a tap des
   await t.tap([pageB]);
   await expect.poll(() => selected(page)).toEqual([pa, pb]);
 
-  // The constraint menu offers what two points take: Horizontal points applies to both.
+  // The constraint menu offers what two points take: Horizontal applies to both.
   await tools.getByRole('button', { name: 'Constraints' }).tap();
-  const item = page.getByRole('menuitem', { name: 'Horizontal points' });
+  const item = page.getByRole('menuitem', { name: 'Horizontal', exact: true });
   await expect(item).toBeEnabled();
   await item.tap();
   await expect

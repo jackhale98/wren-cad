@@ -81,6 +81,35 @@ describe('toFacadeRequest', () => {
     expect(r.ok && r.value.clip).toEqual({ center: [20, 15], radius: 8 });
   });
 
+  it('names the parts a section leaves whole by their place in the shape', () => {
+    const section = {
+      cut: [
+        [-5, 15, 10],
+        [45, 15, 10],
+      ] as [number, number, number][],
+      along: [0, 0, -1] as [number, number, number],
+      look: [0, 1, 0] as [number, number, number],
+      depth: 'full' as const,
+    };
+    const parts = [['I1'], ['S', 'I2'], ['S', 'I3'], ['I4'], ['S2', 'I2']];
+    const uncut = (paths: string[][]) => {
+      const r = toFacadeRequest(request({ section: { ...section, uncut: paths } }), BOX, parts);
+      return r.ok ? r.value.section?.uncut : r.error.code;
+    };
+    expect(uncut([['S'], ['I4']])).toEqual([1, 2, 3]); // a sub-assembly: what is in it
+    expect(uncut([['S', 'I2']])).toEqual([1]);
+    expect(uncut([['gone'], ['I1', 'deeper']])).toBeUndefined();
+    expect(uncut([])).toBeUndefined();
+    expect(uncut([[]])).toBe('INVALID_INPUT'); // would be everything
+    // A part on its own has no components.
+    const r = toFacadeRequest(request({ section: { ...section, uncut: [['S']] } }), BOX);
+    expect(r.ok && r.value.section).toEqual(section);
+    // It is another picture, so it has another key.
+    const key = (u?: string[][]) =>
+      projectionKey(request({ section: u ? { ...section, uncut: u } : section }));
+    expect(key([['S']])).not.toBe(key());
+  });
+
   it.each([
     ['no shape key', request({ shapeKey: '' })],
     ['a non-finite frame', request({ frame: { x: [Number.NaN, 0, 0], y: [0, 1, 0] } })],

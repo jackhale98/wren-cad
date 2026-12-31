@@ -77,7 +77,8 @@ std::string composeShapes(const std::string& requestJson);
 //    "hidden":bool, "smooth":bool         include hidden lines; include smooth and sewn edges
 //    "linearDeflection":mm, "angularDeflection":rad   draft tessellation
 //    "sampleTolerance":mm                 chord tolerance of curves without an exact 2D form
-//    "section"?:{"cut":[[3]…],"along":[3],"look":[3],"depth":"full"|"slice"}
+//    "section"?:{"cut":[[3]…],"along":[3],"look":[3],"depth":"full"|"slice",
+//                "uncut"?:[int…] (composed shapes: indexes of the parts left whole)}
 //    "clip"?:{"center":[2],"radius":mm}}
 // Result<{"curves":[{"role":"visible"|"hidden","edge":"sharp"|"smooth"|"outline"|"sewn",
 //                    "index":int (input edge, TopExp order; −1 = none),

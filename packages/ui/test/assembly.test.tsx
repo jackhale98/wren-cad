@@ -213,7 +213,7 @@ describe('the mass of an assembly', () => {
   it('is there with its centre, and says what it is without', () => {
     const { rerender } = renderUI(overview(weight));
     expect(screen.getByTestId('mass-readout')).toHaveTextContent('250 g');
-    expect(screen.getByTestId('mass-readout')).toHaveTextContent('1, 2, 3 mm');
+    expect(screen.getByTestId('mass-readout')).toHaveTextContent('X 1 mm Y 2 mm Z 3 mm');
     expect(screen.queryByTestId('mass-missing')).toBeNull();
     rerender(overview({ ...weight, noMaterial: ['Lid'], unknown: ['A', 'B', 'C'] }));
     expect(screen.getByTestId('mass-missing')).toHaveTextContent(

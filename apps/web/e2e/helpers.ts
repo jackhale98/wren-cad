@@ -67,6 +67,10 @@ export interface AppHooks {
       edit: { tool: string; picks: number; model: number; busy: boolean } | null;
       tool: string | null;
       dimPicks: string[];
+      /** The constraint whose picks are being made. */
+      constraining: string | null;
+      /** Points of the piece a trim would take at the pointer (0: none). */
+      cut: number;
       editDimension: string | null;
       /** Radius of the first circle of the display-only solved sketch (null: the stored one is drawn). */
       shownRadius: number | null;
@@ -125,7 +129,7 @@ export interface AppHooks {
     solid: {
       featureId: string;
       effect: 'add' | 'cut';
-      shows: 'tool' | 'removed';
+      shows: 'tool' | 'removed' | 'faces';
       volume: number;
       meshes: number;
     } | null;
@@ -368,6 +372,7 @@ export interface ViewportProbe {
     sectionOffset: number | null;
     capsDrawn: number;
     capColor: string | null;
+    cutSegments: number;
     handleHover: string | null;
   };
   getRenderCount(): number;
@@ -608,6 +613,12 @@ export async function palette(page: Page, label: string): Promise<void> {
 export async function addBox(page: Page): Promise<void> {
   await palette(page, 'Box');
   await app(page).idle();
+}
+
+/** Closes the open feature and keeps it (Esc drops one that is still being made, ADR-121). */
+export async function done(page: Page): Promise<void> {
+  await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByTestId('feature-inspector')).toHaveCount(0);
 }
 
 /** Page coordinates of a world point (mm). */

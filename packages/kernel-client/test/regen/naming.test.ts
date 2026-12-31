@@ -169,7 +169,7 @@ describe.skipIf(!built)(`regen golden: naming under dimension edits${skipNote}${
     expect(back.cache.hits).toBe(7);
   });
 
-  it('a notch whose depth goes to 0: a clear error, downstream blocked, last good geometry kept', async () => {
+  it('a notch whose depth goes to 0: a clear error, downstream blocked, the plate stays', async () => {
     const top = topOf(80, 50);
     const doc = makeDoc(
       { nd: '3 mm' },
@@ -193,7 +193,8 @@ describe.skipIf(!built)(`regen golden: naming under dimension edits${skipNote}${
     expect(zero.features[3]?.cause).toBeUndefined();
     expect(zero.features[4]?.cause).toEqual({ featureId: CA, kind: 'failed' });
     relClose(totalVolume(zero.bodies), 40000, 1e-9);
-    expect(zero.ghosts?.map((g) => g.id)).toEqual([`B${E1}`]);
+    // The plate is still there: no old shape over it.
+    expect(zero.ghosts).toBeUndefined();
   });
 
   it('an internal slot that grows until it cuts the top face in two, and back', async () => {

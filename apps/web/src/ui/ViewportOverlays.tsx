@@ -5,11 +5,12 @@
  * `worldToScreen`). Non-modal throughout (PLAN §1, §9.2).
  */
 
-import type { EntityRef, ExtrudeFeature, PickHit, WrenDoc } from '@wren-cad/contracts';
+import type { EntityRef, ExtrudeFeature, PickHit, RegenResult, WrenDoc } from '@wren-cad/contracts';
 import { constraintLabel, Namer } from '@wren-cad/sketch';
 import {
   ConflictPanel,
   cn,
+  LastGoodChip,
   type PickCandidate,
   PromptChip,
   prefetchWhichOneChooser,
@@ -24,9 +25,11 @@ import { useObservable } from '../app/observable';
 import type { SketchSession } from '../app/sketch-session';
 import type { SketchUi, UiState } from '../app/state';
 import type { Workbench } from '../app/workbench';
+import { lastGoodFeature } from '../model/explain';
 import { ORIGIN_FRAMES, type OriginPlane } from '../model/frames';
 import { measureLabel } from '../model/measure';
 import { featureNamed } from '../model/parts';
+import { curvePoints, curveShape, describeCurve, describePoint } from '../selection/curves';
 import { describeRef, useDoc } from './Inspector';
 import { MotionReconnectChip } from './MotionReconnectChip';
 
@@ -154,7 +157,19 @@ function PlaneIcon({ id }: { id: OriginPlane }) {
   );
 }
 
-function candidateFor(doc: WrenDoc, h: PickHit, i: number): PickCandidate {
+/** What tells a candidate from the others: its size and place, not how far the pointer is off. */
+function candidateDetail(result: RegenResult | undefined, h: PickHit): string {
+  const points = curvePoints(result, h);
+  const shape = points && curveShape(points);
+  return shape ? describeCurve(shape) : describePoint(h.point);
+}
+
+function candidateFor(
+  doc: WrenDoc,
+  result: RegenResult | undefined,
+  h: PickHit,
+  i: number,
+): PickCandidate {
   const kind =
     h.kind === 'sketchPoint'
       ? 'vertex'
@@ -170,7 +185,7 @@ function candidateFor(doc: WrenDoc, h: PickHit, i: number): PickCandidate {
     kind,
     ...(h.depth !== undefined ? { depth: h.depth } : {}),
     label: `${noun}${owner ? ` of ${owner.name}` : ''}`,
-    detail: `${h.distancePx.toFixed(1)} px away`,
+    detail: candidateDetail(result, h),
   };
 }
 
@@ -220,6 +235,22 @@ function KernelLoading({ wb, hasGeometry }: { wb: Workbench; hasGeometry: boolea
           : `Loading the modeling kernel${pct !== null ? ` · ${pct}%` : '…'}`}
       </p>
     </div>
+  );
+}
+
+/** What the faded shape in the view is, while a body can't be built (ADR-120). */
+function LastGood({ wb, touch }: { wb: Workbench; touch: boolean }) {
+  const regen = useObservable(wb.regen);
+  const ui = useObservable(wb.ui);
+  const id = regen ? lastGoodFeature(regen.result) : null;
+  const feature = id === null ? undefined : wb.part?.features.find((f) => f.id === id);
+  if (!feature || !regen || !wb.partVisible(regen.result.partId)) return null;
+  return (
+    <LastGoodChip
+      feature={feature.name}
+      size={touch ? 'touch' : 'md'}
+      {...(ui.featureId === feature.id ? {} : { onOpen: () => wb.selectFeature(feature.id) })}
+    />
   );
 }
 
@@ -344,22 +375,16 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
           <Suspense fallback={null}>
             <SketchLayer wb={wb} session={session} ui={sk} doc={doc} touch={touch} />
           </Suspense>
-          <div
-            className="pointer-events-auto absolute left-1/2 -translate-x-1/2"
-            style={{ top: 'var(--chrome-top, 3.5rem)' }}
-          >
-            <Suspense fallback={null}>
-              <SketchEditPanels wb={wb} session={session} ui={sk} doc={doc} touch={touch} />
-            </Suspense>
-          </div>
           <StrokeChip wb={wb} session={session} ui={sk} />
-          <div className="absolute" style={TOP_LEFT}>
+          {/* In the corner and over the dimensions: in the middle it lay on what it was cutting. */}
+          <div className="absolute z-[3] flex flex-col items-start gap-2" style={TOP_LEFT}>
             {sk.solve ? (
               <SketchStatusChip
                 status={sk.solve.status}
                 dof={sk.solve.dof}
                 empty={sketchFeature?.type === 'sketch' && sketchFeature.entities.length === 0}
                 redundant={sk.solve.redundant.length}
+                onRedundant={() => session.showRedundant(!sk.showRedundant)}
                 className="pointer-events-auto"
                 {...(sk.solve.conflicts.length && sk.conflictsDismissed
                   ? {
@@ -373,6 +398,9 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
                   : {})}
               />
             ) : null}
+            <Suspense fallback={null}>
+              <SketchEditPanels wb={wb} session={session} ui={sk} doc={doc} touch={touch} />
+            </Suspense>
           </div>
           {sk.solve?.conflicts.length && !sk.conflictsDismissed ? (
             <div className="absolute top-20 right-3 z-[3]">
@@ -391,12 +419,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
                   const f = part?.features.find((x) => x.id === sk.featureId);
                   return f?.type === 'sketch' ? new Namer(f.entities).entity(id) : undefined;
                 }}
-                onHighlight={(ids) => {
-                  wb.ui.set((u) =>
-                    u.sketch ? { ...u, sketch: { ...u.sketch, highlightConstraints: ids } } : u,
-                  );
-                  session.pushHighlights();
-                }}
+                onHighlight={(ids) => session.highlight(ids)}
                 onHighlightEntities={(ids) => {
                   wb.ui.set((u) =>
                     u.sketch ? { ...u, sketch: { ...u.sketch, highlightEntities: ids } } : u,
@@ -427,7 +450,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
       {ui.chooser ? (
         <WhichOneChooserLazy
           candidates={ui.chooser.hits.map((h, i) => {
-            const c = candidateFor(doc, h, i);
+            const c = candidateFor(doc, wb.regen.get()?.result, h, i);
             return assembly ? { ...c, label: assembly.labelOfHit(h) } : c;
           })}
           at={{ x: ui.chooser.x, y: ui.chooser.y }}
@@ -567,6 +590,7 @@ export function ViewportOverlays({ wb, touch }: { wb: Workbench; touch: boolean 
             />
           </div>
         ) : null}
+        {sk || assembly ? null : <LastGood wb={wb} touch={touch} />}
         <MotionReconnectChip wb={wb} touch={touch} />
         {ui.toast ? (
           <output

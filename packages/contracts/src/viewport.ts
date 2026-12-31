@@ -101,6 +101,11 @@ export interface SketchOverlay {
   dof?: Record<string, DofState>;
   /** Entities to draw as conflicting (red). */
   conflicting?: string[];
+  /**
+   * Model edges the sketch can be drawn to but does not have (the face it lies on): a thin faint
+   * line and no dots. They are picked like the rest.
+   */
+  faint?: string[];
   /** True while editing this sketch: camera looks at the plane, other geometry dims. */
   active?: boolean;
 }
@@ -398,6 +403,8 @@ export interface TouchViewport extends InteractiveViewport {
    * Fits and the view cube use the uncovered area, so the model is framed where it can be seen.
    */
   setFrameInsets?(insets: Partial<FrameInsets>): void;
+  /** Millimetres between two lines of the grid (it follows the size of the model). */
+  gridStep?(): number;
   /** Adds/replaces a preview by id; `null` removes it. */
   setPreview(id: string, preview: PreviewSpec | null): void;
   setHandle(id: string, handle: HandleSpec | null): void;

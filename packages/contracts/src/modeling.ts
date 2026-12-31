@@ -177,6 +177,10 @@ export interface RegenRequest {
    * evaluates what that feature adds or removes, as a scratch solid beside the walk, and returns
    * it as `RegenResult.preview`. Omitted: nothing extra is computed. The request never changes the
    * rest of the result (names, statuses, bodies): the scratch solid is not part of the model.
+   *
+   * When the feature is the first one after the rollback bar (its references are being picked on
+   * the model before it, ADR-121), it is tried on that model: `RegenResult.trial` says how it went
+   * and `preview` shows what it would change. The bodies stay the ones before it.
    */
   preview?: { featureId: Id };
 }
@@ -194,9 +198,10 @@ export interface FeaturePreview {
    * What the solid is. `tool`: the feature's own tool solid, before its boolean (what the same
    * operation makes as a new body). `removed`: the part of the bodies the feature takes away
    * (a cut: tool ∩ body before; an intersect: body before − tool), so its volume is exactly
-   * volume(before) − volume(after).
+   * volume(before) − volume(after). `faces` (a trial of a feature without a tool solid: a fillet, a
+   * hole, a pattern): the faces it would make; `volume` is how much the bodies would change.
    */
-  shows: 'tool' | 'removed';
+  shows: 'tool' | 'removed' | 'faces';
   /** One mesh per solid (a cut through two bodies has two). Transferred, like body meshes. */
   meshes: MeshBuffers[];
   /** Exact volume of the solids together, mm³. */
@@ -212,7 +217,7 @@ export interface RegenResult {
   sketches: SketchResult[];
   totalMs: number;
   cache: { hits: number; misses: number };
-  /** Last all-ok geometry of bodies that differ now while some feature fails (PLAN §9.2 ghost). */
+  /** Last all-ok geometry of bodies that are missing now because their feature fails (ADR-120). */
   ghosts?: BodyResult[];
   /** ADR-093: evaluated reference planes, axes and points (suppressed and failed ones omitted). */
   references?: ReferenceResult[];
@@ -224,6 +229,8 @@ export interface RegenResult {
    * has no preview: a result never carries the preview of other values.
    */
   preview?: FeaturePreview;
+  /** How the previewed feature would go, when it stands right after the rollback bar (ADR-121). */
+  trial?: FeatureStatus;
   /**
    * Problems of the part as a whole that no feature status can carry: a material density that does
    * not evaluate, or an output (mass, reference geometry, annotations) that crashed the kernel and

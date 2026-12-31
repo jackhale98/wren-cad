@@ -71,31 +71,75 @@ export type DimensionDraft = DimensionConstraint extends infer C
   : never;
 
 /**
- * The dimension for picked entities: line → length; circle → diameter; arc → radius; two points
- * → distance; point + line/circle → distance; two lines → distance when parallel, else angle.
- * Reference geometry: origin ↔ point as two points; axis ↔ point the perpendicular distance;
- * axis ↔ line an angle (distance when parallel); the origin or an axis ↔ circle/arc measures to
- * its centre. A reference alone, or two references, make no dimension.
+ * A direction from `corner` into the sector between two lines as they are drawn. An axis runs both
+ * ways: the way that makes the smaller angle.
  */
-export function dimensionFor(sketch: SketchData, picks: readonly Id[]): DimensionDraft | null {
+function between(a: Id, la: [Vec2, Vec2], b: Id, lb: [Vec2, Vec2], corner: Vec2): Vec2 {
+  const towards = (l: [Vec2, Vec2]): Vec2 => {
+    const far = len(sub(l[1], corner)) >= len(sub(l[0], corner)) ? l[1] : l[0];
+    const d = sub(far, corner);
+    return [d[0] / len(d), d[1] / len(d)];
+  };
+  const p = towards(la);
+  const q = towards(lb);
+  const other = p[0] * q[0] + p[1] * q[1] < 0 && (isSketchReference(a) || isSketchReference(b));
+  return other ? [p[0] - q[0], p[1] - q[1]] : [p[0] + q[0], p[1] + q[1]];
+}
+
+/**
+ * The angle between two lines in the sector where `at` is: the one its label is put into, as in
+ * other CAD programs. Four sectors, two values: `reversed` tells them apart. Always below 180°.
+ */
+function angleIn(index: Index, a: Id, b: Id, at: Vec2 | null): DimensionDraft | null {
+  const la = lineEnds(index, a);
+  const lb = lineEnds(index, b);
+  if (!la || !lb) return null;
+  const u = sub(la[1], la[0]);
+  const v = sub(lb[1], lb[0]);
+  const cross = (p: Vec2, q: Vec2) => p[0] * q[1] - p[1] * q[0];
+  const det = cross(u, v);
+  if (det === 0) return null;
+  // `at` seen from where the lines meet, in parts of u and v: the signs say which sector it is in.
+  const s = cross(sub(lb[0], la[0]), v) / det;
+  const corner: Vec2 = [la[0][0] + s * u[0], la[0][1] + s * u[1]];
+  const w = at ? sub(at, corner) : between(a, la, b, lb, corner);
+  const reversed = cross(w, v) / det < 0 !== cross(u, w) / det < 0;
+  // Counter-clockwise from the first to the second.
+  const [first, second] = det > 0 !== reversed ? [a, b] : [b, a];
+  return { kind: 'angle', a: first, b: second, ...(reversed ? { reversed } : {}) };
+}
+
+/** A circle or arc as its centre point; everything else as it is. */
+function centred(index: Index, e: SketchEntity): SketchEntity {
+  return e.kind === 'circle' || e.kind === 'arc' ? (index.get(e.center) ?? e) : e;
+}
+
+/**
+ * The dimension for picked entities: line → length; circle → diameter; arc → radius; two points
+ * → distance; point + line → distance; two lines → distance when parallel, else angle. With a
+ * second pick, a circle or arc counts as its centre.
+ * Reference geometry: origin ↔ point as two points; axis ↔ point the perpendicular distance;
+ * axis ↔ line an angle (distance when parallel). A reference alone, or two references, make no dimension.
+ */
+export function dimensionFor(
+  sketch: SketchData,
+  picks: readonly Id[],
+  at: Vec2 | null = null,
+): DimensionDraft | null {
   const index = refIndex(sketch);
   let [a, b] = picks.map((id) => index.get(id));
   if (!a) return null;
   if (isSketchReference(a.id) && (!b || isSketchReference(b.id))) return null;
   if (b && isSketchReference(b.id) && !isSketchReference(a.id)) [a, b] = [b, a];
-  if (b && isSketchReference(a.id) && (b.kind === 'circle' || b.kind === 'arc')) {
-    // To a hole from the origin / an axis: its centre (h/v by label placement from the origin).
-    const center = b.center;
-    return a.id === SKETCH_ORIGIN
-      ? { kind: 'distance', a: a.id, b: center }
-      : { kind: 'distance', a: center, b: a.id };
-  }
   if (!b) {
     if (a.kind === 'line') return { kind: 'length', line: a.id };
     if (a.kind === 'circle') return { kind: 'diameter', curve: a.id };
     if (a.kind === 'arc') return { kind: 'radius', curve: a.id };
     return null;
   }
+  // Where a hole or a round corner is: its centre, whichever part of it was picked.
+  [a, b] = [centred(index, a), centred(index, b)];
+  if (a.id === b.id) return null;
   if (a.kind === 'point' && b.kind === 'point') return { kind: 'distance', a: a.id, b: b.id };
   if (a.kind === 'point' && b.kind !== 'point') return { kind: 'distance', a: a.id, b: b.id };
   if (b.kind === 'point' && a.kind !== 'point') return { kind: 'distance', a: b.id, b: a.id };
@@ -108,7 +152,7 @@ export function dimensionFor(sketch: SketchData, picks: readonly Id[]): Dimensio
     const sin = Math.abs(u[0] * v[1] - u[1] * v[0]) / (len(u) * len(v) || 1);
     return sin < Math.sin((1 * Math.PI) / 180)
       ? { kind: 'distance', a: a.id, b: b.id }
-      : { kind: 'angle', a: a.id, b: b.id };
+      : angleIn(index, a.id, b.id, at);
   }
   return null;
 }
@@ -125,9 +169,11 @@ export function dimensionAt(
   at: Vec2 | null,
   options: { aligned?: boolean } = {},
 ): DimensionDraft | null {
-  const base = dimensionFor(sketch, picks);
+  const base = dimensionFor(sketch, picks, at);
   if (!base || !at || options.aligned) return base;
   const index = refIndex(sketch);
+  const across = acrossCentreLine(index, base, at);
+  if (across) return across;
   let ends: [Id, Id] | null = null;
   if (base.kind === 'distance') {
     const ea = index.get(base.a);
@@ -159,8 +205,41 @@ export function dimensionAt(
   return { kind, a, b };
 }
 
+/** A line that other geometry can be symmetric about: construction, or an axis of the sketch. */
+export function isCentreLine(sketch: SketchData, id: Id): boolean {
+  const e = refIndex(sketch).get(id);
+  return e?.kind === 'line' && (e.construction || isSketchReference(e.id));
+}
+
+/**
+ * A distance to a centre line whose label is put beyond that line: the diameter about it, as in
+ * other CAD programs. It is how the profile of a turned part gets its diameters.
+ */
+function acrossCentreLine(index: Index, d: DimensionDraft, at: Vec2): DimensionDraft | null {
+  if (d.kind !== 'distance') return null;
+  const centre = (id: Id) => {
+    const e = index.get(id);
+    return e?.kind === 'line' && (e.construction || isSketchReference(e.id));
+  };
+  if (centre(d.a) === centre(d.b)) return null;
+  const [a, b] = centre(d.b) ? [d.a, d.b] : [d.b, d.a];
+  const axis = lineEnds(index, b);
+  const from = pos(index, a) ?? lineEnds(index, a)?.[0];
+  if (!axis || !from) return null;
+  const side = (p: Vec2) => {
+    const u = sub(axis[1], axis[0]);
+    const v = sub(p, axis[0]);
+    return u[0] * v[1] - u[1] * v[0];
+  };
+  return side(at) * side(from) < 0 ? { kind: 'distance', a, b, across: true } : null;
+}
+
 /** Current value of a dimension (mm or rad), or null if its entities are missing. */
 export function measure(sketch: SketchData, d: DimensionDraft): number | null {
+  if (d.kind === 'distance' && d.across) {
+    const half = measure(sketch, { kind: 'distance', a: d.a, b: d.b });
+    return half === null ? null : 2 * half;
+  }
   const index = refIndex(sketch);
   switch (d.kind) {
     case 'length': {
@@ -178,7 +257,7 @@ export function measure(sketch: SketchData, d: DimensionDraft): number | null {
       const lb = lineEnds(index, d.b);
       if (!la || !lb) return null;
       const u = sub(la[1], la[0]);
-      const v = sub(lb[1], lb[0]);
+      const v = d.reversed ? sub(lb[0], lb[1]) : sub(lb[1], lb[0]);
       let t = Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]);
       t = ((t % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
       return t;
@@ -315,6 +394,20 @@ export function convertRadiusDiameter(expr: string, toDiameter: boolean): string
   if (inner && atom(inner)) return wrapped(inner) ? inner.slice(1, -1).trim() : inner;
   if (toDiameter) return ident.test(t) ? `2 * ${t}` : `2 * (${t})`;
   return ident.test(t) ? `${t}/2` : `(${t})/2`;
+}
+
+/** A radius shown as a diameter or back; the same for a distance to a centre line. */
+export function otherWay(c: SketchConstraint): SketchConstraint {
+  if (c.kind === 'radius' || c.kind === 'diameter')
+    return {
+      ...c,
+      kind: c.kind === 'radius' ? 'diameter' : 'radius',
+      value: convertRadiusDiameter(c.value, c.kind === 'radius'),
+    };
+  if (c.kind !== 'distance') return c;
+  const { across, ...plain } = c;
+  const value = convertRadiusDiameter(c.value, !across);
+  return across ? { ...plain, value } : { ...plain, value, across: true };
 }
 
 /** Expression text for a freshly placed dimension: the measured value, rounded. */

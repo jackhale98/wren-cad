@@ -6,7 +6,7 @@
 
 import type { Id } from '@wren-cad/contracts';
 import { folderRange, type TreeFolder } from './treeFolders';
-import type { TreeNesting } from './treeNesting';
+import { ownSketches, type TreeNesting } from './treeNesting';
 
 export interface TreeRow {
   kind: 'feature' | 'folder';
@@ -146,7 +146,10 @@ export function buildRows(input: RowInput): TreeRow[] {
   return out;
 }
 
-/** Document gap (the index a block moved here would take) just before this head row. */
+/**
+ * Document gap (the index a block moved here would take) just before this head row. A sketch that
+ * others use too stays above what is moved here, which may be one of them.
+ */
 export function gapBefore(
   row: TreeRow,
   features: readonly { id: Id }[],
@@ -155,6 +158,6 @@ export function gapBefore(
   if (row.kind === 'folder') return row.i;
   const idx = new Map(features.map((f, i) => [f.id, i]));
   let g = row.i;
-  for (const k of nesting.childrenOf.get(row.id) ?? []) g = Math.min(g, idx.get(k) ?? g);
+  for (const k of ownSketches(nesting, row.id)) g = Math.min(g, idx.get(k) ?? g);
   return g;
 }

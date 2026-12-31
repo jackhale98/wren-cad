@@ -44,6 +44,17 @@ export interface TooltipProps {
   children: ReactNode;
 }
 
+const closedTooltip = new WeakSet<Event>();
+
+/**
+ * Whether someone has already dealt with this key press. A tooltip that closes on Esc marks the
+ * press as handled; but the person meant the tool or panel, not a hint that happened to be open, so
+ * that does not count.
+ */
+export function keyHandled(e: KeyboardEvent): boolean {
+  return e.defaultPrevented && !closedTooltip.has(e);
+}
+
 function TooltipInner({ content, shortcut, side = 'bottom', children }: TooltipProps) {
   return (
     <RTooltip.Root>
@@ -53,6 +64,7 @@ function TooltipInner({ content, shortcut, side = 'bottom', children }: TooltipP
           side={side}
           sideOffset={8}
           collisionPadding={8}
+          onEscapeKeyDown={(e) => closedTooltip.add(e)}
           className="z-[var(--z-popover)] flex items-center gap-2 rounded-lg bg-fg px-2.5 py-1.5 text-2xs font-medium text-bg shadow-pop select-none"
         >
           <span>{content}</span>

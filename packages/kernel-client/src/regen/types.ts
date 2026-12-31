@@ -115,8 +115,8 @@ export interface RegenFeatureStatus extends FeatureStatus {
 export interface RegenOutput extends RegenResult {
   features: RegenFeatureStatus[];
   /**
-   * Last good geometry (PLAN §9.2 ghost): bodies of the most recent regen in which every feature
-   * evaluated, for bodies whose current geometry differs from it, while some feature fails.
+   * Last good geometry (PLAN §9.2 ghost, ADR-120): bodies of the most recent regen in which every
+   * feature evaluated, for bodies that are missing now because the feature that makes them fails.
    */
   ghosts?: BodyResult[];
 }

@@ -43,6 +43,7 @@ export function compileAnnotationCommand(
   cmd: AnnotationCommand,
   used: Set<string>,
 ): Compiled {
+  if (cmd.partId === undefined) return err('Annotations of an assembly cannot be edited yet');
   const pi = partIndex(doc, cmd.partId);
   if (pi < 0) return err(`Part ‘${cmd.partId}’ was not found`);
   switch (cmd.kind) {

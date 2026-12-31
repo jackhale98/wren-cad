@@ -20,6 +20,14 @@ import { featureMeta } from './featureMeta';
 import type { StatusLine } from './featureStatus';
 import { SketchEye } from './SketchEye';
 
+/**
+ * How far a row stands in. A nested sketch has no grip and no chevron, so its icon is put past the
+ * icon of its feature, which has both: 48 px (68 on touch) from the start of the row.
+ */
+function rowIndent(indent: number, indentPx: number, nested: boolean, touch: boolean): number {
+  return nested ? (indent - 1) * indentPx + (touch ? 80 : 60) : indent * indentPx;
+}
+
 /** The visible body of a feature row: grip, nest toggle, icon, name (inline rename), status, eye, menu. */
 export function FeatureRowBody({
   shakeKey,
@@ -49,6 +57,7 @@ export function FeatureRowBody({
   suppressOverridden,
   renaming,
   rowKey,
+  onEdit,
   onRename,
   setRenaming,
   refocus,
@@ -90,6 +99,7 @@ export function FeatureRowBody({
   suppressOverridden?: boolean;
   renaming: boolean;
   rowKey: string;
+  onEdit: FeatureTreeProps['onEdit'];
   onRename: FeatureTreeProps['onRename'];
   setRenaming(key: string | null): void;
   refocus(key: string): void;
@@ -108,10 +118,14 @@ export function FeatureRowBody({
   return (
     <m.div
       key={shakeKey}
+      // As in other CAD programs, a double click opens what it hits; F2 or the menu renames.
+      onDoubleClick={() => {
+        if (!renaming) onEdit?.(f.id);
+      }}
       initial={isShaking ? { x: 9 } : false}
       animate={{ x: 0 }}
       transition={rejectSpring}
-      style={indent ? { marginLeft: indent * indentPx } : undefined}
+      style={indent ? { marginLeft: rowIndent(indent, indentPx, nested, touch) } : undefined}
       className={cn(
         'flex items-start gap-2 rounded-[9px] pr-1 pl-1 transition-colors duration-fast',
         rowH,
@@ -208,13 +222,7 @@ export function FeatureRowBody({
             className="h-6 w-full min-w-0 rounded-[6px] bg-surface px-1.5 text-ui text-fg shadow-[inset_0_0_0_2px_var(--color-accent)] outline-none"
           />
         ) : (
-          // biome-ignore lint/a11y/noStaticElementInteractions: double-click rename; keyboard uses Enter/F2 on the row
           <span
-            onDoubleClick={(e) => {
-              if (!onRename) return;
-              e.stopPropagation();
-              setRenaming(rowKey);
-            }}
             className={cn(
               'block truncate text-ui leading-[22px] font-medium',
               rolled && !suppressed && 'text-fg-subtle',

@@ -1,5 +1,16 @@
 import { devices, expect, type Locator, type Page, test } from '@playwright/test';
-import { addBox, app, boot, cameraStill, palette, topCenter, touch, touchStats } from './helpers';
+import {
+  addBox,
+  app,
+  boot,
+  cameraStill,
+  done,
+  palette,
+  toPage,
+  topCenter,
+  touch,
+  touchStats,
+} from './helpers';
 import { expectTouchTarget } from './targets';
 
 /**
@@ -124,7 +135,7 @@ async function boxScene(page: Page, tap = false) {
   await addBox(page);
   await app(page).idle();
   if (tap) await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).tap();
-  else await page.keyboard.press('Escape');
+  else await done(page);
   await cameraStill(page);
 }
 
@@ -143,9 +154,8 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   const a = app(page);
   await expect(chip(page)).toHaveCount(0);
 
-  await palette(page, 'Section view');
-  await panel(page).getByRole('switch', { name: 'Section view' }).click();
-  await expect.poll(async () => (await probe(page)).sectionActive).toBe(true);
+  await palette(page, 'Section');
+  await expect.poll(async () => (await probe(page)).sectionActive).toBe(true); // on as it opens
   await expect(chip(page)).toBeVisible();
   await chipIsClear(page);
   await expectPlane(page, 0, 0);
@@ -272,8 +282,7 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   await page.mouse.click(top.x, top.y); // a face to push/pull, picked before the cut hides it
   await a.idle();
   expect((await a.ui()).selection).toEqual(['face']);
-  await palette(page, 'Section view');
-  await panel(page).getByRole('switch', { name: 'Section view' }).click();
+  await palette(page, 'Section');
   await expect(chip(page)).toBeVisible();
   expect((await a.ui()).section.tiltU).toBe(0); // a new section starts level
   await expect.poll(async () => Object.keys((await a.sectionGrips()) ?? {})).toHaveLength(3);
@@ -292,6 +301,39 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   await expect.poll(async () => (await probe(page)).sectionActive).toBe(false);
 });
 
+test('a wall is measured between its two cut edges, without the plane getting in the way', async ({
+  page,
+}) => {
+  test.slow();
+  await boxScene(page);
+  const a = app(page);
+  const b = (await a.regen())?.bodies[0]?.bbox;
+  if (!b) throw new Error('no body');
+  await palette(page, 'Section');
+  await expect.poll(async () => (await probe(page)).cutSegments).toBeGreaterThanOrEqual(4);
+  await page.screenshot({ path: 'test-results/section-hatch.png' });
+  const [min, max] = [b.min as V3, b.max as V3];
+  const z = (min[2] + max[2]) / 2;
+  const y = (min[1] + max[1]) / 2;
+
+  await page.keyboard.press('m');
+  await expect(page.getByTestId('measure-inspector')).toBeVisible();
+  // The arrow and the arcs of the plane leave the view: a click there is for the measurement.
+  await expect.poll(async () => await a.sectionGrips()).toBeNull();
+  await a.idle();
+  for (const x of [min[0], max[0]]) {
+    const p = await toPage(page, [x, y, z]);
+    await page.mouse.click(p.x, p.y);
+    await a.idle();
+  }
+  const m = (await a.ui()).measure;
+  expect(m?.picks).toEqual(['face', 'face']);
+  expect(m?.results.at(-1)?.distance?.value).toBeCloseTo(max[0] - min[0], 6);
+  await page.screenshot({ path: 'test-results/section-measure.png' });
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => Object.keys((await a.sectionGrips()) ?? {})).toHaveLength(3);
+});
+
 test.describe('tablet', () => {
   test.use({
     viewport: { width: 1180, height: 820 },
@@ -307,8 +349,7 @@ test.describe('tablet', () => {
     test.slow();
     await boxScene(page, true);
     const a = app(page);
-    await palette(page, 'Section view');
-    await panel(page).getByRole('switch', { name: 'Section view' }).tap();
+    await palette(page, 'Section');
     await expect.poll(async () => (await probe(page)).sectionActive).toBe(true);
     await chipIsClear(page);
     for (const name of ['Flip', 'Edit', 'Exit section'])
@@ -370,7 +411,6 @@ test.describe('phone', () => {
       .getByRole('group', { name: 'Viewer tools' })
       .getByRole('button', { name: 'Section' })
       .tap();
-    await panel(page).getByRole('switch', { name: 'Section view' }).tap();
     await expect.poll(async () => (await probe(page)).sectionActive).toBe(true);
     // M3.8: while the sheet shows the Section tab, the tab is the one home of the controls.
     await expect(chip(page)).toHaveCount(0);

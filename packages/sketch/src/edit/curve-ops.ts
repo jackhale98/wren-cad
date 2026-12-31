@@ -15,7 +15,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { Id, SketchBSpline, SketchEllipticArc, SketchEntity, Vec2 } from '@wren-cad/contracts';
+import type {
+  Id,
+  SketchBSpline,
+  SketchConstraint,
+  SketchEllipticArc,
+  SketchEntity,
+  Vec2,
+} from '@wren-cad/contracts';
 import { type SplineGeom, splineBasis, subSpline } from '../bspline';
 import {
   angle0,
@@ -30,7 +37,7 @@ import {
   splineGeom,
   TAU,
 } from '../geometry';
-import { refuse, type SketchDraft, type SketchEditResult } from './draft';
+import { endPoints, refuse, type SketchDraft, type SketchEditResult } from './draft';
 
 export interface CurveHit {
   /** Parameter on the trimmed curve. */
@@ -131,13 +138,6 @@ export function curveIntersections(
 }
 
 /** End points of a curve entity (for coincident attachments at a cut). */
-export function endPoints(e: SketchEntity): Id[] {
-  if (e.kind === 'line' || e.kind === 'arc' || e.kind === 'ellipticArc') return [e.start, e.end];
-  if (e.kind === 'bspline' && !e.periodic)
-    return [e.poles[0] as Id, e.poles[e.poles.length - 1] as Id];
-  return [];
-}
-
 /** Hits of other curves (own extents) on `carrier`, as parameters of the trimmed curve. */
 export function hitsOn(
   k: SketchDraft,
@@ -172,11 +172,51 @@ function attach(k: SketchDraft, pid: Id, hit: CurveHit) {
   else k.constrain({ kind: 'pointOn', point: pid, on: hit.other });
 }
 
-/** Removes a curve, the constraints on it and its now-unused points. */
-function deleteCurve(k: SketchDraft, e: SketchEntity, points: Id[]) {
+/**
+ * The other piece of a curve that a trim split in two: on the same line, or the same circle or
+ * ellipse and kept equal to it.
+ */
+function otherPiece(k: SketchDraft, e: SketchEntity): Id | null {
+  const joined = (test: (c: SketchConstraint) => boolean) => k.constraints.some(test);
+  for (const o of k.entities) {
+    if (o.id === e.id || o.kind !== e.kind) continue;
+    if (o.kind === 'line' && e.kind === 'line') {
+      const on = (p: Id, line: Id) =>
+        joined((c) => c.kind === 'pointOn' && c.point === p && c.on === line);
+      if ((on(o.start, e.id) && on(o.end, e.id)) || (on(e.start, o.id) && on(e.end, o.id)))
+        return o.id;
+    } else if ('center' in o && 'center' in e && o.center === e.center) {
+      const equal = joined(
+        (c) =>
+          c.kind === 'equal' && ((c.a === e.id && c.b === o.id) || (c.a === o.id && c.b === e.id)),
+      );
+      if (equal) return o.id;
+    }
+  }
+  return null;
+}
+
+/** Whether a constraint on a line is about how long it is, or where its middle is. */
+export function aboutLength(k: SketchDraft, c: SketchConstraint, lineId: Id): boolean {
+  return (
+    c.kind === 'length' ||
+    (c.kind === 'midpoint' && c.line === lineId) ||
+    ((c.kind === 'hDistance' || c.kind === 'vDistance') && c.a === lineId && c.b === lineId) ||
+    (c.kind === 'equal' && k.get(c.a)?.kind === 'line' && k.get(c.b)?.kind === 'line')
+  );
+}
+
+/**
+ * Removes a curve and its now-unused points. What is said about it is then said about the other
+ * piece of the same curve, if a trim has split it: its size, what it touches, how it runs.
+ */
+export function deleteCurve(k: SketchDraft, e: SketchEntity, points: Id[]) {
+  const heir = otherPiece(k, e);
+  k.cutOut(e.id, null, null);
   for (const c of k.constraintsOn(e.id)) {
     if (c.kind === 'offset') continue;
-    k.dropConstraint(c.id, `${k.name(e.id)} was deleted`);
+    if (heir !== null && !aboutLength(k, c, e.id)) k.retarget(c, e.id, heir);
+    else k.dropConstraint(c.id, `${k.name(e.id)} was deleted`);
   }
   k.removeEntity(e.id);
   for (const p of points) k.dropIfOrphan(p, `${k.name(e.id)} was deleted`);
@@ -231,6 +271,7 @@ export function trimCurve(k: SketchDraft, e: SketchEntity, pick: Vec2): SketchEd
     if (cuts.length === 1)
       return refuse(`${name} crosses only one curve; trimming an ellipse needs two`);
     const { before, after } = aroundPick(cuts, ellipseParam(g, pick));
+    k.cutOut(e.id, before.p, after.p);
     const s = k.point(after.p, e.construction);
     const t = k.point(before.p, e.construction);
     const arc: SketchEllipticArc = {
@@ -275,6 +316,7 @@ function trimEllipticArc(k: SketchDraft, e: SketchEllipticArc, pick: Vec2): Sket
     deleteCurve(k, e, [e.center, e.start, e.end]);
     return k.finish(`Delete ${name}`);
   }
+  k.cutOut(e.id, below?.p ?? null, above?.p ?? null);
   const moveEnd = (which: 'start' | 'end', hit: CurveHit) => {
     const cur = k.get(e.id) as SketchEllipticArc;
     const old = cur[which];
@@ -391,6 +433,7 @@ function trimSpline(k: SketchDraft, e: SketchBSpline, pick: Vec2): SketchEditRes
     if (cuts.length === 1)
       return refuse(`${name} crosses only one curve; trimming a closed spline needs two`);
     const { before, after } = aroundPick(cuts, tp);
+    k.cutOut(e.id, before.p, after.p);
     const sub = subSpline(g, after.t, before.t);
     const next = splineEntity(k, e, sub, e.id);
     k.replace(next);
@@ -415,6 +458,7 @@ function trimSpline(k: SketchDraft, e: SketchBSpline, pick: Vec2): SketchEditRes
     deleteCurve(k, e, oldPoles);
     return k.finish(`Delete ${name}`);
   }
+  k.cutOut(e.id, below?.p ?? null, above?.p ?? null);
   const first = oldPoles[0] as Id;
   const last = oldPoles[oldPoles.length - 1] as Id;
   if (!below && above) {

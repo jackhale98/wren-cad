@@ -1681,6 +1681,10 @@
             "a": {
               "$ref": "#/definitions/Id"
             },
+            "across": {
+              "const": true,
+              "type": "boolean"
+            },
             "b": {
               "$ref": "#/definitions/Id"
             },
@@ -1915,6 +1919,10 @@
             "label": {
               "$ref": "#/definitions/Vec2"
             },
+            "reversed": {
+              "const": true,
+              "type": "boolean"
+            },
             "value": {
               "$ref": "#/definitions/Expr"
             }
@@ -1972,7 +1980,7 @@
           "type": "object"
         }
       ],
-      "description": "Conventions (normative): angles are CCW from `a` to `b`, reference values reported in [0, 2π); `hDistance`/`vDistance` are signed b − a (with `a === b` = a line: end − start); distances to circles/arcs measure to the curve; `diameter` solves as radius = value / 2.\n\nDimensions. `driving: true` constrains the solver with `value`; `driving: false` is a reference (driven) dimension whose value is **measured** after solving (planegcs non-driving constraints are unreliable — PLAN §3). `label` positions the text in sketch space for display."
+      "description": "Conventions (normative): angles are CCW from `a` to `b`, reference values reported in [0, 2π); `hDistance`/`vDistance` are signed b − a (with `a === b` = a line: end − start); distances to circles/arcs measure to the curve; `diameter` solves as radius = value / 2. With `across`, `b` of a `distance` is a centre line and the value is the diameter about it, twice the distance: how half a turned part is dimensioned.\n\nDimensions. `driving: true` constrains the solver with `value`; `driving: false` is a reference (driven) dimension whose value is **measured** after solving (planegcs non-driving constraints are unreliable — PLAN §3). `label` positions the text in sketch space for display."
     },
     "DimensionText": {
       "additionalProperties": false,
@@ -2167,6 +2175,16 @@
         },
         "template": {
           "$ref": "#/definitions/TemplateBinding"
+        },
+        "uncut": {
+          "description": "Components that sections leave whole (ISO 128: shafts, bolts, keys, ribs are not cut lengthwise): paths as `Balloon.path`, for every section of the drawing. A path to a sub-assembly covers what is in it. A set, kept sorted; a component that is gone is dropped by the next edit and otherwise ignored. Only in drawings of assemblies; absent when empty.",
+          "items": {
+            "items": {
+              "$ref": "#/definitions/Id"
+            },
+            "type": "array"
+          },
+          "type": "array"
         },
         "units": {
           "const": "mm",

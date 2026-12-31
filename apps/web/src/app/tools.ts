@@ -2,10 +2,10 @@
  * Tool and prompt state: running a tool, feature tools and their pick sequences, cutting and the bubble actions.
  */
 
-import type { EntityRef, Feature, SketchFeature } from '@wren-cad/contracts';
+import type { EntityRef, Feature, Part, PickHit, SketchFeature } from '@wren-cad/contracts';
 import type { ToolId } from '@wren-cad/ui';
 import {
-  defaultAxisFor,
+  consumedSketchRefs,
   FEATURE_PICKS,
   type FeatureTool,
   isFeatureTool,
@@ -19,21 +19,25 @@ import {
   newRevolve,
   newRevolveCut,
   TOOL_NEEDS,
+  unsetRef,
 } from '../features/factories';
+import { onlyRegion, revolveAxis } from '../features/revolve-axis';
 import { acceptsFor, applyPick } from '../selection/pick';
 import type { BubbleActionId } from './gestures';
+import type { SelectionItem } from './state';
 import type { Workbench } from './workbench';
 import { emptyField } from './workbench-util';
 
 export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
   if (wb.ui.get().sketch) return;
-  const part = wb.part;
-  if (!part) return;
+  // Before the part: an assembly is cut the same way.
   if (tool === 'section') {
     if (wb.ui.get().section.open) wb.closeSection();
     else wb.openSection();
     return;
   }
+  const part = wb.part;
+  if (!part) return;
   if (tool === 'measure') {
     if (wb.ui.get().measure?.active) wb.measure.stop();
     else await wb.measure.start(wb.ui.get().selection.map((s) => s.hit));
@@ -45,7 +49,12 @@ export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
   if (u.welcome) wb.patchUi({ welcome: false });
   if (u.measure?.active) wb.measure.stop();
   const need = TOOL_NEEDS[tool];
-  const picked = u.selection.filter((s) => need.kinds.includes(s.hit.kind));
+  let picked: readonly Pick<SelectionItem, 'hit' | 'ref'>[] = u.selection.filter((s) =>
+    need.kinds.includes(s.hit.kind),
+  );
+  const turns = tool === 'revolve' || tool === 'revolveCut';
+  const only = turns && u.selection.length === 0 ? freeRegion(wb, part) : null;
+  if (only) picked = [{ hit: only, ref: null }];
   if (tool === 'pushPull' && picked.length > 0 && picked.length === u.selection.length) {
     // Select first: the arrow appears on the selected face(s).
     if (wb.pushPull.start(picked.map((s) => s.hit))) {
@@ -53,7 +62,11 @@ export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
       return;
     }
   }
-  if (picked.length === 0 || picked.length !== u.selection.length || tool === 'pushPull') {
+  if (
+    picked.length === 0 ||
+    (!only && picked.length !== u.selection.length) ||
+    tool === 'pushPull'
+  ) {
     // Act first, select second.
     wb.pushPull.cancel();
     wb.patchUi({
@@ -91,6 +104,7 @@ export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
   wb.patchUi({ prompt: null, selection: [], lastTool: tool });
   const bodies = wb.regen.get()?.result.bodies.length ?? 0;
   let feature: Feature;
+  let pick: string | undefined = need.path;
   switch (tool) {
     case 'sketch':
       return wb.startSketch(refs[0] as EntityRef);
@@ -106,10 +120,12 @@ export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
         (f): f is SketchFeature =>
           f.type === 'sketch' && (refs[0]?.name ?? '').startsWith(`S${f.id}:`),
       );
+      const axis = (sk && (await axisOf(wb, sk, refs))) ?? unsetRef('edge');
       feature =
-        tool === 'revolve'
-          ? newRevolve(part, refs, defaultAxisFor(sk), bodies)
-          : newRevolveCut(part, refs, defaultAxisFor(sk));
+        tool === 'revolve' ? newRevolve(part, refs, axis, bodies) : newRevolveCut(part, refs, axis);
+      // A click on the region that was taken by itself would only take it out again.
+      if (axis.name === '') pick = '/axis';
+      else if (only) pick = undefined;
       break;
     }
     case 'fillet':
@@ -119,7 +135,34 @@ export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
       feature = newChamfer(part, refs);
       break;
   }
-  wb.addFeature(feature, need.path);
+  wb.addFeature(feature, pick);
+}
+
+/** The only region there is to turn, as if it had been clicked. */
+function freeRegion(wb: Workbench, part: Part): PickHit | null {
+  const result = wb.regen.get()?.result;
+  const used = part.features.flatMap(consumedSketchRefs);
+  const r = result
+    ? onlyRegion(result.sketches, (id) => used.some((x) => x.name.startsWith(`S${id}:`)))
+    : null;
+  if (!r) return null;
+  const at = { index: r.index, entity: r.name, point: [0, 0, 0] as [number, number, number] };
+  return { bodyId: r.sketch, kind: 'region', ...at, distancePx: 0 };
+}
+
+/** What a new revolve turns around, when its sketch says so (features/revolve-axis.ts). */
+async function axisOf(
+  wb: Workbench,
+  sketch: SketchFeature,
+  profile: readonly EntityRef[],
+): Promise<EntityRef | null> {
+  const axis = revolveAxis(
+    sketch,
+    profile.map((r) => r.name),
+  );
+  if (!axis || 'origin' in axis) return axis?.origin ?? null;
+  const at = { index: 0, entity: axis.line, point: [0, 0, 0] as [number, number, number] };
+  return wb.refFor({ bodyId: sketch.id, kind: 'sketchCurve', ...at, distancePx: 0 }, 'edge');
 }
 
 export async function startFeatureTool(wb: Workbench, tool: FeatureTool): Promise<void> {
@@ -152,6 +195,7 @@ export async function startFeatureTool(wb: Workbench, tool: FeatureTool): Promis
   const next = steps.find((s, i) => (i > 0 || !filledFirst) && emptyField(feature, s.path));
   wb.patchUi({ lastTool: tool });
   wb.addFeature(feature, next?.path);
+  if (tool === 'thread' && filledFirst) await wb.making.sizeThread();
 }
 
 export function cutSelection(wb: Workbench): Promise<void> {

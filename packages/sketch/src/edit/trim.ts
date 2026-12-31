@@ -11,17 +11,19 @@
  *    every curve stops at them too.
  *
  * Rewiring: every new end is attached where it was cut, with `coincident` when it lands on another
- * entity's end point and `pointOn` otherwise. Constraints that no longer apply are dropped and
- * reported in `notes`: those on end points that were trimmed away or moved, length-like ones on a
- * shortened line (`length`, `equal` length, `midpoint`, its own h/v extent), and an offset pair
- * whose target was trimmed (it would pull the end back).
+ * entity's end point and `pointOn` otherwise. What is said about the curve stays with what is left
+ * of it: a line's length becomes the distance between the points it measured, and when the last
+ * piece of one half of a split curve goes, its dimensions and relations go over to the other half.
+ * Constraints that no longer apply are dropped and reported in `notes`: those on end points that
+ * were trimmed away, `equal` length and `midpoint` of a shortened line, and an offset pair whose
+ * target was trimmed (it would pull the end back).
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import type { Id, SketchEntity, Vec2 } from '@wren-cad/contracts';
 import { dist, type ParamCurve, TAU } from '../geometry';
-import { extendCurve, hitsOn, trimCurve } from './curve-ops';
+import { aboutLength, deleteCurve, extendCurve, hitsOn, trimCurve } from './curve-ops';
 import {
   arcEnd,
   arcStart,
@@ -133,16 +135,25 @@ function attach(k: SketchDraft, pid: Id, hit: Hit) {
   else k.constrain({ kind: 'pointOn', point: pid, on: hit.other });
 }
 
-/** Drops constraints that measure a line's length (it changed). */
-function dropLengthConstraints(k: SketchDraft, lineId: Id, why: string) {
+/**
+ * Constraints that measure a line's length, after it changed. A dimension stays where it was if the
+ * two points it measured are still there (`from`, `to`): it is the distance between them now.
+ */
+function settleLength(
+  k: SketchDraft,
+  lineId: Id,
+  why: string,
+  from: Id | null = null,
+  to: Id | null = null,
+) {
   for (const c of k.constraintsOn(lineId)) {
-    if (k.addedConstraints.includes(c.id)) continue;
-    const lengthy =
-      c.kind === 'length' ||
-      (c.kind === 'midpoint' && c.line === lineId) ||
-      ((c.kind === 'hDistance' || c.kind === 'vDistance') && c.a === lineId && c.b === lineId) ||
-      (c.kind === 'equal' && k.get(c.a)?.kind === 'line' && k.get(c.b)?.kind === 'line');
-    if (lengthy) k.dropConstraint(c.id, why);
+    if (k.addedConstraints.includes(c.id) || !aboutLength(k, c, lineId)) continue;
+    if (from !== null && to !== null && c.kind === 'length') {
+      const { line: _, ...rest } = c;
+      k.updateConstraint({ ...rest, kind: 'distance', a: from, b: to });
+    } else if (from !== null && to !== null && (c.kind === 'hDistance' || c.kind === 'vDistance'))
+      k.updateConstraint({ ...c, a: from, b: to });
+    else k.dropConstraint(c.id, why);
   }
 }
 
@@ -162,31 +173,24 @@ export function releaseOffsetTarget(k: SketchDraft, id: Id, why: string) {
   }
 }
 
-/** Removes an entity, its constraints and its now-unused points. */
-function deleteCurve(k: SketchDraft, e: Curved) {
-  const points =
-    e.kind === 'circle'
-      ? [e.center]
-      : e.kind === 'arc'
-        ? [e.center, e.start, e.end]
-        : [e.start, e.end];
-  for (const c of k.constraintsOn(e.id)) {
-    if (c.kind === 'offset') continue;
-    k.dropConstraint(c.id, `${k.name(e.id)} was deleted`);
-  }
-  k.removeEntity(e.id);
-  for (const p of points) k.dropIfOrphan(p, `${k.name(e.id)} was deleted`);
-}
+const pointsOf = (e: Curved): Id[] =>
+  e.kind === 'circle'
+    ? [e.center]
+    : e.kind === 'arc'
+      ? [e.center, e.start, e.end]
+      : [e.start, e.end];
 
-/** Moves one end of a line or arc to a cut point (a new point; the old one goes if unused). */
-function moveEnd(k: SketchDraft, id: Id, which: 'start' | 'end', hit: Hit): Id {
+/**
+ * Moves one end of a line or arc to a cut point (a new point; the old one goes if unused).
+ * Returns the point that is left where the end was, if there is one.
+ */
+function moveEnd(k: SketchDraft, id: Id, which: 'start' | 'end', hit: Hit): Id | null {
   const e = k.get(id) as Extract<SketchEntity, { kind: 'line' | 'arc' }>;
   const old = e[which];
   const p = k.point(hit.p, e.construction);
   k.replace({ ...e, [which]: p });
   attach(k, p, hit);
-  k.dropIfOrphan(old, 'its end was trimmed away');
-  return p;
+  return k.dropIfOrphan(old, 'its end was trimmed away');
 }
 
 /** Moves tangency to `piece` where the tangent curve meets the piece rather than the original. */
@@ -242,7 +246,7 @@ export function trimEntity(
       if (!angles.some((a) => Math.abs(a.t - h.t) < eps || Math.abs(a.t - h.t) > TAU - eps))
         angles.push(h);
     if (angles.length === 0) {
-      deleteCurve(k, e);
+      deleteCurve(k, e, pointsOf(e));
       return k.finish(`Delete ${name}`);
     }
     if (angles.length === 1)
@@ -257,6 +261,7 @@ export function trimEntity(
     for (const h of [...angles].reverse()) {
       if (h.t > tp) after = h;
     }
+    k.cutOut(id, before.p, after.p);
     const s = k.point(after.p, e.construction);
     const t = k.point(before.p, e.construction);
     k.replace({
@@ -282,13 +287,16 @@ export function trimEntity(
   tp = Math.min(range, Math.max(0, tp));
   const { below, above, inner } = bracket(hits, tp, 0, range, eps);
   if (inner.length === 0) {
-    deleteCurve(k, e);
+    deleteCurve(k, e, pointsOf(e));
     return k.finish(`Delete ${name}`);
   }
+  k.cutOut(id, below?.p ?? null, above?.p ?? null);
+  let from: Id | null = e.start;
+  let to: Id | null = e.end;
   if (!below && above) {
-    moveEnd(k, id, 'start', above);
+    from = moveEnd(k, id, 'start', above);
   } else if (below && !above) {
-    moveEnd(k, id, 'end', below);
+    to = moveEnd(k, id, 'end', below);
   } else if (below && above) {
     // Split: the original keeps [start, below], a new entity takes [above, end].
     const farEnd = e.end;
@@ -309,7 +317,7 @@ export function trimEntity(
     }
     retargetTangents(k, id, piece, farEnd);
   }
-  if (e.kind === 'line') dropLengthConstraints(k, id, `${name} was trimmed`);
+  if (e.kind === 'line') settleLength(k, id, `${name} was trimmed`, from, to);
   releaseOffsetTarget(k, id, `${name} was trimmed`);
   return k.finish(`Trim ${name}`);
 }
@@ -373,7 +381,7 @@ export function extendEntity(
   for (const c of k.constraintsOn(pid)) k.dropConstraint(c.id, `the end of ${name} moved`);
   k.setPos(pid, best.p);
   attach(k, pid, best);
-  if (e.kind === 'line') dropLengthConstraints(k, id, `${name} was extended`);
+  if (e.kind === 'line') settleLength(k, id, `${name} was extended`);
   releaseOffsetTarget(k, id, `${name} was extended`);
   return k.finish(`Extend ${name}`);
 }

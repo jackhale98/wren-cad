@@ -50,7 +50,7 @@ test('the command bar is grouped, keyboard-navigable, and remembers the last-use
   await page.keyboard.press('ArrowRight');
   await expect(toolGroup(page, 'solid')).toBeFocused();
 
-  // ArrowUp opens; the face tool has focus; arrows move inside; Escape closes and returns.
+  // ArrowUp opens; the tool used last has focus; arrows move inside; Escape closes and returns.
   await page.keyboard.press('ArrowUp');
   await expect(page.getByTestId('tool-flyout')).toBeVisible();
   await expect(toolButton(page, 'extrude')).toBeFocused();
@@ -70,17 +70,19 @@ test('the command bar is grouped, keyboard-navigable, and remembers the last-use
   await expect(page.getByTestId('tool-flyout')).not.toContainText('Coming in');
   await page.keyboard.press('Escape');
 
-  // Choosing a tool makes it the category's face, and it survives a reload (per user).
+  // A category keeps its name; the keyboard starts at the tool used last, also after a reload.
   await toolGroup(page, 'solid').click();
   await toolButton(page, 'revolve').click();
-  await expect(page.getByRole('button', { name: 'Revolve, Solid tools' })).toBeVisible();
+  await expect(toolGroup(page, 'solid')).toHaveText('Solid');
   await page.keyboard.press('Escape');
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('whittle.lastTools')))
     .toContain('"solid":"revolve"');
   await app(page).flushSave();
   await boot(page);
-  await expect(page.getByRole('button', { name: 'Revolve, Solid tools' })).toBeVisible();
+  await toolGroup(page, 'solid').focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(toolButton(page, 'revolve')).toBeFocused();
 });
 
 test('sketches nest under the feature that uses them; shared ones show a badge; delete asks inline', async ({
@@ -145,19 +147,22 @@ test('sketches nest under the feature that uses them; shared ones show a badge; 
   await page.keyboard.press('ArrowDown');
   await expect(rollback).toHaveAttribute('aria-valuenow', '2');
 
-  // 'Selecting' a nested sketch opens sketch mode as before.
-  await nested.dblclick({ position: { x: 150, y: 10 } }).catch(() => {});
-  await page.keyboard.press('Escape');
+  // A double-click on a nested sketch opens it.
+  await nested.dblclick({ position: { x: 150, y: 10 } });
+  await expect.poll(async () => (await a.ui()).sketch).not.toBeNull();
+  await page.getByTestId('finish-sketch').click();
+  await a.idle();
 
-  // Two consumers: the sketch is top-level again, with "used by 2".
+  // Two consumers: the sketch stays where it is, now with "used by 2".
   await extrudeOnce('5');
   await expect(items(page)).toHaveCount(3);
-  const shared = items(page).filter({ hasText: 'Sketch 1' });
-  await expect(shared).toHaveAttribute('aria-level', '1');
+  const shared = items(page).nth(1);
+  await expect(shared).toContainText('Sketch 1');
+  await expect(shared).toHaveAttribute('aria-level', '2');
   await expect(shared.getByTestId('used-by')).toHaveText('used by 2');
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/tree-shared-badge.png` });
 
-  // Deleting one consumer folds the sketch back under the other.
+  // Deleting the other one leaves the sketch where it is, without the badge.
   await items(page).filter({ hasText: 'Extrude 2' }).focus();
   await page.keyboard.press('Delete');
   await a.idle();

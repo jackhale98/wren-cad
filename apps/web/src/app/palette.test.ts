@@ -7,12 +7,10 @@ const ids = [
   'full-editor',
   'box',
   'cylinder',
-  'plane',
   'boolean',
   'new-drawing',
   'new-part',
   'duplicate-part',
-  'section',
   'undo',
   'open-file',
 ];
@@ -24,13 +22,7 @@ const offered = (fullEditor: boolean, tier: 'phone' | 'tablet' | 'desktop') =>
 
 describe('palette commands by capability', () => {
   it('the phone review layout keeps viewing, files and Settings, and drops what edits the model', () => {
-    expect(offered(false, 'phone')).toEqual([
-      'settings',
-      'full-editor',
-      'section',
-      'undo',
-      'open-file',
-    ]);
+    expect(offered(false, 'phone')).toEqual(['settings', 'full-editor', 'undo', 'open-file']);
   });
   it('an assembly has no use for what makes or changes the features of a part', () => {
     const caps = capabilitiesFor('desktop', { fullEditor: true });
@@ -40,7 +32,6 @@ describe('palette commands by capability', () => {
       'full-editor',
       'new-drawing',
       'new-part',
-      'section',
       'undo',
       'open-file',
     ]);

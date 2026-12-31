@@ -6,11 +6,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type { AttentionCause, Feature, Id } from '@wren-cad/contracts';
+import type { AttentionCause, Feature, Id, UnresolvedRef } from '@wren-cad/contracts';
 import { entityRefs } from '@wren-cad/document';
 import {
   type CauseEnv,
   changeCause,
+  components,
   nameTags,
   refIdentity,
   stillHolds,
@@ -22,6 +23,8 @@ import {
 } from './cause';
 import { stableStringify } from './hash';
 import { definition } from './helpers';
+import { mentionsImport } from './imports';
+import { baseName } from './resolve';
 import type { EntryResult, WalkContext } from './state';
 import type { RegenFeatureStatus } from './types';
 
@@ -189,4 +192,25 @@ export function causeLabel(f: Feature, pointer: string): string {
     return (c && DIMENSION_LABELS[c.kind]) ?? 'Dimension';
   }
   return fieldLabel(f, pointer);
+}
+
+/**
+ * The failed feature these unresolved references are waiting for, or undefined when they are lost
+ * for another reason. A reference waits when the faces it names are all there on a body that lacks
+ * a failed feature, only not split or not meeting the way they were: that can come back with the
+ * feature, so it must not be picked again. A face that is gone altogether was not the failed
+ * feature's to make (its own names carry its tag), and imported names are only an order.
+ */
+export function lostTo(ctx: WalkContext, unresolved: readonly UnresolvedRef[]): Id | undefined {
+  for (const [body, failed] of ctx.tainted) {
+    const naming = ctx.state.bodies.get(body)?.naming;
+    if (!naming) continue;
+    const faces = new Set(naming.filter((n) => n.kind === 'face').map((n) => baseName(n.name)));
+    for (const { ref } of unresolved) {
+      if (ref.kind !== 'face' && ref.kind !== 'edge' && ref.kind !== 'vertex') continue;
+      if (mentionsImport(ref.name, ctx.importIds)) continue;
+      if (components(ref.name).every((c) => faces.has(baseName(c)))) return failed;
+    }
+  }
+  return undefined;
 }

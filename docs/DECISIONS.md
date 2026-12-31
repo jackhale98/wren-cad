@@ -4248,3 +4248,111 @@ many solutions for every cursor position, and planegcs takes whichever its step 
   everything as before. A held point that would leap more than six times the cursor's step counts as stuck.
 - Rejected: weights that make far points reluctant. They still move a little, and a value that was 30 becomes 30.01.
 - The held system is smaller, so steps got faster: 0.1 ms median for 200 entities.
+
+## ADR-120: A failed feature stops only what needs it (engineer's review 2026-12-28, findings 1, 2, 17, 18; 2026-12-31, lead)
+
+One failed fillet used to block every later feature on the same body, and the shape from before the failure lay over the
+new one without a word. In a one-body part that meant: one bad radius, and the part was gone.
+
+- **Later features run on the body as it is.** The body is remembered as *lacking* the failed feature. A later feature
+  waits (`blocked`, naming the feature it waits for) only in three cases: a reference it needs was lost and the faces it
+  named are all still there, so the failed feature would have made it; a reference would only match under another name;
+  or the only body it could act on was never made.
+- **Nothing is rebound on a body that lacks a feature.** A match under another name could be a stand-in for the entity
+  the failed feature would have made. Repairing the failure must bring back the same model, so the stored name stays.
+- **The last good shape is shown only where there is nothing else to show**: for a body that is missing because its
+  feature failed. A line over the view says so and opens the feature. Where the body exists, what you see is the model.
+- Rejected: stopping the whole part at the first failure (SolidWorks' old way). It hides which later features are fine.
+
+**A feature made with a warning says so.** The kernel's warnings (the cut misses the body, the new material does not
+touch it) were in the status but shown nowhere. They are now under the row in the tree and in full in the inspector.
+- **A hole's points are projected onto its face** along the normal, however far away they lie. A sketch on the back of a
+  plate places holes in its front.
+- **A thread is judged by the side the material is on**: a shaft needs the major diameter, a bore the tap drill. Ø5 is
+  an M5 shaft and an M6 bore; checking against both let M6 onto a Ø5 shaft. Diameter and side come from the mesh of the
+  face (`cylinderOf`: the offset between two points along the change of normal is radius × change), which is exact at any
+  mesh quality and needs no kernel call. A new thread takes the size that fits; an existing one is never changed, only
+  warned about.
+
+## ADR-121: Making a feature: tried at once, one undo step, Esc drops it (engineer's review 2026-12-28, findings 12, 15, 16, 32, 41, 42; 2026-12-31, lead)
+
+A tool puts its feature into the document at once, and the picks fill it in. That keeps one source of truth and makes
+the inspector the same for new and old features. But it showed: a pattern was red before anything could be picked, Undo
+after Done left a broken half, and Esc left an empty feature in the tree.
+
+- **A feature is "being made" from its tool to Done** (`apps/web/src/app/making.ts`). Opening another feature, a sketch,
+  or editing anything else is Done too. Its steps stay separate meanwhile, so Undo takes back one pick. Done joins them
+  (`DocumentStore.mark` / `squash`): afterwards one Undo removes the feature, and one Redo brings it back whole.
+- **Esc and Cancel drop it.** Nothing is lost: Redo, or the button on the message, brings it back. An older feature
+  has nothing to cancel; Esc closes it, as before.
+- **What was never picked is not lost.** `missingPick` says what a feature still needs, in the order it is asked for.
+  While it is being made, that is the prompt's job and nothing is marked. After Done the row says "Pick the axis to repeat
+  around." instead of "its geometry is gone".
+- **The feature is tried while its references are picked.** The view is rolled back to the feature's input then, so picks
+  name what it starts from. The regen that shows it also runs the feature on a fork of the state
+  (`RegenResult.trial`, with the change preview of ADR-103): the solid of a hole or a cut, the new faces of a fillet, or
+  its error, straight after each pick. The fork's results stay in the cache, so Done computes nothing again.
+- Rejected: a feature that stays outside the document until Done. Undo, autosave, sync and the inspector would all need
+  a second path, and closing the tab would lose the work.
+
+**A tooltip no longer takes the first Esc.** Radix marks the key press as used when it closes a tooltip, and after a
+click in the toolbar one is usually open. `keyHandled` in packages/ui tells that apart from a press somebody used.
+
+## ADR-122: Sketching to size (engineer's review 2026-12-28, findings 13, 14, 19, 20, 31 to 39, 69, 70, 72, 79; 2026-12-31, lead)
+
+- **Sizes are typed while drawing** (`apps/web/src/sketch/sizes.ts`). Fields at the pointer show what the next click
+  decides. A digit goes into the first one, Tab to the next, Enter places the shape. What was typed becomes a driving
+  dimension, what was not stays under the pointer. Esc drops the typed values first.
+- **A constraint can be chosen first**, and then asks for its picks (`constrain.ts`). Every constraint lists the
+  picks it takes, so the menu, the prompt and the highlight under the pointer all say the same. Coincident of a point
+  and a line puts the one on the other; Horizontal takes a line or two points.
+- **Esc never leaves the sketch.** Pressed with nothing left to drop, it says that the sketch is still open and how to
+  finish it. Losing the sketch mode by pressing Esc once too often was the most frequent annoyance in the review.
+- **An angle is the one its label is put into**, always below 180°. The two values of four sectors need to be told apart
+  in the file: `reversed` on `angle`, version 7.
+- **A diameter across a centre line** is a `distance` with `across`: the label of a distance to a construction line or
+  an axis is put beyond that line. The solver gets half the value. Not a kind of its own: every place that knows
+  distances keeps working, and the flag can be switched on the label.
+- **The edges of the face under a sketch can be used without Convert** (`model-edges.ts`, `sketch-face-edges.ts`).
+  They are drawn faintly, under ids that never reach the document. The first constraint, dimension or curve that uses
+  an edge brings the whole edge in as linked construction geometry, as Convert would. Only what this sketch and
+  later features did not make is offered, and an edge that cannot be named is refused.
+  - They give fewer hints than the sketch's own geometry: no parallel, tangent or level with, because on a part with
+    many edges those hold by chance. At the same spot the sketch's own geometry wins.
+  - Rejected: converting the outline when the sketch opens (SolidWorks' "auto-project"). It fills every sketch with
+    references that nobody asked for, and each is one more thing to be lost.
+- **The nearest thing under the pointer is picked, points before curves, and the origin and axes last** among equals.
+- **The camera stays where it was put.** The view is fitted to a body once, when the first one arrives and nobody
+  has moved the camera yet. After that only when nothing of the part would be visible.
+- **A double-click opens** a feature from its row, and a sketch from its curves in the view. It used to rename;
+  F2, Enter and the menu still do.
+- **The grid lies on the plane you look along**, not always on the floor, and its chip shows the real step.
+
+## ADR-123: Features and the 3D view (engineer's review 2026-12-28, findings 28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78; 2026-12-31, lead)
+
+- **A click on the drilled face places a hole** (`apps/web/src/app/hole-points.ts`). The click becomes a point of a
+  sketch on that face ("Hole 1 positions") that is made with the first one and used by this hole alone. The file does
+  not change: a hole still refers to points of a sketch, so positions can be dimensioned, and old versions read it.
+  A position is rounded to a tenth of the grid. Every click is one step for Undo, whatever it had to make.
+  - A click on another face places nothing and says so. The hole would have to be projected from there, which is
+    right for a point that was drawn on purpose but not for a stray click.
+  - Rejected: coordinates in the hole feature. They could not be dimensioned to an edge.
+- **The outline of a section comes from the mesh** (`packages/viewport/src/contour.ts`, `cutView.ts`): one segment for
+  each triangle the plane cuts, in the main thread, because it is needed in the frame in which the plane moves. Above
+  400,000 cut triangles it waits until the plane rests. The hatch is drawn by the cap's shader, with its own direction
+  and spacing for each body.
+  - **A cut edge stands for the face it runs in.** Measure picks that face, so the thickness of a wall is the exact
+    distance the kernel gives, not one between mesh points. It never becomes a reference of its own: no feature may
+    depend on a view setting.
+- **A sketch is listed under the first feature that uses it** and stays there. It used to leave its parent when a second
+  feature took it, and the rows jumped under the pointer. Deleting a feature offers to delete a sketch with it only if
+  nothing else uses it, and moving one takes along only its own.
+- **A group in the command bar always shows its own icon and name.** The tool used last is only where the arrow keys
+  start. A slot that changes what it does cannot be learnt; the shortcut is for repeating a tool.
+- **"Which one?" is not asked when the answer makes no difference** (`apps/web/src/selection/curves.ts`): all candidates
+  are circles about one axis, or straight edges on one line, and the field takes an axis. That isn't a guess about a
+  reference: the first candidate is taken because the result is the same for all of them.
+- **A revolve takes its axis from the sketch** (`features/revolve-axis.ts`): the centre line, or else the origin axis,
+  that the profile lies along. When two are equally likely, or the profile is on both sides of it, the axis is asked for.
+- **Sizes of round things are diameters** when the whole circle is there, radii when it is an arc. The document package
+  decides that (`cylinder.ts`), for Measure and for the size of a thread.

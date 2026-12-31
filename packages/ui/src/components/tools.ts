@@ -74,6 +74,8 @@ export type AssemblyViewToolId = 'explode' | 'partsList';
 export interface ToolDef {
   id: ToolId;
   label: string;
+  /** Other words that find it in the command palette. */
+  keywords?: string;
   /** Single-key shortcut (PLAN 9.4) where one is defined. */
   shortcut?: string;
   /** Milestone (PLAN section 12) that ships this tool, shown as the disabled hint. */
@@ -103,11 +105,11 @@ export const tools: readonly ToolDef[] = [
   { id: 'mirror', label: 'Mirror', shortcut: 'I', Icon: FlipHorizontal2 },
   { id: 'linearPattern', label: 'Linear pattern', shortcut: 'N', Icon: Grid2x2 },
   { id: 'circularPattern', label: 'Circular pattern', shortcut: '⇧N', Icon: RotateCw },
-  { id: 'plane', label: 'Plane', shortcut: 'G', Icon: Layers },
+  { id: 'plane', label: 'Plane', keywords: 'offset reference plane', shortcut: 'G', Icon: Layers },
   { id: 'axis', label: 'Axis', shortcut: '⇧G', Icon: MoveDiagonal },
   { id: 'point', label: 'Point', shortcut: '⇧P', Icon: Crosshair },
   { id: 'measure', label: 'Measure', shortcut: 'M', Icon: Ruler },
-  { id: 'section', label: 'Section', Icon: Scissors },
+  { id: 'section', label: 'Section', keywords: 'section view, cut, slice', Icon: Scissors },
 ];
 
 /** Keys other modes own: Hide (H), sketch L / A / D / X, Space, view digits, Esc. */

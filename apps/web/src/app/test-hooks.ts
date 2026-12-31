@@ -157,6 +157,8 @@ export function testHooks(wb: Workbench) {
                 : null,
               tool: u.sketch.tool,
               dimPicks: u.sketch.dimPicks,
+              constraining: u.sketch.constraining,
+              cut: u.sketch.cut?.length ?? 0,
               editDimension: u.sketch.editDimension,
               shownRadius: shownRadius(
                 u.sketch.shown,

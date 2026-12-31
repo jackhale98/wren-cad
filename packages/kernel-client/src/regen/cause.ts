@@ -118,7 +118,7 @@ const TAG = /(?<![0-9A-Za-z])[FS]([0-9A-Za-z]+):/g;
 const BODY = /^[BF]([0-9A-Za-z]+)(?:#\d+)?$/;
 
 /** Splits `edge(a|b)` / `vertex(a|b|c)` into its components (top level only). */
-function components(name: string): string[] {
+export function components(name: string): string[] {
   const m = /^(?:edge|vertex)\((.*)\)(?:#\d+)?$/.exec(name);
   if (!m) return [name];
   const inner = m[1] as string;

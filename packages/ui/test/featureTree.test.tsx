@@ -101,11 +101,11 @@ describe('FeatureTree keyboard', () => {
     expect(p.onRename).toHaveBeenCalledTimes(1);
   });
 
-  it('double-click renames', async () => {
+  it('double-click opens the feature to edit it, as in other CAD programs; it does not rename', async () => {
     const p = setup();
     await userEvent.dblClick(screen.getByText('Extrude 1'));
-    await userEvent.keyboard('{Control>}a{/Control}Boss{Enter}');
-    expect(p.onRename).toHaveBeenCalledWith('F2', 'Boss');
+    expect(p.onEdit).toHaveBeenCalledWith('F2');
+    expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('opens the context menu with Shift+F10 and runs actions', async () => {

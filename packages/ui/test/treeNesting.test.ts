@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   allowedRollbacks,
   computeNesting,
+  movedWith,
+  ownSketches,
   planUnitMove,
   referencedNames,
   sharedCount,
@@ -83,13 +85,30 @@ describe('computeNesting', () => {
     expect(sharedCount(n, 'A')).toBe(0);
   });
 
-  it('keeps a shared sketch top-level with a used-by count', () => {
+  it('keeps a shared sketch under the first feature that uses it, with a used-by count', () => {
     const fs = [sketch('A'), extrude('E1', ['A']), extrude('E2', ['A'], { op: 'cut' } as never)];
     const n = computeNesting(fs);
-    expect(n.parentOf.size).toBe(0);
-    expect(topLevel(fs, n)).toEqual(['A', 'E1', 'E2']);
+    expect(n.parentOf.get('A')).toBe('E1');
+    expect(n.childrenOf.has('E2')).toBe(false);
+    expect(topLevel(fs, n)).toEqual(['E1', 'E2']);
     expect(sharedCount(n, 'A')).toBe(2);
     expect(n.consumers.get('A')).toEqual(['E1', 'E2']);
+    // It is not the first one's own: it stays when that is deleted, and when it moves down.
+    expect(ownSketches(n, 'E1')).toEqual([]);
+    expect(movedWith(fs, n, 'E1', 3)).toEqual([]);
+    expect(movedWith(fs, n, 'E1', 0)).toEqual(['A']);
+    expect(planUnitMove(fs, n, 'E1', 1)).toEqual([{ id: 'E1', from: 1, toIndex: 2 }]);
+  });
+
+  it('a feature moved above another one takes the shared sketch along, before both', () => {
+    const fs = [extrude('G', ['Z']), sketch('A'), extrude('E1', ['A']), extrude('E2', ['A'])];
+    const n = computeNesting(fs);
+    const order = fs.map((f) => f.id);
+    for (const s of planUnitMove(fs, n, 'E1', 0)) {
+      order.splice(order.indexOf(s.id), 1);
+      order.splice(s.toIndex, 0, s.id);
+    }
+    expect(order).toEqual(['A', 'E1', 'G', 'E2']);
   });
 
   it('keeps an unused sketch top-level (a new sketch until something consumes it)', () => {
@@ -124,7 +143,7 @@ describe('computeNesting', () => {
     // a sketch that is only the axis of one feature and the profile of another is shared
     const fs2 = [sketch('P'), sketch('L'), revolve('R', 'P', 'SL:e(e1)'), extrude('E', ['L'])];
     const n2 = computeNesting(fs2);
-    expect(n2.parentOf.has('L')).toBe(false);
+    expect(n2.parentOf.get('L')).toBe('R');
     expect(sharedCount(n2, 'L')).toBe(2);
   });
 
@@ -185,7 +204,7 @@ describe('allowedRollbacks / snapRollback', () => {
     expect(allowedRollbacks(fs, n)).toEqual([0, 2, 4]);
   });
   it('is every position when nothing is nested', () => {
-    const fs = [sketch('A'), extrude('E', ['A']), extrude('F', ['A'])];
+    const fs = [sketch('A'), sketch('B'), sketch('C')];
     expect(allowedRollbacks(fs, computeNesting(fs))).toEqual([0, 1, 2, 3]);
   });
   it('a non-adjacent nested sketch blocks everything between it and its feature', () => {

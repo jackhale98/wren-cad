@@ -111,14 +111,15 @@ export function ShellRoot({
   }, []);
 
   const { tools } = toolSets[props.toolSet ?? 'part'];
-  const commands = useMemo<PaletteCommand[]>(
-    () => [
-      ...tools.flatMap(({ id, label, shortcut, Icon }) => {
+  const commands = useMemo<PaletteCommand[]>(() => {
+    const all: PaletteCommand[] = [
+      ...tools.flatMap(({ id, label, keywords, shortcut, Icon }) => {
         const enabled = !!props.enabledTools?.includes(id);
         if (viewer && !enabled) return [];
         return {
           id,
           label,
+          ...(keywords ? { keywords } : {}),
           shortcut,
           disabled: !enabled,
           hint: enabled ? undefined : toolHint(id),
@@ -134,18 +135,20 @@ export function ShellRoot({
       },
       ...(extraCommands ?? []),
       ...(props.commands ?? []),
-    ],
-    [
-      theme.resolved,
-      theme.toggle,
-      extraCommands,
-      viewer,
-      props.commands,
-      props.enabledTools,
-      props.onTool,
-      tools,
-    ],
-  );
+    ];
+    // One row per id: two of the same would also leave dead rows behind when the search changes.
+    const seen = new Set<string>();
+    return all.filter((c) => !seen.has(c.id) && seen.add(c.id));
+  }, [
+    theme.resolved,
+    theme.toggle,
+    extraCommands,
+    viewer,
+    props.commands,
+    props.enabledTools,
+    props.onTool,
+    tools,
+  ]);
 
   const paramNames = useMemo(
     () => (props.paramsTable?.params ?? []).map((p) => p.name),
@@ -396,7 +399,7 @@ export function Mark({ className }: { className?: string }) {
   );
 }
 
-export function UnitsChip({ className }: { className?: string }) {
+export function UnitsChip({ grid, className }: { grid?: number; className?: string }) {
   return (
     <div
       className={cn(
@@ -407,10 +410,14 @@ export function UnitsChip({ className }: { className?: string }) {
     >
       <Grid3x3 className="size-3.5" aria-hidden />
       <span>mm</span>
-      <span aria-hidden className="text-fg-subtle">
-        ·
-      </span>
-      <span>Grid 10</span>
+      {grid ? (
+        <>
+          <span aria-hidden className="text-fg-subtle">
+            ·
+          </span>
+          <span>Grid {Number(grid.toPrecision(3))}</span>
+        </>
+      ) : null}
     </div>
   );
 }

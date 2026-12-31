@@ -74,6 +74,7 @@ export function MeasurePanel({
             {reading.kind === 'position' ? null : (
               <>
                 <span className="text-[34px] leading-10 font-semibold tracking-tight text-fg">
+                  {reading.mark}
                   {reading.value}
                 </span>
                 <span className="text-base font-medium text-fg-muted">{reading.unit}</span>
@@ -173,7 +174,7 @@ export function MeasurePanel({
                 >
                   <span className="text-fg-muted">{r.label}</span>
                   <span className="tnum font-medium text-fg">
-                    {r.kind === 'position' ? r.value : `${r.value} ${r.unit}`}
+                    {r.kind === 'position' ? r.value : `${r.mark ?? ''}${r.value} ${r.unit}`}
                   </span>
                 </li>
               );
