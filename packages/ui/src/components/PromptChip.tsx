@@ -14,6 +14,8 @@ export interface PromptChipProps {
   onDone?(): void;
   /** `Done`, or `Next` when another pick follows. */
   doneLabel?: string;
+  /** What can be made of the pick right away; the first is what is suggested. */
+  actions?: readonly { label: string; onClick(): void }[];
   /** `touch`: 44 px targets (ADR-012 item 6); the chip grows to hold the Esc button. */
   size?: 'md' | 'touch';
   className?: string;
@@ -30,6 +32,7 @@ export function PromptChip({
   onCancel,
   onDone,
   doneLabel = 'Done',
+  actions = [],
   size = 'md',
   className,
 }: PromptChipProps) {
@@ -53,6 +56,17 @@ export function PromptChip({
           {count}
         </span>
       ) : null}
+      {actions.map((a, i) => (
+        <Button
+          key={a.label}
+          variant={i === 0 ? 'primary' : 'secondary'}
+          size={size}
+          className="shrink-0 rounded-full"
+          onClick={a.onClick}
+        >
+          {a.label}
+        </Button>
+      ))}
       {onDone ? (
         <Button
           variant="primary"

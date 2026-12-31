@@ -4,9 +4,9 @@ import { EmptyState } from './EmptyState';
 
 export interface ImportRow {
   key: string;
-  /** What it is: `Width`, `Ø6 hole`, a datum. */
+  /** What it will say on the sheet, `Ø40 H7`, `1 × 45°`; a datum, a frame. */
   title: string;
-  /** Where it comes from or where it goes. */
+  /** What it is on: `Sketch 1: diameter`, `Chamfer 1`. */
   detail: string;
   /** `promote`: a driving dimension of the model, made into an annotation by placing it. */
   kind: 'existing' | 'promote';
@@ -14,6 +14,9 @@ export interface ImportRow {
   reason?: string;
   /** The view it will go on. */
   viewName?: string;
+  /** The views it can go on, when there is a choice, and the one it is planned for. */
+  views?: readonly { id: string; name: string }[];
+  viewId?: string;
 }
 
 export interface ImportPanelProps {
@@ -21,6 +24,7 @@ export interface ImportPanelProps {
   checked: ReadonlySet<string>;
   onToggle(key: string, on: boolean): void;
   onAll(on: boolean): void;
+  onView?(key: string, viewId: string): void;
   alreadyPlaced: number;
   /** Driving values import cannot promote yet. */
   notPromotable: readonly string[];
@@ -40,6 +44,7 @@ export function ImportPanel({
   checked,
   onToggle,
   onAll,
+  onView,
   alreadyPlaced,
   notPromotable,
   onPlace,
@@ -61,7 +66,7 @@ export function ImportPanel({
   return (
     <div className="flex flex-col gap-2 px-4 pb-4" data-testid="import-panel">
       <p className="text-xs text-fg-muted">
-        Each goes on the view that shows it true-length. Nothing is placed twice
+        Each goes on a view that shows what it points at. Nothing is placed twice
         {alreadyPlaced > 0 ? ` (${alreadyPlaced} already on this drawing)` : ''}.
       </p>
       <div className="flex items-center justify-between gap-2">
@@ -80,7 +85,7 @@ export function ImportPanel({
         {rows.map((r) => {
           const off = r.reason !== undefined;
           return (
-            <li key={r.key}>
+            <li key={r.key} className="flex flex-col gap-1">
               <label
                 className={cn(
                   'flex items-start gap-2.5 rounded-control bg-surface-2 px-2.5 py-2',
@@ -99,8 +104,10 @@ export function ImportPanel({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-ui font-medium">{r.title}</span>
                   <span className="truncate text-2xs text-fg-muted">
-                    {off ? r.reason : `${r.detail}${r.viewName ? ` → ${r.viewName}` : ''}`}
+                    {r.detail}
+                    {!off && r.viewName && !r.views ? ` → ${r.viewName}` : ''}
                   </span>
+                  {off ? <span className="text-2xs text-fg-muted">{r.reason}</span> : null}
                 </span>
                 {r.kind === 'promote' && !off ? (
                   <span className="shrink-0 rounded-full bg-surface-3 px-1.5 py-0.5 text-2xs text-fg-muted">
@@ -108,6 +115,23 @@ export function ImportPanel({
                   </span>
                 ) : null}
               </label>
+              {!off && r.views && onView ? (
+                <select
+                  aria-label={`View for ${r.title}`}
+                  value={r.viewId}
+                  onChange={(e) => onView(r.key, e.target.value)}
+                  className={cn(
+                    'ml-9 rounded-control bg-surface-2 px-2 text-xs',
+                    touch ? 'h-11' : 'h-7',
+                  )}
+                >
+                  {r.views.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
             </li>
           );
         })}

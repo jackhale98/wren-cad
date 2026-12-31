@@ -70,9 +70,15 @@ function Row({
   return (
     <div className="flex flex-col gap-1" data-slot={r.slot} data-source={r.source}>
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-xs font-medium text-fg-muted">
+        <label htmlFor={id} className="shrink-0 text-xs font-medium text-fg-muted">
           {r.caption}
         </label>
+        {/* On this line, so that an override does not push the fields below it down. */}
+        {r.source === 'override' ? (
+          <span className="min-w-0 flex-1 truncate text-right text-2xs text-fg-subtle">
+            The model says: {r.bound || 'nothing'}
+          </span>
+        ) : null}
         {BADGE[r.source] ? (
           <span
             data-testid={`slot-badge-${r.slot}`}
@@ -114,9 +120,6 @@ function Row({
           </button>
         ) : null}
       </div>
-      {r.source === 'override' ? (
-        <p className="text-2xs text-fg-subtle">The model says: {r.bound || 'nothing'}</p>
-      ) : null}
       {r.warnings?.map((w) => (
         <p key={w} className="flex items-center gap-1 text-2xs text-warning-text">
           <TriangleAlert className="size-3 shrink-0" aria-hidden /> {w}

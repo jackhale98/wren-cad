@@ -684,8 +684,8 @@ describe('ViewInspector', () => {
     const cut = {
       kind: 'full' as const,
       points: [
-        { x: 0, y: 10, editable: true },
-        { x: 40, y: 10, editable: true },
+        { at: [0, 10] as const, follows: false },
+        { at: [40, 10] as const, follows: true },
       ],
       onMove: vi.fn(),
       onAdd: vi.fn(),
@@ -695,16 +695,17 @@ describe('ViewInspector', () => {
     };
     const section = {
       letter: 'A',
-      look: 'left' as const,
+      looking: 'to the right',
       depth: 'full' as const,
       onLetter: () => {},
       onFlip: () => {},
       onDepth: () => {},
-      aligned: false,
       cut,
     };
     const { rerender } = renderUI(base({ kind: 'section', section }));
     expect(screen.getByTestId('cut-kind')).toHaveTextContent('full section');
+    expect(screen.getByText('Looking to the right, as the arrows show.')).toBeVisible();
+    expect(screen.getAllByText('Follows the centre of a hole or an arc.')).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Make a half section' }));
     expect(cut.onHalf).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('button', { name: 'Make an offset section' }));
@@ -727,15 +728,28 @@ describe('ViewInspector', () => {
           cut: {
             ...bent,
             kind: 'half',
-            points: [...cut.points, { x: 40, y: 30, editable: true }],
+            points: [...cut.points, { at: null, follows: true }],
           },
         },
       }),
     );
+    expect(screen.getByText(/The hole or arc it followed is gone/)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Remove vertex 3' }));
     expect(cut.onRemove).toHaveBeenCalledWith(2);
     await userEvent.click(screen.getByRole('button', { name: 'Add a vertex' }));
     expect(cut.onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('breaks the alignment with the parent view, and makes it again', async () => {
+    const onChange = vi.fn();
+    const at = (aligned: boolean) =>
+      base({ alignment: { aligned, parent: 'Front view', onChange } });
+    const { rerender } = renderUI(at(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Break alignment' }));
+    expect(onChange).toHaveBeenLastCalledWith(false);
+    rerender(at(false));
+    await userEvent.click(screen.getByRole('button', { name: 'Align with Front view' }));
+    expect(onChange).toHaveBeenLastCalledWith(true);
   });
 
   it('shows an inherited scale as inherited, and an own scale with a way back', async () => {

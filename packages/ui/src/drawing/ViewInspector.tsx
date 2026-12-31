@@ -109,19 +109,22 @@ export interface ViewInspectorProps {
   /** Aligned views: the centre distance from the parent (sheet mm). */
   distance?: number;
   onDistance?(mm: number): void;
+  /** Views that can stand in line with the view they come from. */
+  alignment?: { aligned: boolean; parent: string; onChange(aligned: boolean): void };
   /** A section's reading side and depth. */
   section?: {
     letter: string;
-    look: 'left' | 'right';
+    /** Where the arrows on the parent point: "to the right". */
+    looking?: string;
     depth: 'full' | 'slice';
     onLetter(l: string): void;
     onFlip(): void;
     onDepth(d: 'full' | 'slice'): void;
-    aligned: boolean;
     /** The cut line's vertices (parent view plane, mm): editable inline, the alternative to dragging. */
     cut?: {
       kind: 'full' | 'half' | 'offset' | 'stepped';
-      points: { x: number; y: number; editable: boolean }[];
+      /** `at`: null when what the vertex follows is gone. */
+      points: { at: readonly [number, number] | null; follows: boolean }[];
       /** One coordinate of one vertex (the other is read where the edit lands, never from here). */
       onMove(index: number, axis: 'x' | 'y', value: number): void;
       onAdd(): void;
@@ -261,10 +264,11 @@ export function ViewInspector(p: ViewInspectorProps) {
           <Button variant="secondary" size={sz} onClick={p.section.onFlip}>
             Flip viewing side
           </Button>
-          <p className="text-2xs text-fg-subtle">
-            Looking to the {p.section.look} of the cut line.{' '}
-            {p.section.aligned ? 'Aligned with its parent.' : 'Placed freely.'}
-          </p>
+          {p.section.looking ? (
+            <p className="text-2xs text-fg-subtle" data-testid="section-looking">
+              Looking {p.section.looking}, as the arrows show.
+            </p>
+          ) : null}
         </Section>
       ) : null}
 
@@ -507,6 +511,24 @@ export function ViewInspector(p: ViewInspectorProps) {
         </Section>
       ) : null}
 
+      {p.alignment ? (
+        <Section title={p.alignment.aligned ? 'In line with its parent' : 'Placed freely'}>
+          <p className="text-2xs text-fg-subtle">
+            {p.alignment.aligned
+              ? `It moves with ${p.alignment.parent}.`
+              : `It does not move with ${p.alignment.parent}.`}
+          </p>
+          <Button
+            variant="secondary"
+            size={sz}
+            onClick={() => p.alignment?.onChange(!p.alignment.aligned)}
+            data-testid="view-align"
+          >
+            {p.alignment.aligned ? 'Break alignment' : `Align with ${p.alignment.parent}`}
+          </Button>
+        </Section>
+      ) : null}
+
       <Section title="View">
         <Button
           variant="secondary"
@@ -627,26 +649,25 @@ function CutLineSection({
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
           <li key={i} className="flex flex-col gap-1.5" data-testid="cut-vertex">
             <span className="text-xs font-medium text-fg-muted">Vertex {i + 1}</span>
-            {pt.editable ? (
-              <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              {(['x', 'y'] as const).map((axis, k) => (
                 <SheetValueField
-                  label={`Cut vertex ${i + 1} X (mm)`}
-                  value={pt.x}
+                  key={axis}
+                  label={`Cut vertex ${i + 1} ${axis.toUpperCase()} (mm)`}
+                  value={pt.at?.[k] ?? 0}
                   evaluate={evaluate}
-                  onCommit={(x) => cut.onMove(i, 'x', x)}
+                  onCommit={(v) => cut.onMove(i, axis, v)}
                   size={size}
                 />
-                <SheetValueField
-                  label={`Cut vertex ${i + 1} Y (mm)`}
-                  value={pt.y}
-                  evaluate={evaluate}
-                  onCommit={(y) => cut.onMove(i, 'y', y)}
-                  size={size}
-                />
-              </div>
-            ) : (
-              <p className="text-2xs text-fg-subtle">Follows a model edge.</p>
-            )}
+              ))}
+            </div>
+            {pt.follows ? (
+              <p className={cn('text-2xs', pt.at ? 'text-fg-subtle' : 'text-danger-text')}>
+                {pt.at
+                  ? 'Follows the centre of a hole or an arc.'
+                  : 'The hole or arc it followed is gone. Type where it goes.'}
+              </p>
+            ) : null}
             {cut.points.length > 2 ? (
               <Button
                 variant="ghost"

@@ -15,6 +15,8 @@ export interface AttentionRow {
   title?: string;
   /** Whether "Reattach…" applies. */
   reattachable?: boolean;
+  /** What puts it right, to choose from here (a dimension without a direction). */
+  choices?: readonly { id: string; label: string }[];
 }
 
 export interface AttentionPanelProps {
@@ -22,6 +24,7 @@ export interface AttentionPanelProps {
   /** Selects the thing on the sheet. */
   onSelect(key: string): void;
   onReattach(key: string): void;
+  onChoose?(key: string, id: string): void;
   selectedKey?: string | null;
   size?: 'md' | 'touch';
 }
@@ -49,6 +52,7 @@ export function AttentionPanel({
   rows,
   onSelect,
   onReattach,
+  onChoose,
   selectedKey,
   size = 'md',
 }: AttentionPanelProps) {
@@ -136,6 +140,20 @@ export function AttentionPanel({
                   ) : null}
                 </span>
               </button>
+              {r.choices && onChoose ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {r.choices.map((o) => (
+                    <Button
+                      key={o.id}
+                      variant="secondary"
+                      size={touch ? 'touch' : 'md'}
+                      onClick={() => onChoose(r.key, o.id)}
+                    >
+                      {o.label}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
               {r.reattachable ? (
                 <Button
                   variant="secondary"

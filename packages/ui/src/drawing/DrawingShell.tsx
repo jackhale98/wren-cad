@@ -33,8 +33,8 @@ export interface DrawingShellProps {
   sheetEdit?: SheetTabsProps['edit'];
   /** The tab a dragged view would move to. */
   dropSheet?: string | null;
-  onUndo?(): void;
-  onRedo?(): void;
+  /** Undo and redo: both always there, so neither takes the other's place. */
+  history?: { canUndo: boolean; canRedo: boolean; undo(): void; redo(): void };
   /** Right of the title: configuration badge, kernel notice, export. */
   actions?: ReactNode;
   /** The drawing tools (absent on the phone, which reviews). */
@@ -141,23 +141,25 @@ export function DrawingShell(p: DrawingShellProps) {
         {p.title}
       </h1>
       <div className="flex-1" />
-      {p.onUndo ? (
-        <IconButton
-          label="Undo"
-          icon={<Undo2 className="size-5" />}
-          size={touch ? 'touch' : 'md'}
-          onClick={p.onUndo}
-          data-testid="drawing-undo"
-        />
-      ) : null}
-      {p.onRedo ? (
-        <IconButton
-          label="Redo"
-          icon={<Redo2 className="size-5" />}
-          size={touch ? 'touch' : 'md'}
-          onClick={p.onRedo}
-          data-testid="drawing-redo"
-        />
+      {p.history ? (
+        <>
+          <IconButton
+            label="Undo"
+            icon={<Undo2 className="size-5" />}
+            size={touch ? 'touch' : 'md'}
+            disabled={!p.history.canUndo}
+            onClick={p.history.undo}
+            data-testid="drawing-undo"
+          />
+          <IconButton
+            label="Redo"
+            icon={<Redo2 className="size-5" />}
+            size={touch ? 'touch' : 'md'}
+            disabled={!p.history.canRedo}
+            onClick={p.history.redo}
+            data-testid="drawing-redo"
+          />
+        </>
       ) : null}
       {p.actions}
       {sideOverlay ? (
