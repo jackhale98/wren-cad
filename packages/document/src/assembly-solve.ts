@@ -279,6 +279,27 @@ export class AssemblySolver {
     return out;
   }
 
+  /**
+   * Where the mates have put components that are stored elsewhere, because a part has changed since:
+   * by assembly, this one and those in it. One that waits for the geometry of a part is not listed,
+   * nor one that is shown in another configuration than its own.
+   */
+  unstored(assemblyId: Id): Map<Id, InstancePoses> {
+    const out = new Map<Id, InstancePoses>();
+    const add = (id: Id) => {
+      if (out.has(id)) return;
+      const s = this.solution(id);
+      if (!s.waiting) out.set(id, s.unstored());
+      for (const { id: instance, of, configurationId } of s.instances) {
+        if (of.kind !== 'assembly' || !s.frames.has(instance)) continue;
+        const own = findAssembly(this.doc, of.assemblyId)?.activeConfigurationId;
+        if (configurationId === own) add(of.assemblyId);
+      }
+    };
+    add(assemblyId);
+    return out;
+  }
+
   /** The exact geometry a connector names, in the coordinates of the part it is on. */
   geometry(assemblyId: Id, k: MateConnector): ConnectorGeometry | null {
     const r = this.solution(assemblyId).find(k);
@@ -580,8 +601,19 @@ class Solution implements SolvedAssembly {
     return { members: new Set(g?.members.keys() ?? [instanceId]), fixed: g?.fixed ?? false };
   }
 
-  private get waiting(): boolean {
+  /** A mate waits for the geometry of a part. */
+  get waiting(): boolean {
     return [...this.mates.values()].some((r) => r.state === 'pending');
+  }
+
+  /** The components that are not where they are stored. */
+  unstored(): InstancePoses {
+    const poses: InstancePoses = {};
+    for (const { id, placement } of this.instances) {
+      const f = this.frames.get(id);
+      if (f && f !== placement) poses[id] = tidyFrame(f) ?? f;
+    }
+    return poses;
   }
 
   get freedom(): number | null {

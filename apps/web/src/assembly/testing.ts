@@ -11,7 +11,7 @@ import {
   type Vec3,
   type WrenDoc,
 } from '@wren-cad/contracts';
-import { newPart } from '@wren-cad/document';
+import { createDocumentStore, newPart } from '@wren-cad/document';
 import { vi } from 'vitest';
 import { type Bench, openTab } from '../app/testing/bench';
 import { type PartRecord, partKey } from '../doc/part-record';
@@ -28,13 +28,13 @@ const NORMALS: Record<Face, Vec3> = {
   front: [0, -1, 0],
   back: [0, 1, 0],
 };
-const plane = (f: Face): ConnectorGeometry => ({
+const plane = (f: Face, height: number): ConnectorGeometry => ({
   kind: 'plane',
-  origin: NORMALS[f].map((n) => 5 + 5 * n) as Vec3,
+  origin: NORMALS[f].map((n, k) => (5 + 5 * n) * (k === 2 ? height / 10 : 1)) as Vec3,
   normal: NORMALS[f],
 });
 
-function cubeMesh(): MeshBuffers {
+function cubeMesh(height: number): MeshBuffers {
   const n = FACES.length;
   return {
     positions: new Float32Array(9 * n),
@@ -45,8 +45,14 @@ function cubeMesh(): MeshBuffers {
     edgeRanges: new Uint32Array([0, 2]),
     faceNames: [...FACES],
     edgeNames: ['edge'],
-    bbox: { min: [0, 0, 0], max: [10, 10, 10] },
+    bbox: { min: [0, 0, 0], max: [10, 10, height] },
   };
+}
+
+/** A cube of another height, or one whose face has another name than before. */
+interface Shape {
+  height?: number;
+  lost?: Face;
 }
 
 /** What a 10 mm cube weighs; `kg` when its part has a material. */
@@ -61,15 +67,29 @@ export const cubeMass = (kg?: number): MassProperties => ({
   vertexCount: 8,
 });
 
-export const cubeRecord = (doc: WrenDoc, partId: Id, kg?: number): PartRecord => ({
+export const cubeRecord = (
+  doc: WrenDoc,
+  partId: Id,
+  kg?: number,
+  { height = 10, lost }: Shape = {},
+): PartRecord => ({
   key: partKey(doc, partId) ?? '',
-  bodies: [{ id: 'cube', mesh: cubeMesh(), massProperties: cubeMass(kg) }],
+  bodies: [
+    {
+      id: 'cube',
+      mesh: {
+        ...cubeMesh(height),
+        faceNames: FACES.map((f) => (f === lost ? `${f}, made anew` : f)),
+      },
+      massProperties: cubeMass(kg),
+    },
+  ],
   sketches: [],
   references: [],
   connectors: [
     {
       bodyId: 'cube',
-      faces: packConnectors(FACES.map(plane)),
+      faces: packConnectors(FACES.map((f) => plane(f, height))),
       edges: packConnectors([{ kind: 'line', a: [0, 0, 0], b: [10, 0, 0] }]),
       vertexNames: [],
       vertices: new Float64Array(),
@@ -126,6 +146,8 @@ export interface AssemblyBench {
   /** On its one edge: along x, from its origin. */
   edge(name: string): PickHit;
   labels(): (string | undefined)[];
+  /** Edits a part, as one step, and has its new shape at hand. */
+  reshape(partId: Id, shape: Shape): Promise<void>;
 }
 
 /** An empty assembly open in a project with two parts, both cubes. */
@@ -166,5 +188,25 @@ export async function assemblyBench(): Promise<AssemblyBench> {
     hit: (name, face) => pick(name, 'face', FACES.indexOf(face)),
     edge: (name) => pick(name, 'edge', 0),
     labels: () => wb.store.history().past.map((x) => x.label),
+    reshape: async (partId, shape) => {
+      const old = wb.doc.parts.find((p) => p.id === partId)?.features[0] as PrimitiveFeature;
+      const feature = {
+        ...old,
+        dz: `${shape.height ?? 10} mm`,
+        dx: shape.lost ? '11 mm' : '10 mm',
+      };
+      const command = { kind: 'updateFeature', partId, featureId: old.id, feature } as const;
+      const next = createDocumentStore(wb.doc);
+      next.apply(command);
+      wb.records.add(
+        next.getDoc(),
+        partId,
+        null,
+        cubeRecord(next.getDoc(), partId, undefined, shape),
+      );
+      wb.apply(command);
+      wb.commit();
+      await wb.assembly?.whenSettled();
+    },
   };
 }

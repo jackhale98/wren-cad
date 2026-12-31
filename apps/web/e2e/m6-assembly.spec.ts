@@ -296,19 +296,28 @@ test('an edited part shows in the assembly, and a lost edge needs attention', as
   await expect.poll(height).toBeCloseTo(pinTop + 10, 6);
   expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
 
-  // Without the hole there is no edge: the mate says so, and the pin is where the assembly was
-  // last edited, not at a place only this session knows.
-  expect((await at(page, 'Pin 1'))?.[2]).toBe(stored - 10);
+  // The place its mate gives it now is part of that change of the pin, not a step of its own.
+  const lower = [20, 20, stored - 10];
+  expect(await at(page, 'Pin 1')).toEqual(lower);
+  const placed = async () =>
+    (await assembly(page)).instances.find((i) => i.name === 'Pin 1')?.placement.origin;
+  expect(await placed()).toEqual(lower);
+  expect((await a.history()).past.at(-1)?.label).toBe('Edit Shaft');
+
+  // Without the hole there is no edge: the mate says so, and the pin stays where it was seen.
   const hole = (await a.doc()).parts.find((p) => p.id === PLATE)?.features[1];
   await a.apply({ kind: 'removeFeature', partId: PLATE, featureId: hole?.id });
   await a.idle();
   await expect(page.getByTestId('assembly-tree').locator('li[data-state="attention"]')).toHaveCount(
     1,
   );
-  expect(await at(page, 'Pin 1')).toEqual([20, 20, stored]);
+  expect(await at(page, 'Pin 1')).toEqual(lower);
   await pressMod(page, 'z');
   await a.idle();
   await expect.poll(async () => (await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
+  await pressMod(page, 'z');
+  await a.idle();
+  await expect.poll(placed).toEqual([20, 20, stored]);
 });
 
 test('is there again after a reload, shown from the stored shapes', async ({ page }) => {

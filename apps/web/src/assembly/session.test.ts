@@ -478,3 +478,76 @@ describe('what needs attention', () => {
     expect(b.s.instance(b.id('Lid 1'))).not.toHaveProperty('configurationId');
   });
 });
+
+describe('a part that changes', () => {
+  const stored = (name: string) => b.wb.doc.assemblies[0]?.instances.find((i) => i.name === name);
+
+  it('moves what is mated to it, and the new place is part of that change', async () => {
+    await three();
+    fasten();
+    const steps = b.labels();
+    await b.reshape(CUBE, { height: 20 });
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual([...steps, 'Edit XC']);
+    b.wb.undo();
+    await b.s.whenSettled();
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 10]);
+    b.wb.redo();
+    await b.s.whenSettled();
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual([...steps, 'Edit XC']);
+  });
+
+  it('leaves everything where it is when a mate loses its face', async () => {
+    await three();
+    fasten();
+    await b.reshape(CUBE, { height: 20 });
+    await b.reshape(CUBE, { height: 20, lost: 'top' });
+    expect(b.s.mateResult(mates()[0]?.id ?? '').state).toBe('unresolved');
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(b.s.instance(b.id('Lid 2'))?.placement.origin).toEqual([30, 0, 0]);
+  });
+
+  it('also when the project was only just opened: that is no change until there is one', async () => {
+    const { wb } = b;
+    await three();
+    fasten();
+    await b.reshape(CUBE, { height: 20 });
+    // As an older version left it: the part has changed, the lid is stored where it was before.
+    const old = structuredClone(wb.doc);
+    const lid = old.assemblies[0]?.instances.find((i) => i.name === 'Lid 1');
+    if (lid) lid.placement = { ...lid.placement, origin: [0, 0, 10] };
+    expect(wb.store.load(old).ok).toBe(true);
+    wb.autosaver.cancel();
+    await wb.openAssembly(old.assemblies[0]?.id ?? '');
+    b.s = wb.assembly ?? b.s;
+    await b.s.whenSettled();
+    const { doc } = wb;
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 10]);
+    expect(b.labels()).toEqual([]);
+    expect(wb.autosaver.pending).toBe(false);
+    // The first change takes it along, wherever it is made from.
+    expect(wb.openPart(CUBE)).toBe(true);
+    await b.reshape(CUBE, { height: 20, lost: 'top' });
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual(['Edit XC']);
+    wb.undo();
+    expect(wb.doc.assemblies).toEqual(doc.assemblies);
+    expect(wb.assembly).toBeNull(); // the step was about the part, which is open
+  });
+
+  it('writes nothing while a part it needs cannot be built', async () => {
+    const { wb } = b;
+    await three();
+    fasten();
+    const { assemblies } = wb.doc;
+    const feature = { ...wb.doc.parts[0]?.features[0], dz: '20 mm' } as never;
+    wb.apply({ kind: 'updateFeature', partId: CUBE, featureId: 'XC', feature });
+    await b.s.whenSettled(); // this bench has no kernel
+    expect(b.s.status(b.id('Cube 1')).state).toBe('attention');
+    expect(wb.doc.assemblies).toBe(assemblies);
+    expect(b.at('Lid 1')).toEqual([0, 0, 10]);
+  });
+});

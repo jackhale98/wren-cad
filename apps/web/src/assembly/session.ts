@@ -376,6 +376,8 @@ export class AssemblySession {
     this.patch({ revision: this.view.get().revision + 1 });
     this.pushHighlights();
     this.wb.syncSection();
+    // Last: it can change the document, which comes back here.
+    if (!this.dragging) this.wb.placements.found(this.solver.unstored(this.id));
   }
 
   private draw(): void {

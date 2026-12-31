@@ -106,6 +106,7 @@ import * as regenView from './regen-view';
 import { SectionTool } from './section-tool';
 import type { SketchSession } from './sketch-session';
 import * as sketchVis from './sketch-visibility-sync';
+import { SolvedPlacements } from './solved-placements';
 import {
   type EngineState,
   initialUi,
@@ -238,6 +239,7 @@ export class Workbench {
     // guards against a forgotten commit, so it is long enough that a drag or a typed value on a
     // busy main thread (software GL, long regens) never splits into several undo steps.
     this.store = createDocumentStore(freshDocument(), { coalesceWindowMs: 10_000 });
+    this.placements = new SolvedPlacements(this.store);
     this.autosaver = createAutosaver({
       save: (doc) => this.saveToLibrary(doc),
       // Failures show as the lasting "Not being saved" notice (library-save.ts), not a toast.
@@ -643,6 +645,8 @@ export class Workbench {
   /** Its controller, once its chunk has loaded; `assemblyReady` counts up then. */
   assembly: AssemblySession | null = null;
   readonly assemblyReady = observable(0);
+  /** Stores where the mates put components after a part changed, with the step that changed it. */
+  readonly placements: SolvedPlacements;
   /** "Preview: assemblies" (per device): offers them in projects that have none yet. */
   readonly previewAssemblies = observable(readPreviewAssemblies());
 
@@ -681,6 +685,7 @@ export class Workbench {
 
   /** `loaded`: the document was replaced (open/new), not edited: nothing to autosave yet. */
   private onDocChange(doc: WrenDoc, loaded: boolean): void {
+    if (this.placements.follow(loaded)) return; // it has been here again, with the newer document
     this.syncCollapsed();
     parts.followDocument(this, doc);
     if (loaded) this.config.reset();

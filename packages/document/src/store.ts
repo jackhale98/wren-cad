@@ -190,6 +190,28 @@ export class DocumentStoreImpl implements DocumentStore {
     return { ok: true, doc: this.doc };
   }
 
+  /**
+   * Adds to the last step something that follows from it, such as where the mates have put a
+   * component since a part changed. Undo and redo take both together, and what can be redone
+   * stays. False, with nothing changed, when there is no step or nothing to do.
+   */
+  amend(command: Command): boolean {
+    const top = this.past[this.past.length - 1];
+    const compiled = compileCommand(this.doc, command);
+    if (!top || !compiled.ok || compiled.ops.length === 0) return false;
+    let result: ReturnType<typeof applyPatch<WrenDoc>>;
+    try {
+      result = applyPatch(this.doc, compiled.ops);
+    } catch (e) {
+      if (e instanceof PatchError) return false;
+      throw e;
+    }
+    Object.assign(top, mergeOps(top.patches, compiled.ops, top.inverse, result.inverse));
+    this.doc = result.doc;
+    this.notify(compiled.ops);
+    return true;
+  }
+
   commit(): void {
     this.closeGroup();
   }
