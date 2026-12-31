@@ -166,7 +166,7 @@ export function attentionRows(b: Built): AttentionRow[] {
   const annotations = new Map(annotationsOf(b).map((a) => [a.id, a]));
   const sheets = new Map(b.drawing.sheets.map((s) => [s.id, s.name]));
   const order = { attention: 0, warning: 1, info: 2 } as const;
-  const rows = new Map<string, AttentionRow & { reattach: boolean }>();
+  const rows = new Map<string, AttentionRow & { reattach: boolean; lost: boolean }>();
   for (const e of b.build.attention as AttentionEntry[]) {
     const subject =
       e.subject.kind === 'annotation'
@@ -181,7 +181,9 @@ export function attentionRows(b: Built): AttentionRow[] {
     const why = causeText(b, e);
     const text = entryText(e, a) + (why ? `. ${why}` : '');
     if (have) {
-      if (!have.message.includes(text)) have.message = `${have.message}. ${text}`;
+      // That its geometry could not be found says already that a reference is gone: only why is new.
+      const more = have.lost && e.unresolved?.length ? why : text;
+      if (more && !have.message.includes(more)) have.message = `${have.message}. ${more}`;
       if (order[e.severity] < order[have.severity]) have.severity = e.severity;
       have.reattach ||= reattach;
       if (choices) have.choices = choices;
@@ -196,6 +198,7 @@ export function attentionRows(b: Built): AttentionRow[] {
       key: e.key,
       severity: e.severity,
       message: text,
+      lost: e.issue?.kind === 'anchorsMissing',
       ...(choices ? { choices } : {}),
       ...(e.zone ? { zone: e.zone } : {}),
       ...(e.sheetId && b.drawing.sheets.length > 1 ? { sheet: sheets.get(e.sheetId) ?? '' } : {}),
@@ -213,7 +216,7 @@ export function attentionRows(b: Built): AttentionRow[] {
       reattach,
     });
   }
-  return [...rows.values()].map(({ reattach, ...r }) =>
+  return [...rows.values()].map(({ reattach, lost: _, ...r }) =>
     reattach ? { ...r, reattachable: true } : r,
   );
 }

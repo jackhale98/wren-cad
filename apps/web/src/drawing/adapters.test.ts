@@ -69,6 +69,7 @@ describe('needs attention rows', () => {
             sheetId: 'S',
             zone: 'B2',
             message: 'Linear dimension: its geometry could not be found',
+            issue: { kind: 'anchorsMissing' },
           },
           {
             key: 'placement:P:resolution',
@@ -98,7 +99,7 @@ describe('needs attention rows', () => {
     });
     // The dimension's name is the title's, once; and why it is lost, from the part's features.
     expect(rows[0]?.message).toBe(
-      'Its geometry could not be found. A reference no longer resolves. Fillet 1 in Pillow block failed',
+      'Its geometry could not be found. Fillet 1 in Pillow block failed',
     );
     expect(rows[1]).not.toHaveProperty('reattachable');
   });
