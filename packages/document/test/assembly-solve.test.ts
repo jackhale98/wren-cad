@@ -346,8 +346,12 @@ describe('what is stored elsewhere than it is solved', () => {
     expect(new AssemblySolver(doc, () => undefined).unstored('A')).toEqual(new Map());
   });
 
-  it('a mate without its reference moves nothing', () => {
+  it('a mate without its reference moves nothing, and says what it was', () => {
     const lost = two(fasten('m', on('gone', 'lid'), on('top', 'base')));
+    expect(solved(lost).mates.get('m')).toMatchObject({
+      reason: '‘lid’ no longer has the face it uses',
+      lost: { partId: 'cube', configurationId: null, ref: { name: 'gone', path: ['lid'] } },
+    });
     expect(new AssemblySolver(lost, cubes).unstored('A')).toEqual(new Map([['A', {}]]));
   });
 

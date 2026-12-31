@@ -1,8 +1,9 @@
-import type { Id } from '@wren-cad/contracts';
+import type { Id, Mate } from '@wren-cad/contracts';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installBrowserGlobals } from '../app/testing/bench';
 import { ASSEMBLY_ORIGIN } from './session';
 import { type AssemblyBench, assemblyBench, CUBE, cubeRecord, LID } from './testing';
+import { attentionCount, mateState, treeInstances } from './view-model';
 
 beforeAll(installBrowserGlobals);
 beforeAll(async () => {
@@ -549,5 +550,29 @@ describe('a part that changes', () => {
     expect(b.s.status(b.id('Cube 1')).state).toBe('attention');
     expect(wb.doc.assemblies).toBe(assemblies);
     expect(b.at('Lid 1')).toEqual([0, 0, 10]);
+  });
+});
+
+describe('a part with errors', () => {
+  it('is said on the component, on the mate that lost its face, and at the mass', async () => {
+    await three();
+    fasten();
+    const broken = [{ featureId: 'XC', state: 'error' as const }];
+    await b.reshape(CUBE, { lost: 'top', broken });
+    const { doc } = b.wb;
+    const [cube, lid] = treeInstances(b.s, doc);
+    expect(cube).toMatchObject({ state: 'attention', message: 'XC in Cube failed' });
+    expect(lid).toMatchObject({ state: 'ok' });
+    const mate = mates()[0] as Mate;
+    expect(mateState(b.s, mate)).toMatchObject({
+      state: 'attention',
+      message: '‘Cube 1’ no longer has the face it uses. XC in Cube failed',
+    });
+    expect(attentionCount(b.s, doc)).toBe(2);
+    expect(b.s.weight()).toMatchObject({ broken: ['Cube'], unknown: [] });
+    b.s.openFeature('XC');
+    expect(b.wb.assembly).toBeNull();
+    expect(b.wb.part?.id).toBe(CUBE);
+    expect(b.wb.ui.get().featureId).toBe('XC');
   });
 });

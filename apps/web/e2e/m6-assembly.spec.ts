@@ -308,8 +308,10 @@ test('an edited part shows in the assembly, and a lost edge needs attention', as
   const hole = (await a.doc()).parts.find((p) => p.id === PLATE)?.features[1];
   await a.apply({ kind: 'removeFeature', partId: PLATE, featureId: hole?.id });
   await a.idle();
-  await expect(page.getByTestId('assembly-tree').locator('li[data-state="attention"]')).toHaveCount(
-    1,
+  const attention = page.getByTestId('assembly-tree').locator('li[data-state="attention"]');
+  await expect(attention).toHaveCount(1);
+  await expect(attention).toContainText(
+    '‘Plate 1’ no longer has the edge it uses: the feature that made it was deleted from Plate',
   );
   expect(await at(page, 'Pin 1')).toEqual(lower);
   await pressMod(page, 'z');
@@ -318,6 +320,28 @@ test('an edited part shows in the assembly, and a lost edge needs attention', as
   await pressMod(page, 'z');
   await a.idle();
   await expect.poll(placed).toEqual([20, 20, stored]);
+
+  // A hole that fails: the plate says so as well, the mass is marked, and a link leads there.
+  const feature = { ...hole, radius: '-5 mm' };
+  await a.apply({ kind: 'updateFeature', partId: PLATE, featureId: hole?.id, feature });
+  await a.idle();
+  await expect(attention).toHaveCount(2);
+  await expect(attention.first()).toContainText('Hole in Plate failed');
+  await expect(page.getByTestId('mass-missing')).toContainText('Incomplete: Plate has errors.');
+  await attention
+    .nth(1)
+    .getByRole('button', { name: /^Fasten 1/ })
+    .first()
+    .click();
+  const inspector = page.getByTestId('mate-inspector');
+  await expect(inspector.getByRole('alert')).toHaveText(
+    '‘Plate 1’ no longer has the edge it uses: Hole in Plate failed',
+  );
+  await inspector.getByRole('button', { name: 'Open Hole' }).click();
+  await a.idle();
+  expect(await a.assembly()).toBeNull();
+  await expect(page.getByTestId('feature-inspector')).toBeVisible();
+  expect((await a.ui()).featureId).toBe(hole?.id);
 });
 
 test('is there again after a reload, shown from the stored shapes', async ({ page }) => {

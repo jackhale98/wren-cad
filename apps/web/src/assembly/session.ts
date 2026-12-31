@@ -50,18 +50,20 @@ import {
   safeFileName,
   ulid,
 } from '@wren-cad/document';
-import type { AssemblyToolId } from '@wren-cad/ui';
+import type { AssemblyToolId, AttentionSentence } from '@wren-cad/ui';
 import { downloadFile } from '../app/download';
 import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import type { PartRecord } from '../doc/part-record';
 import { type Bounds, type FaceInfo, faceInfo, unionBounds } from '../model/faces';
+import { partWithFeature } from '../model/parts';
 import { type ResolvedPick, resolvePick, toleranceFor } from '../selection/pick';
 import { Exploded, type PointerRay } from './explode';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
 import { type AssemblyWeight, weigh } from './mass';
 import { mateLabel, names, PICKS } from './mate-words';
-import { AssemblyShapes, meshIn, type PartShape, shapeId } from './shapes';
+import { AssemblyShapes, brokenOf, meshIn, type PartShape, shapeId } from './shapes';
+import { partTrouble, whyLost } from './why';
 
 export type MateSide = 'a' | 'b';
 
@@ -101,6 +103,8 @@ type InstancePatch = { [K in keyof Omit<Instance, 'id'>]?: Instance[K] | undefin
 export interface InstanceStatus {
   state: 'ok' | 'building' | 'attention';
   message?: string;
+  /** `message` as a sentence that names the feature to look at. */
+  cause?: AttentionSentence;
 }
 
 const IDLE: AssemblyView = {
@@ -224,11 +228,27 @@ export class AssemblySession {
     if (problem) return { state: 'attention', message: problem.message };
     const shapes = this.leaves.filter((l) => l.path[0] === id).map((l) => this.shapes.get(l));
     const failed = shapes.find((s) => s?.state === 'failed');
+    const cause = shapes.map((s) => s && partTrouble(this.wb.doc, s)).find((c) => c);
+    if (cause && (!failed || brokenOf(failed).length > 0)) {
+      return { state: 'attention', message: cause.text, cause };
+    }
     if (failed) {
       const part = this.wb.doc.parts.find((p) => p.id === failed.partId)?.name ?? 'A part';
       return { state: 'attention', message: `${part}: ${failed.message}` };
     }
     return { state: shapes.some((s) => s?.state === 'building') ? 'building' : 'ok' };
+  }
+
+  /** Why the geometry of a mate is gone, as far as it is known. */
+  whyLost(r: MateResult): AttentionSentence | null {
+    if (!r.lost || !r.reason) return null;
+    return whyLost(this.wb.doc, r.lost, r.reason, this.shapes.get(r.lost));
+  }
+
+  /** Opens the part that has a feature, with the feature. */
+  openFeature(featureId: Id): void {
+    const part = partWithFeature(this.wb.doc, featureId);
+    if (part && this.wb.openPart(part.id)) this.wb.selectFeature(featureId);
   }
 
   /** What it weighs, where its parts are solved; of these components only when given. */

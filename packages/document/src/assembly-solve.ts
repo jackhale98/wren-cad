@@ -57,6 +57,15 @@ export interface MateResult {
   with?: readonly Id[];
   /** Of a conflict: how far its sides are from meeting, mm and rad. */
   apart?: { distance: number; angle: number };
+  /** The geometry that a part no longer has. */
+  lost?: LostGeometry;
+}
+
+/** What a mate uses, in the part (and its configuration, `null` = Default) that had it. */
+export interface LostGeometry {
+  partId: Id;
+  configurationId: Id | null;
+  ref: EntityRef;
 }
 
 /** What a component can still do, each mate taken together with all others. */
@@ -816,7 +825,11 @@ class Solution implements SolvedAssembly {
       const part = this.solver.geometryOf(i.of.partId, configurationId);
       if (!part) return failed('pending', `‘${i.name}’ is still being built`);
       const geometry = part(k.ref);
-      if (!geometry) return failed('unresolved', `‘${i.name}’ no longer has the ${kind} it uses`);
+      if (!geometry) {
+        const { why } = failed('unresolved', `‘${i.name}’ no longer has the ${kind} it uses`);
+        const lost = { partId: i.of.partId, configurationId, ref: k.ref };
+        return { ok: false, why: { ...why, lost } };
+      }
       return at(instance, inner, geometry);
     }
     return failed('unresolved', 'The component it was on is no longer there');

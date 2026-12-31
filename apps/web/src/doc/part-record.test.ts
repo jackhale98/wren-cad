@@ -70,6 +70,26 @@ describe('the shape of a part as bytes', () => {
     expect(recordBytes(record)).toBeLessThanOrEqual(bytes.byteLength + 64);
   });
 
+  it('says which features did not work, and what the others wait for', () => {
+    const cause = (featureId: string) => ({ cause: { featureId, kind: 'failed' } });
+    const features = [
+      { featureId: 'a', state: 'ok' },
+      { featureId: 'b', state: 'error' },
+      { featureId: 'c', state: 'blocked', ...cause('b') },
+      { featureId: 'd', state: 'blocked', ...cause('c') },
+      { featureId: 'e', state: 'suppressed' },
+    ] as RegenResult['features'];
+    const record = recordOf('k', { ...result, features }, false);
+    expect(record.broken).toEqual([
+      { featureId: 'b', state: 'error' },
+      { featureId: 'c', state: 'blocked', by: 'b' },
+      { featureId: 'd', state: 'blocked', by: 'b' },
+    ]);
+    expect(decodeRecord(encodeRecord(record))).toEqual(record);
+    expect(isRecord({ ...record, broken: [null] })).toBe(false);
+    expect(full()).not.toHaveProperty('broken');
+  });
+
   it('keeps no handles, regions or a mass that is still being worked out', () => {
     expect(full().bodies[0]).toEqual({ id: 'B01J#0', mesh: mesh(0.5), massProperties: mass });
     expect(full().sketches[0]?.regions).toEqual([]);

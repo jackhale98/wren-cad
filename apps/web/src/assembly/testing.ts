@@ -53,6 +53,7 @@ function cubeMesh(height: number): MeshBuffers {
 interface Shape {
   height?: number;
   lost?: Face;
+  broken?: PartRecord['broken'];
 }
 
 /** What a 10 mm cube weighs; `kg` when its part has a material. */
@@ -71,7 +72,7 @@ export const cubeRecord = (
   doc: WrenDoc,
   partId: Id,
   kg?: number,
-  { height = 10, lost }: Shape = {},
+  { height = 10, lost, broken }: Shape = {},
 ): PartRecord => ({
   key: partKey(doc, partId) ?? '',
   bodies: [
@@ -86,6 +87,7 @@ export const cubeRecord = (
   ],
   sketches: [],
   references: [],
+  ...(broken ? { broken } : {}),
   connectors: [
     {
       bodyId: 'cube',

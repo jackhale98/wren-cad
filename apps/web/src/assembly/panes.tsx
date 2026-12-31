@@ -204,7 +204,7 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
   }
   const mate = s.mate(mateId);
   if (mate) {
-    const { state, message } = mateState(s, mate);
+    const { state, message, cause } = mateState(s, mate);
     const note = state === 'ok' ? mateNote(s, mate) : null;
     return (
       <MateInspector
@@ -214,6 +214,8 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
         suppressed={mate.suppressed === true}
         state={state}
         {...(message ? { message } : {})}
+        {...(cause ? { cause } : {})}
+        onOpenFeature={(id) => s.openFeature(id)}
         a={s.labelOf(mate.a)}
         b={s.labelOf(mate.b)}
         {...mateValues(s, mate)}
@@ -267,7 +269,7 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
   const one = s.instance(selected[0]);
   if (one) {
     const source = instanceSource(doc, one.of);
-    const { state, message } = s.status(one.id);
+    const { state, message, cause } = s.status(one.id);
     const at = s.solved.frames.get(one.id) ?? one.placement;
     const unit = doc.units.length;
     const [x, y, z] = at.origin.map((mm) => lengthText(mm, unit)) as [string, string, string];
@@ -284,6 +286,8 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
         source={source?.name ?? 'Not in this project'}
         state={state}
         {...(message ? { message } : {})}
+        {...(cause ? { cause } : {})}
+        onOpenFeature={(id) => s.openFeature(id)}
         position={[x, y, z]}
         unit={unit}
         fixed={one.fixed === true}

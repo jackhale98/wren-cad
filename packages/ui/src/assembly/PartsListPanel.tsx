@@ -43,7 +43,7 @@ export function PartsListPanel(props: PartsListPanelProps) {
   const touch = size === 'touch';
   const count = rows.reduce((n, r) => n + r.quantity, 0);
   const missing = mass && !mass.pending ? missingMass(mass) : null;
-  const total = massLine(mass && { ...mass, noMaterial: [], unknown: [] });
+  const total = massLine(mass && { ...mass, noMaterial: [], unknown: [], broken: [] });
   return (
     <div data-testid="parts-list">
       <Header title="Parts list">

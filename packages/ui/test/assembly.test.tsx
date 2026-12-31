@@ -219,6 +219,10 @@ describe('the mass of an assembly', () => {
     expect(screen.getByTestId('mass-missing')).toHaveTextContent(
       'Not in the mass: Lid has no material; A, B and 1 more could not be weighed.',
     );
+    rerender(overview({ ...weight, noMaterial: ['Lid'], broken: ['Base'] }));
+    expect(screen.getByTestId('mass-missing')).toHaveTextContent(
+      'Incomplete: Base has errors. Not in the mass: Lid has no material.',
+    );
     const { mass: _none, ...volume } = total;
     rerender(overview({ ...weight, total: volume, noMaterial: ['Lid', 'Base'] }));
     expect(screen.getByTestId('mass-missing')).toHaveTextContent(
@@ -244,6 +248,37 @@ describe('the mass of an assembly', () => {
     const { mass: _none, ...volume } = total;
     rerender(<InstancesInspector count={2} allFixed={false} mass={{ ...weight, total: volume }} />);
     expect(screen.getByTestId('instance-mass')).toHaveTextContent('2 cm³, no material');
+  });
+});
+
+describe('why something needs attention', () => {
+  const cause = {
+    before: '‘Block 1’ no longer has the edge it uses: ',
+    cause: { featureId: 'f1', name: 'Fillet 1', selectable: true },
+    after: ' in Block failed',
+    text: '‘Block 1’ no longer has the edge it uses: Fillet 1 in Block failed',
+  };
+  it('names the feature as a link that opens it', async () => {
+    const onOpenFeature = vi.fn();
+    const more = { state: 'attention', message: cause.text, cause, onOpenFeature } as const;
+    const { rerender } = renderUI(
+      <MateInspector
+        {...{ name: 'Fasten 1', type: 'fasten', suppressed: false, a: 'A', b: 'B', unit: 'mm' }}
+        {...{ picking: null, evaluate, ...more }}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(cause.text);
+    await userEvent.click(screen.getByRole('button', { name: 'Open Fillet 1' }));
+    expect(onOpenFeature).toHaveBeenCalledWith('f1');
+    rerender(
+      <InstanceInspector
+        {...{ name: 'Block 1', kind: 'part', source: 'Block', unit: 'mm', fixed: false }}
+        {...{ position: ['0', '0', '0'], mates: [], evaluate, ...more }}
+        onOpen={vi.fn()}
+        onSelectMate={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Open Fillet 1' })).toBeInTheDocument();
   });
 });
 

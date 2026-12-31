@@ -10,6 +10,7 @@ import {
   mateInstances,
   mateUses,
 } from '@wren-cad/document';
+import type { AttentionSentence } from '@wren-cad/ui';
 import type {
   AssemblyMassProps,
   AssemblyTreeInstance,
@@ -80,11 +81,13 @@ export function treeInstances(session: AssemblySession, doc: WrenDoc): AssemblyT
 export function mateState(
   session: AssemblySession,
   mate: Mate,
-): { state: 'ok' | 'attention' | 'pending'; message?: string } {
+): { state: 'ok' | 'attention' | 'pending'; message?: string; cause?: AttentionSentence } {
   if (mate.suppressed) return { state: 'ok' };
   const r = session.mateResult(mate.id);
   if (r.state === 'ok' || r.state === 'inactive') return { state: 'ok' };
   if (r.state === 'pending') return { state: 'pending' };
+  const cause = session.whyLost(r);
+  if (cause) return { state: 'attention', message: cause.text, cause };
   return { state: 'attention', ...(r.reason ? { message: whatIsWrong(session, r) } : {}) };
 }
 
@@ -188,8 +191,8 @@ export function insertSources(doc: WrenDoc, assembly: Assembly): InsertSource[] 
 /** For the panels; nothing for what has no solid at all. */
 export function massProps(w: AssemblyWeight): { mass?: AssemblyMassProps } {
   if (!w.mass && !w.pending && w.unknown.length === 0) return {};
-  const { pending, noMaterial, unknown, mass } = w;
-  return { mass: { pending, noMaterial, unknown, ...(mass ? { total: mass } : {}) } };
+  const { mass, ...rest } = w;
+  return { mass: { ...rest, ...(mass ? { total: mass } : {}) } };
 }
 
 export function partsListItems(session: AssemblySession): PartsListItem[] {

@@ -19,6 +19,8 @@ import { MassReadout, PropertyInput } from '../inspector/PartInspector';
 import { mateLook } from './mateLook';
 import {
   type AssemblyMassProps,
+  Attention,
+  type AttentionProps,
   type Evaluate,
   Header,
   massLine,
@@ -44,7 +46,13 @@ function AssemblyMass({ mass }: { mass: AssemblyMassProps }) {
         />
       ) : null}
       {missing ? (
-        <p className="text-2xs leading-4 text-fg-muted" data-testid="mass-missing">
+        <p
+          className={cn(
+            'text-2xs leading-4',
+            mass.broken?.length ? 'text-warning-text' : 'text-fg-muted',
+          )}
+          data-testid="mass-missing"
+        >
           {missing}
         </p>
       ) : null}
@@ -254,12 +262,11 @@ export interface MateLink {
   attention?: boolean;
 }
 
-export interface InstanceInspectorProps {
+export interface InstanceInspectorProps extends AttentionProps {
   name: string;
   kind: 'part' | 'assembly';
   source: string;
   state: 'ok' | 'building' | 'attention';
-  message?: string;
   /** Where its origin is, as numbers in `unit` (what a bare number means in this document). */
   position: readonly [string, string, string];
   unit: string;
@@ -299,7 +306,7 @@ export function InstanceInspector(props: InstanceInspectorProps) {
         <MassLine mass={props.mass} />
       </Header>
       {props.state === 'attention' && props.message ? (
-        <Note tone="warning">{props.message}</Note>
+        <Attention of={props} />
       ) : props.state === 'building' ? (
         <Note tone="muted">Building {props.source}…</Note>
       ) : null}
@@ -524,12 +531,11 @@ export function InstancesInspector({
 /** A value a mate leaves free, as text in the document's unit. */
 export type FreeValue = 'distance' | 'angle';
 
-export interface MateInspectorProps {
+export interface MateInspectorProps extends AttentionProps {
   name: string;
   type: MateType;
   suppressed: boolean;
   state: 'ok' | 'attention' | 'pending';
-  message?: string;
   /** Something worth knowing about a mate that holds: "Fasten 1 already holds all of this." */
   note?: string;
   a: string;
@@ -580,7 +586,7 @@ export function MateInspector(props: MateInspectorProps) {
         )}
       </Header>
       {props.state === 'attention' ? (
-        <Note tone="warning">{props.message ?? 'This mate needs attention.'}</Note>
+        <Attention of={props} otherwise="This mate needs attention." />
       ) : props.state === 'pending' && !props.suppressed ? (
         <Note tone="muted">Waiting for a part to be built…</Note>
       ) : props.note ? (

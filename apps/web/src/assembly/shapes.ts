@@ -22,7 +22,14 @@ import {
 } from '@wren-cad/document';
 import { slotOf } from '../app/config-model';
 import type { Workbench } from '../app/workbench';
-import { isWeighed, type PartRecord, partKey, recordOf } from '../doc/part-record';
+import {
+  type BrokenFeature,
+  brokenIn,
+  isWeighed,
+  type PartRecord,
+  partKey,
+  recordOf,
+} from '../doc/part-record';
 import type { ModelingPort } from '../model/modeling';
 
 export interface PartUse {
@@ -44,7 +51,13 @@ export interface PartShape extends PartUse {
   weighed?: true;
   /** Why it `failed`, for the user. */
   message?: string;
+  /** The features it `failed` for. */
+  broken?: BrokenFeature[];
 }
+
+/** What did not work in the part; a shape it has is not all of it then. */
+export const brokenOf = (s: PartShape | undefined): readonly BrokenFeature[] =>
+  s?.record?.broken ?? s?.broken ?? [];
 
 /** The id of a shape in the viewport and in the maps here. */
 export const shapeId = (u: PartUse): string => `${u.partId}|${u.configurationId ?? ''}`;
@@ -166,6 +179,7 @@ export class AssemblyShapes {
       if (s.state !== 'failed' || s.key === '') continue;
       s.state = 'building';
       delete s.message;
+      delete s.broken;
     }
     this.onChange();
     void this.build();
@@ -265,6 +279,7 @@ export class AssemblyShapes {
       if (!this.current(s)) return null;
       const broken = result.features.find((f) => f.state === 'error');
       if (result.bodies.length === 0 && broken) {
+        s.broken = brokenIn(result);
         return broken.error?.message ?? 'It has errors. Open it to fix them';
       }
       const record = recordOf(s.key, result, false);
