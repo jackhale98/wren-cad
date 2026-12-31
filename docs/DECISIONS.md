@@ -4391,3 +4391,30 @@ click in the toolbar one is usually open. `keyHandled` in packages/ui tells that
   mouse both panels dock from 936 px, where the view keeps 320 px. Not the phone layout, which is for reviewing.
 - **One rule for masses** (`formatMass`): g below 1 kg, kg from there on, three decimals at most. A table on a sheet
   keeps the unit it was given.
+
+## ADR-125: Drawings (engineer's review 2026-12-28, findings 3, 4, 5, 7, 10, 11, 21 to 25, 55 to 63, 75, 76, 80; 2026-12-31, lead)
+
+- **A section line's ends follow the hole they were snapped to** (a reference with an offset). In a drawing of an
+  assembly they are free points. Rejected: free points everywhere, which stay behind when the hole moves.
+- **Centre lines are derived from what the view draws**: the two sides of a cylinder, where the mesh says that the face is
+  one (`packages/drawing/src/sheet/rounds.ts`). Rejected: from the axes of all cylinders, which draws axes of holes that
+  are hidden or cut away.
+- **Cosmetic threads** come from the feature: the thread's other limit as a thin line and its end as a thick one
+  (ISO 6410), dashed for ASME. A thread shorter than its face starts at the free end of the face, because the feature
+  has no start side.
+- **The Dimension tool offers the callout of a hole first**, and the plain diameter beside it. Rejected: the diameter
+  first, which put Ø4.2 on the sheet for an M5 hole.
+- **A new dimension stays on the pointer until it is put down.** Esc drops it and leaves nothing to redo. Any other
+  tool or edit leaves it where it was placed by itself. Rejected: Esc keeps it, which leaves dimensions that nobody placed.
+- **Callouts look for a clear place** (`placement/clear.ts`): a fixed set of places is scored against the lines and texts
+  on the sheet. A crowded view can still end with an overlap, at the least bad place.
+- **A new parts list goes to a free corner**, but does not move by itself when it grows: that would move a table the user
+  has placed.
+- **A lost dimension says its last value** when this session has shown it, or the value of the sketch dimension that
+  drives it. The value is not stored in the file. The sheet never shows it, only the Attention list.
+- **The projection symbol** has the cone's small end at the left in both methods, so the end view that shows both circles
+  is the view from the left: at the right in first angle, at the left in third. The test derives this from the function
+  that places projected views. The older drawing was its mirror image.
+- **ISO 286:** every grade and deviation up to 500 mm is compared with the values printed in IS 919-1:1993, which has the
+  text of ISO 286-1:1988. They were not compared with ISO 286-1:2010 itself, so the data keeps its mark "provisional";
+  the sentence about it in the app is gone.

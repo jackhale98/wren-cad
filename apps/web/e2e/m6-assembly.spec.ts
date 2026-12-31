@@ -684,7 +684,8 @@ test('the parts list: counted, weighed, found in the view, and saved as CSV', as
   const saved = page.waitForEvent('download');
   await list.getByRole('button', { name: 'Save as CSV' }).click();
   const file = await saved;
-  expect(file.suggestedFilename()).toBe('Assembly 1 parts list.csv');
+  // WebKit suggests underscores where the app wrote spaces.
+  expect(file.suggestedFilename()).toMatch(/^Assembly[ _]1[ _]parts[ _]list\.csv$/);
   const stream = await file.createReadStream();
   const chunks: Buffer[] = [];
   for await (const c of stream) chunks.push(c as Buffer);

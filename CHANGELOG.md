@@ -47,13 +47,24 @@
   - **Masses follow one rule**: g below 1 kg, kg from there on. The centre of mass has a line for each axis, and half a turn is 180°, not −180°.
   - **A part that is used** says where when you try to delete it, instead of asking first.
   - **A narrow desktop window** shows the model first. The panels open over it, and Export stays in reach.
+- **Drawings** (the same review, ADR-125).
+  - **A section line goes through the middle.** Drawn by mouse it is straight, snaps to the centre of a hole, an arc or the view (Alt: no snapping), and follows its hole when that moves. The section stands in line with the view it is cut from and moves with it.
+  - **Threads are drawn** (ISO 6410, ASME Y14.6), and the Dimension tool offers the hole's callout first: `4× M5 ↧14`. The plain diameter is beside it, and is called a tap drill where it is one.
+  - **Centre lines** on holes, bores and shafts seen from the side, a **Centre line** tool, and the pitch circle of a bolt pattern.
+  - **A new dimension follows the mouse** until you click where it goes. An edge between two rounded corners offers its overall size too.
+  - **Import** puts a callout only where what it points at can be seen, and shows each value, what it is on and why something can't be placed. Callouts keep clear of outlines, texts and tables.
+  - **Lost dimensions are named with the value they had** ("radius dimension, was R6 mm") and with the feature that broke them.
+  - **The symbol for the projection method** is drawn the usual way round: cone at the left for first angle, circles at the left for third. It was the mirror image, which can be misread as the other method, so export drawings again that others work from.
+  - **Notes** go anywhere on a sheet. The title is the name of the part, a second drawing is called "drawing 2", sections and datums don't share letters, and a view at another scale says so.
+  - **Undo and Redo** are always there in a drawing, and name their step.
 - **Dragging in a sketch moves only what it has to** (owner report, ADR-119). An under-constrained sketch no longer swims when you pull one corner: everything a constraint doesn't force to follow stays exactly where it is. Pulling the rim of a circle changes its radius, and pulling an arc bends it between its ends.
 - **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
   - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.
   - **Parts list** puts the table on the title block, one row per item, and it follows the assembly. You choose the columns, and whether sub-assemblies or the parts in them are counted.
   - **Balloons** (B): click a component, or drag to where the balloon goes. **Balloon all items** adds one for every row in one step. The numbers are those of the parts list and cannot go stale. A balloon whose component is gone says so.
   - **Sections** hatch parts that touch differently.
-  - Not there yet: dimensions on views of an assembly, and bolts or shafts that stay uncut in a section.
+  - **Dimensions, tolerances and notes** work on views of an assembly, also from one component to another. They follow the components.
+  - **Bolts and shafts stay whole in a section** when you say so: **Do not section** on the component.
 - **Assemblies: mass, parts list and exploded views** (preview, ADR-117).
   - **Mass and centre of mass** of the assembly, or of the components you select. Parts without a material are named, and the total is of the others.
   - **Parts list** (T): what the assembly is made of, with quantity, part number, material and mass. Press a row to see its components in the view, or a component to find its row. **Parts only** counts through sub-assemblies. **Save as CSV** writes it for a spreadsheet.

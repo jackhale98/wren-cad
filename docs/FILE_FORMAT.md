@@ -384,8 +384,8 @@ resolved values, the frame and title block and table rows are derived and cached
   annotation). The drawing never copies an annotation.
 - **Tables** `partProperties` and `holeTable`; **notes** are free sheet text; **markup** is
   review strokes pinned to a version, never exported.
-- **Drawings of assemblies (v6).** `subject` may be `{ "kind": "assembly", "assemblyId" }`; such a drawing has no
-  `placements` or `centerMarks`.
+- **Drawings of assemblies (v6).** `subject` may be `{ "kind": "assembly", "assemblyId" }`. Its `placements` are of the
+  assembly's own `annotations` (§4.5), whose refs name their component in `path`.
   - A `base` or `iso` view may have `explodedViewId`, one of the assembly's `explodedViews`. Absent on a base view means
     put together; absent on an `iso` view means as its parent, and `null` put together. Other views follow their parent.
   - `balloons` (optional, sorted by id) = `[{ id, viewId, path, offset }]`: `path` is the instance path from the
@@ -393,6 +393,8 @@ resolved values, the frame and title block and table rows are derived and cached
     component's box in the view, in sheet mm. At most one per (view, path). The number is derived, never stored.
   - `partsList` (optional) = `{ "level": "top" | "parts" }`: whether sub-assemblies or the parts in them are counted, by
     balloons and tables alike; absent = `top`.
+  - `uncut` (optional, sorted, each path once, never empty) = instance paths of components that sections leave whole. A
+    path to a sub-assembly means everything in it.
   - The table kind `partsList` has `columns` (`item`, `quantity`, `partNumber`, `name`, `configuration`,
     `description`, `material`, `massEach`, `mass`; at least one) and `massUnit?` (`g` | `kg`). With an anchor at the
     bottom it grows upwards. Its rows are derived.
@@ -609,8 +611,8 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
   - **v5 (M6):** assemblies hold instances and mates (§4.5), and an `EntityRef` in one carries
     `path`. The migration gives an assembly that was only `id` and `name` empty `instances` and
     `mates`; nothing else changes.
-  - **v6 (M6):** drawings of assemblies: the `assembly` subject, `explodedViewId` on views, `balloons`, `partsList` and
-    the `partsList` table (§4.4). The migration changes nothing but the number.
+  - **v6 (M6):** drawings of assemblies: the `assembly` subject, `explodedViewId` on views, `balloons`, `partsList`,
+    `uncut` and the `partsList` table (§4.4). The migration changes nothing but the number.
   - **v7 (M6):** two sketch dimensions gain a flag (`packages/contracts/src/sketch.ts`). `angle` with `reversed: true` is
     measured to the opposite of line `b`'s direction. `distance` with `across: true` measures to the line `b` as a centre
     line: the value is the diameter about it, twice the distance. The migration changes nothing but the number.
@@ -664,8 +666,8 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
    component of a balloon, a missing configuration, or a missing or cyclic parent view are kept and shown as needs attention.
    Everything else is repaired deterministically by `normalizeDrawings` on load and after a merge
    (the repairs are reported once as notes):
-   - a placement whose view, or whose annotation in the subject part, is missing is dropped (only
-     when the subject part exists; otherwise the drawing is left intact);
+   - a placement whose view, or whose annotation in the subject part or assembly, is missing is dropped
+     (only when the subject exists; otherwise the drawing is left intact);
    - of two placements with the same (view, annotation) the smaller id stays;
    - a view, table, note or markup whose sheet is missing moves to the first sheet, layout kept;
    - a centre mark, balloon or hole table whose view is missing is dropped;
