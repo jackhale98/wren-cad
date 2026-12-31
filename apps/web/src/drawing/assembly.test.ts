@@ -550,7 +550,7 @@ describe('the parts list', () => {
     );
     const shown = sheet().drawing.tables[0];
     expect(shown && sheet().tableData(shown)).toMatchObject({
-      header: ['QTY', 'MATERIAL', 'MASS EACH (kg)', 'MASS (kg)'],
+      header: ['QTY', 'MATERIAL', 'MASS EACH (kg)', 'TOTAL MASS (kg)'],
       rows: [
         ['2', 'S', '2', '4'],
         ['1', '', '', ''],

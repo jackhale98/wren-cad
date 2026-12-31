@@ -229,6 +229,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   }
 
   const readOnly = reviewOnly;
+  const steps = wb.store.history();
   const pendingNote = ui.pending ? (ui.progress ?? 'Updating from the model…') : null;
 
   // ---- panels ------------------------------------------------------------------------------
@@ -484,6 +485,8 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
               canRedo: wb.store.canRedo(),
               undo: () => void wb.undo(),
               redo: () => void wb.redo(),
+              undoStep: steps.past.at(-1)?.label,
+              redoStep: steps.future[0]?.label,
             },
           })}
       actions={

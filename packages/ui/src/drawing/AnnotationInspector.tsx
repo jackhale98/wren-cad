@@ -922,7 +922,7 @@ function FinishFields({ a, p, set, sz, input }: FieldProps<SurfaceFinishAnnotati
             label="Roughness limit"
             value={req?.value ?? ''}
             evaluate={p.evaluate}
-            unitHint="um"
+            unitHint="µm"
             onCommit={(t) =>
               set({ ...a, requirements: [{ parameter: 'Ra', ...(req ?? {}), value: t }] })
             }

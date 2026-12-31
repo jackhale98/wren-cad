@@ -1923,6 +1923,39 @@ describe('DrawingShell', () => {
     expect(tabs.queryByRole('button', { name: 'Add sheet' })).toBeNull();
   });
 
+  it('a narrow desktop window shows the sheet first; the panels open beside it (30)', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 800;
+    try {
+      renderUI(<DrawingShell {...props} tier="desktop" layout="full" density="compact" />);
+      const toggle = screen.getByTestId('drawing-side-toggle');
+      expect(screen.getByText('the sheet')).toBeVisible();
+      expect(screen.getByTestId('drawing-side')).toHaveAttribute('inert');
+      await userEvent.click(toggle);
+      expect(screen.getByTestId('drawing-side')).not.toHaveAttribute('inert');
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it.each([
+    ['drawing-undo', 'Undo: Move view'],
+    ['drawing-redo', 'Redo: Add note'],
+  ])('names the step %s would take (54)', async (button, tip) => {
+    const history = { canUndo: true, canRedo: true, undo: () => {}, redo: () => {} };
+    renderUI(
+      <DrawingShell
+        {...props}
+        tier="desktop"
+        layout="full"
+        density="compact"
+        history={{ ...history, undoStep: 'Move view', redoStep: 'Add note' }}
+      />,
+    );
+    await userEvent.hover(screen.getByTestId(button));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(tip);
+  });
+
   it('tablet and phone: a collapsible bottom panel with an expanded state', async () => {
     renderUI(<DrawingShell {...props} tier="phone" layout="review" density="touch" />);
     expect(screen.getByTestId('drawing-shell')).toHaveAttribute('data-tier', 'phone');

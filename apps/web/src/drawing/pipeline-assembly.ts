@@ -53,7 +53,7 @@ const HEADINGS: Record<PartsListColumn, string> = {
   description: 'DESCRIPTION',
   material: 'MATERIAL',
   massEach: 'MASS EACH',
-  mass: 'MASS',
+  mass: 'TOTAL MASS',
 };
 const CENTRED: ReadonlySet<PartsListColumn> = new Set(['item', 'quantity']);
 const NUMBERS: ReadonlySet<PartsListColumn> = new Set(['massEach', 'mass']);

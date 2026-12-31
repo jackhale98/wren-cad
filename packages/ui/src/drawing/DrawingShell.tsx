@@ -34,7 +34,15 @@ export interface DrawingShellProps {
   /** The tab a dragged view would move to. */
   dropSheet?: string | null;
   /** Undo and redo: both always there, so neither takes the other's place. */
-  history?: { canUndo: boolean; canRedo: boolean; undo(): void; redo(): void };
+  history?: {
+    canUndo: boolean;
+    canRedo: boolean;
+    undo(): void;
+    redo(): void;
+    /** The step each would take ("Move view"), for its tooltip. */
+    undoStep?: string | undefined;
+    redoStep?: string | undefined;
+  };
   /** Right of the title: configuration badge, kernel notice, export. */
   actions?: ReactNode;
   /** The drawing tools (absent on the phone, which reviews). */
@@ -120,7 +128,7 @@ function useNarrow(active: boolean): boolean {
 export function DrawingShell(p: DrawingShellProps) {
   const [open, setOpen] = useState(false);
   const touch = p.density === 'touch';
-  const sideOverlay = useNarrow(touch && p.layout === 'full');
+  const sideOverlay = useNarrow(p.layout === 'full');
   const [sideOpen, setSideOpen] = useState(false);
   const topBar = (
     <header
@@ -145,6 +153,7 @@ export function DrawingShell(p: DrawingShellProps) {
         <>
           <IconButton
             label="Undo"
+            tip={p.history.undoStep ? `Undo: ${p.history.undoStep}` : undefined}
             icon={<Undo2 className="size-5" />}
             size={touch ? 'touch' : 'md'}
             disabled={!p.history.canUndo}
@@ -153,6 +162,7 @@ export function DrawingShell(p: DrawingShellProps) {
           />
           <IconButton
             label="Redo"
+            tip={p.history.redoStep ? `Redo: ${p.history.redoStep}` : undefined}
             icon={<Redo2 className="size-5" />}
             size={touch ? 'touch' : 'md'}
             disabled={!p.history.canRedo}
@@ -166,7 +176,7 @@ export function DrawingShell(p: DrawingShellProps) {
         <IconButton
           label="Drawing panels"
           icon={<PanelRight className="size-5" />}
-          size="touch"
+          size={touch ? 'touch' : 'md'}
           pressed={sideOpen}
           onClick={() => setSideOpen((o) => !o)}
           data-testid="drawing-side-toggle"
