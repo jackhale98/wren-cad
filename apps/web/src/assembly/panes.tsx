@@ -222,6 +222,9 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
         {...(note ? { note } : {})}
         unit={doc.units.length}
         picking={tool?.kind === 'repick' && tool.mateId === mate.id ? tool.side : null}
+        {...(s.isMaking(mate.id)
+          ? { making: { onDone: () => s.keepNew(), onCancel: () => s.cancel() } }
+          : {})}
         evaluate={evaluate}
         size={size}
         {...(can
@@ -367,7 +370,7 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
 
 /** Over the view: what the tool wants next, and which part is being built. */
 export function OverlayPane({ wb, session, touch }: Omit<PaneProps, 'caps'> & { touch: boolean }) {
-  const { tool } = useObservable(session.view);
+  const { tool, making } = useObservable(session.view);
   const pulling = useObservable(session.exploded.pulling);
   const prompt = pulling ?? session.prompt();
   const building = session.building();
@@ -388,7 +391,11 @@ export function OverlayPane({ wb, session, touch }: Omit<PaneProps, 'caps'> & { 
               The assembly’s origin
             </Button>
           ) : null}
-          <PromptChip size={touch ? 'touch' : 'md'} onCancel={() => wb.cancel()}>
+          <PromptChip
+            size={touch ? 'touch' : 'md'}
+            {...(making && !tool ? { onDone: () => session.keepNew() } : {})}
+            onCancel={() => wb.cancel()}
+          >
             {prompt}
           </PromptChip>
         </div>

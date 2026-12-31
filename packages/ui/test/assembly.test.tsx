@@ -213,7 +213,7 @@ describe('the mass of an assembly', () => {
   it('is there with its centre, and says what it is without', () => {
     const { rerender } = renderUI(overview(weight));
     expect(screen.getByTestId('mass-readout')).toHaveTextContent('250 g');
-    expect(screen.getByTestId('mass-readout')).toHaveTextContent('1, 2, 3 mm');
+    expect(screen.getByTestId('mass-readout')).toHaveTextContent('X 1 mmY 2 mmZ 3 mm');
     expect(screen.queryByTestId('mass-missing')).toBeNull();
     rerender(overview({ ...weight, noMaterial: ['Lid'], unknown: ['A', 'B', 'C'] }));
     expect(screen.getByTestId('mass-missing')).toHaveTextContent(
@@ -248,6 +248,25 @@ describe('the mass of an assembly', () => {
     const { mass: _none, ...volume } = total;
     rerender(<InstancesInspector count={2} allFixed={false} mass={{ ...weight, total: volume }} />);
     expect(screen.getByTestId('instance-mass')).toHaveTextContent('2 cm³, no material');
+  });
+});
+
+describe('a mate that was just made', () => {
+  it('is kept with Done or taken back, instead of suppressed or deleted', async () => {
+    const making = { onDone: vi.fn(), onCancel: vi.fn() };
+    const edit = {} as NonNullable<MateInspectorProps['edit']>;
+    renderUI(
+      <MateInspector
+        {...{ name: 'Fasten 1', type: 'fasten', state: 'ok', suppressed: false, flip: true }}
+        {...{ a: 'A', b: 'B', unit: 'mm', picking: null, evaluate, edit, making }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Flip' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete mate' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(making.onDone).toHaveBeenCalledOnce();
+    expect(making.onCancel).toHaveBeenCalledOnce();
   });
 });
 

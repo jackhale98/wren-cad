@@ -175,10 +175,82 @@ describe('fastening', () => {
     expect(b.s.view.get().tool).toBeNull();
   });
 
+  it('is one step with what is changed on it, until it is done', async () => {
+    await three();
+    const steps = b.labels();
+    fasten();
+    const id = mates()[0]?.id ?? '';
+    expect(b.at('Lid 1')).toEqual([0, 0, 10]); // it is there at once
+    expect(b.s.isMaking(id)).toBe(true);
+    expect(b.s.prompt()).toBe('Fasten 1: flip or adjust it. Esc takes it back');
+    b.s.setOffset(id, 'distance', '5 mm');
+    b.s.flipMate(id);
+    b.s.setMateType(id, 'revolute');
+    b.s.drive(id, 'angle', 1);
+    expect(b.labels()).toEqual([...steps, 'Add Revolute 1']);
+    // Esc takes all of it back, and nothing of it can be redone.
+    expect(b.wb.cancel()).toBe(true);
+    expect(mates()).toEqual([]);
+    expect(b.at('Lid 1')).toEqual([15, 0, 0]);
+    expect(b.labels()).toEqual(steps);
+    expect(b.wb.store.canRedo()).toBe(false);
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null, tool: null });
+    expect(b.s.prompt()).toBeNull();
+  });
+
+  it('is kept by Done, by another selection and by the next edit', async () => {
+    await three();
+    const made = () => b.s.view.get().making !== null;
+    fasten();
+    expect(b.s.keepNew()).toBe(true);
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null });
+    expect(b.s.keepNew()).toBe(false);
+    expect(mates()).toHaveLength(1);
+    // Looked at again it is a mate like any other: Esc only lets go of it.
+    b.s.selectMate(mates()[0]?.id ?? '');
+    expect(made()).toBe(false);
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+
+    b.wb.undo();
+    fasten();
+    b.s.select([b.id('Cube 1')]);
+    expect(made()).toBe(false);
+    b.wb.undo();
+    fasten();
+    const steps = b.labels().length;
+    b.s.rename(b.id('Lid 2'), 'Other');
+    expect(made()).toBe(false);
+    expect(b.labels()).toHaveLength(steps + 1);
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+    b.wb.undo();
+    b.wb.undo();
+    fasten();
+    b.wb.undo();
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null });
+    b.wb.redo();
+    expect(mates()).toHaveLength(1);
+    expect(made()).toBe(false);
+  });
+
+  it('picking a side again while it is made: Esc ends the pick first', async () => {
+    await three();
+    fasten();
+    const id = mates()[0]?.id ?? '';
+    b.s.repick(id, 'b');
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+    expect(b.s.isMaking(id)).toBe(true);
+    b.wb.cancel();
+    expect(mates()).toEqual([]);
+  });
+
   it('distance, angle and flip change where it is, one step each', async () => {
     await three();
     fasten();
     const id = mates()[0]?.id ?? '';
+    b.s.keepNew();
     b.s.setOffset(id, 'distance', '5 mm');
     expect(b.at('Lid 1')?.[2]).toBeCloseTo(15, 9);
     b.s.setOffset(id, 'distance', '');
@@ -228,6 +300,7 @@ describe('mates that leave a motion', () => {
   it('a hinge: what was picked first goes there, and can still turn', async () => {
     await three();
     const id = hinge();
+    b.s.keepNew();
     expect(mates()).toMatchObject([{ name: 'Revolute 1', type: 'revolute' }]);
     expect(b.at('Lid 1')).toEqual([0, 0, 0]);
     const lid = b.id('Lid 1');
@@ -278,6 +351,7 @@ describe('mates that leave a motion', () => {
     await three();
     fasten();
     const id = mates()[0]?.id ?? '';
+    b.s.keepNew();
     b.s.setOffset(id, 'distance', '5 mm');
     b.s.setMateType(id, 'planar');
     expect(mates()[0]).toMatchObject({

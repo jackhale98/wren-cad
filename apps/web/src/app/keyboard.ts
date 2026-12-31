@@ -65,6 +65,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       wb.advancePicking();
       return;
     }
+    // Enter keeps the mate that was just made; on a button it presses that.
+    if (e.key === 'Enter' && !typing && !activatesOnSpace(e.target) && assembly?.keepNew()) {
+      e.preventDefault();
+      return;
+    }
     // Enter takes Tab's preselection (the highlighted candidate) as the pick.
     if (e.key === 'Enter' && !sketching && !typing && wb.tabHit) {
       e.preventDefault();

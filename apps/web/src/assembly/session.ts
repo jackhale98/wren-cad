@@ -11,6 +11,7 @@ import type {
   Command,
   EntityRef,
   Expr,
+  Frame,
   Id,
   Instance,
   InstancePoses,
@@ -59,6 +60,7 @@ import { type Bounds, type FaceInfo, faceInfo, unionBounds } from '../model/face
 import { partWithFeature } from '../model/parts';
 import { type ResolvedPick, resolvePick, toleranceFor } from '../selection/pick';
 import { Exploded, type PointerRay } from './explode';
+import { freeSide, inFrameOf } from './fit';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
 import { type AssemblyWeight, weigh } from './mass';
 import { mateLabel, names, PICKS } from './mate-words';
@@ -89,6 +91,11 @@ export interface AssemblyView {
   selected: readonly Id[];
   /** The mate being looked at or edited; never together with components. */
   mateId: Id | null;
+  /**
+   * `mateId` was just made, until Done or Esc or something else is done. Changes of it belong to the
+   * step with this key, the one that made it, and Esc takes all of that back.
+   */
+  making: string | null;
   tool: AssemblyTool | null;
   hover: Id | null;
   dragging: boolean;
@@ -110,6 +117,7 @@ export interface InstanceStatus {
 const IDLE: AssemblyView = {
   selected: [],
   mateId: null,
+  making: null,
   tool: null,
   hover: null,
   dragging: false,
@@ -301,10 +309,11 @@ export class AssemblySession {
     if (this.drag) this.endDrag(false);
     this.exploded.release(false);
     const has = (id: Id) => this.instance(id) !== null;
-    const { selected, mateId, tool, hover } = this.view.get();
+    const { selected, mateId, making, tool, hover } = this.view.get();
     this.patch({
       selected: selected.filter(has),
       mateId: this.mate(mateId) ? mateId : null,
+      making: making !== null && this.wb.store.isLast(making) ? making : null,
       hover: hover !== null && has(hover) ? hover : null,
       tool: this.stillValid(tool),
     });
@@ -343,7 +352,10 @@ export class AssemblySession {
 
   private patch(patch: Partial<AssemblyView>): void {
     const before = this.exploded.open;
-    this.view.set((v) => ({ ...v, ...patch }));
+    this.view.set((v) => {
+      const stays = patch.mateId === undefined || patch.mateId === v.mateId;
+      return { ...v, making: stays ? v.making : null, ...patch };
+    });
     if (this.exploded.open !== before) this.refreshShown();
   }
 
@@ -981,7 +993,10 @@ export class AssemblySession {
 
   /** Moves what a mate leaves free to a value, once: nothing holds it there. */
   drive(mateId: Id, key: 'distance' | 'angle', value: number): void {
-    this.place(this.solver.drive(this.id, mateId, key, value));
+    const r = this.solver.drive(this.id, mateId, key, value);
+    if (r.ok && this.isMaking(mateId)) {
+      this.editMate(mateId, [{ kind: 'placeInstances', assemblyId: this.id, poses: r.value }]);
+    } else this.place(r);
   }
 
   /** Stores where a typed value puts things, or says why it cannot be. */
@@ -1191,13 +1206,17 @@ export class AssemblySession {
 
   /** What the tool wants next. */
   prompt(): string | null {
-    const { tool } = this.view.get();
+    const { tool, making, mateId } = this.view.get();
     if (tool?.kind === 'explode') {
       if (!this.editable || this.exploded.view?.steps.length) return null;
       const touch = this.wb.capabilities.get().density === 'touch';
       return touch ? 'Tap a component, then drag it out' : 'Drag a component out of its place';
     }
     if (tool?.kind === 'mate') return PICKS[tool.type][tool.first ? 1 : 0];
+    if (!tool && making !== null) {
+      const touch = this.wb.capabilities.get().density === 'touch';
+      return `${this.mate(mateId)?.name}: flip or adjust it${touch ? '' : '. Esc takes it back'}`;
+    }
     if (tool?.kind !== 'repick') return null;
     return `Pick a face, edge or vertex for ${this.mate(tool.mateId)?.name ?? 'the mate'}`;
   }
@@ -1235,7 +1254,10 @@ export class AssemblySession {
     this.addMate(tool.type, tool.first, k);
   }
 
-  /** `a` goes to `b`, the way that turns it least; the mate's own values change that later. */
+  /**
+   * `a` goes to `b` at once, on the side its material allows and else the way that turns it least.
+   * It can still be changed or taken back as a whole: `making`.
+   */
   private addMate(type: MateType, a: MateConnector, b: MateConnector): void {
     const assembly = this.assembly;
     const [fa, fb] = [this.solver.connector(this.id, a), this.solver.connector(this.id, b)];
@@ -1244,8 +1266,8 @@ export class AssemblySession {
       if (why) this.wb.toast(why.reason, 'info');
       return;
     }
-    const flat = (k: MateConnector) => this.solver.geometry(this.id, k)?.kind === 'plane';
-    const { flip, turns } = easiestFit(fa.value, fb.value, flat(a) && flat(b), type);
+    const side = mateUses(type).flip ? this.sideOf(type, [a, fa.value], [b, fb.value]) : undefined;
+    const { flip, turns } = easiestFit(fa.value, fb.value, type, side);
     const mate: Mate = {
       id: ulid(),
       name: nextMateName(assembly, type),
@@ -1257,24 +1279,79 @@ export class AssemblySession {
     };
     const r = this.solver.poseMate(this.id, mate);
     if (!r.ok) return void this.wb.toast(r.why.reason, 'info');
-    const ok = this.edit([{ kind: 'addMate', assemblyId: this.id, mate, ...posesOf(r.value) }]);
-    if (!ok) return;
+    const key = `mate:${mate.id}`;
+    this.wb.commit();
+    const command = { kind: 'addMate', assemblyId: this.id, mate, ...posesOf(r.value) } as const;
+    if (!this.wb.apply(command, undefined, key)) return;
+    this.wb.commit();
     this.patch({ tool: null });
     this.selectMate(mate.id);
+    this.patch({ making: key });
+  }
+
+  /** `flip` when what was picked says it: two flat faces touch, and a screw goes into its hole. */
+  private sideOf(
+    type: MateType,
+    ...sides: [[MateConnector, Frame], [MateConnector, Frame]]
+  ): boolean | undefined {
+    const [a, b] = sides.map(([k, place]) => {
+      const geometry = this.solver.geometry(this.id, k);
+      const bodies = this.placed
+        .filter((l) => l.path[0] === k.ref.path?.[0])
+        .flatMap((l) =>
+          (this.shapes.get(l)?.record?.bodies ?? []).map((x) => inFrameOf(place, x.mesh, l.frame)),
+        );
+      return geometry && { geometry, bodies };
+    });
+    if (!a || !b) return undefined;
+    if (a.geometry.kind === 'plane' && b.geometry.kind === 'plane') return true;
+    const turns = (flip: boolean) => easiestFit(sides[0][1], sides[1][1], type, flip).turns;
+    return freeSide(a, b, { flipped: turns(true), straight: turns(false) });
+  }
+
+  /** The mate that was just made and is still being looked at. */
+  isMaking(id: Id): boolean {
+    const { making, mateId } = this.view.get();
+    return making !== null && mateId === id;
+  }
+
+  /** Done, or Enter: the new mate stays as it is. False when none is being made. */
+  keepNew(): boolean {
+    if (this.view.get().making === null) return false;
+    this.select([]);
+    this.wb.restoreSheet();
+    return true;
+  }
+
+  /** Esc: the new mate goes, and the component is back where it was. */
+  private takeBackMate(key: string): void {
+    this.patch({ mateId: null });
+    this.wb.store.takeBack(key);
+    this.wb.restoreSheet();
+  }
+
+  /** A change of a mate, as one step; while the mate is being made it belongs to that. */
+  private editMate(id: Id, commands: readonly Command[], label?: string): boolean {
+    if (!this.isMaking(id)) return this.edit(commands, label);
+    const name = commands.flatMap((c) => (c.kind === 'updateMate' ? [c.mate.name] : []))[0];
+    for (const c of commands) this.wb.store.amend(c, name && `Add ${name}`);
+    return true;
   }
 
   /** Stores a changed mate, and where that puts things; one that cannot hold says so itself. */
   private storeMate(mate: Mate, label?: string): boolean {
     const r = this.solver.poseMate(this.id, mate);
     const poses = r.ok ? posesOf(r.value) : {};
-    return this.edit([{ kind: 'updateMate', assemblyId: this.id, mate, ...poses }], label);
+    const command = { kind: 'updateMate', assemblyId: this.id, mate, ...poses } as const;
+    return this.editMate(mate.id, [command], label);
   }
 
   renameMate(id: Id, name: string): void {
     const mate = this.mate(id);
     const text = name.trim();
     if (!mate || text === '' || text === mate.name) return;
-    this.edit([{ kind: 'updateMate', assemblyId: this.id, mate: { ...mate, name: text } }]);
+    const next = { ...mate, name: text };
+    this.editMate(id, [{ kind: 'updateMate', assemblyId: this.id, mate: next }]);
   }
 
   /**
@@ -1362,9 +1439,10 @@ export class AssemblySession {
 
   /** Esc: the innermost thing in progress; false when there is none. */
   cancel(): boolean {
-    const { tool, selected, mateId } = this.view.get();
+    const { tool, selected, mateId, making } = this.view.get();
     const marked = selected.length > 0 || (tool?.kind === 'partsList' && tool.row !== null);
     if (this.dragging) this.endDrag(false);
+    else if (making !== null && !tool) this.takeBackMate(making);
     else if (tool?.kind === 'mate' && tool.first) this.startTool(tool.type);
     else if (marked && (tool?.kind === 'explode' || tool?.kind === 'partsList')) this.select([]);
     else if (tool) {

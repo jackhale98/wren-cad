@@ -182,28 +182,28 @@ export function mateTarget(b: Frame, at: { distance: number; angle: number; flip
 }
 
 /**
- * How a new mate lies: two flat faces touch, anything else keeps the side it is on; about the axis
- * it takes the quarter turn that turns `a` least, where the type holds that. Both frames are in the
+ * How a new mate lies: the way that turns `a` least, by quarter turns about the axis where the type
+ * holds that. `flip` when the side is known already (two flat faces touch). Both frames are in the
  * assembly's.
  */
 export function easiestFit(
   a: Frame,
   b: Frame,
-  touching: boolean,
   type: MateType = 'fasten',
+  flip?: boolean,
 ): { flip: boolean; turns: number } {
   const uses = mateUses(type);
   if (!uses.flip) return { flip: false, turns: 0 };
   let best = { flip: true, turns: 0 };
   let most = Number.NEGATIVE_INFINITY;
-  for (const flip of touching ? [true] : [false, true]) {
+  for (const side of flip === undefined ? [false, true] : [flip]) {
     for (const turns of uses.angle ? [0, 1, 2, 3] : [0]) {
-      const t = mateTarget(b, { distance: 0, angle: (turns * Math.PI) / 2, flip });
+      const t = mateTarget(b, { distance: 0, angle: (turns * Math.PI) / 2, flip: side });
       const turn = uses.angle ? dot(a.x, t.x) + dot(cross(a.z, a.x), cross(t.z, t.x)) : 0;
       const same = dot(a.z, t.z) + turn;
       if (same <= most + 1e-9) continue;
       most = same;
-      best = { flip, turns };
+      best = { flip: side, turns };
     }
   }
   return best;

@@ -251,6 +251,8 @@ export function CommandBar({
   }
 
   const openDef = toolGroups.find((g) => g.id === open);
+  // What the tool in use asks for is said right above the bar, and that is where a flyout opens.
+  const quiet = activeTool !== null || open !== null;
 
   // The bar never outgrows the room it is given: it scrolls inside it (buttons keep their size),
   // and the group in use is scrolled into view, by hand so the page itself never scrolls.
@@ -351,6 +353,7 @@ export function CommandBar({
               content={tip}
               shortcut={single ? face.shortcut : undefined}
               side="top"
+              off={quiet}
             >
               <RToolbar.Button
                 aria-label={name}
@@ -416,7 +419,7 @@ export function CommandBar({
           );
         })}
         <RToolbar.Separator className="mx-1 my-2 w-px shrink-0 bg-border" />
-        <Tooltip content="More tools and commands" shortcut="⌘K" side="top">
+        <Tooltip content="More tools and commands" shortcut="⌘K" side="top" off={quiet}>
           <RToolbar.Button aria-label="More" onClick={onMore} className={item} style={{ width }}>
             <Ellipsis className="size-[19px]" strokeWidth={1.75} aria-hidden />
             {icons ? null : (

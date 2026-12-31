@@ -219,22 +219,23 @@ describe('placing a new mate', () => {
 });
 
 describe('easiestFit', () => {
-  it('lets flat faces touch and turns the part as little as it can', () => {
+  it('turns the part as little as it can, on the side that is given', () => {
     const lid = at([0, 0, 0], [0, 0, -1], [1, 0, 0]);
-    expect(easiestFit(lid, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(lid, at([5, 5, 5]), 'fasten', true)).toEqual({ flip: true, turns: 0 });
     const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
-    expect(easiestFit(turned, at([5, 5, 5]), true)).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'fasten', true)).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'fasten', false).flip).toBe(false);
   });
   it('turns nothing where the type leaves the turn free, and a ball has no side', () => {
     const turned = mateTarget(at([0, 0, 0]), { distance: 0, angle: 1.7, flip: true });
-    expect(easiestFit(turned, at([5, 5, 5]), true, 'revolute')).toEqual({ flip: true, turns: 0 });
-    expect(easiestFit(turned, at([5, 5, 5]), false, 'slider')).toEqual({ flip: true, turns: 1 });
-    expect(easiestFit(turned, at([5, 5, 5]), true, 'ball')).toEqual({ flip: false, turns: 0 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'revolute', true)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'slider')).toEqual({ flip: true, turns: 1 });
+    expect(easiestFit(turned, at([5, 5, 5]), 'ball', true)).toEqual({ flip: false, turns: 0 });
   });
   it('keeps the side an axis is on', () => {
     const f = at([0, 0, 0]);
-    expect(easiestFit(f, f, false)).toEqual({ flip: false, turns: 0 });
-    expect(easiestFit(at([0, 0, 0], [0, 0, -1]), f, false)).toEqual({ flip: true, turns: 0 });
+    expect(easiestFit(f, f)).toEqual({ flip: false, turns: 0 });
+    expect(easiestFit(at([0, 0, 0], [0, 0, -1]), f)).toEqual({ flip: true, turns: 0 });
   });
 });
 

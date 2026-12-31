@@ -550,6 +550,8 @@ export interface MateInspectorProps extends AttentionProps {
   unit: string;
   /** The side being picked again. */
   picking: 'a' | 'b' | null;
+  /** It was just made: it can be kept as it is now, or taken back as a whole. */
+  making?: { onDone(): void; onCancel(): void };
   evaluate: Evaluate;
   edit?: {
     onType(type: MateType): void;
@@ -694,7 +696,21 @@ export function MateInspector(props: MateInspectorProps) {
           ) : null}
         </Section>
       ) : null}
-      {edit ? (
+      {props.making ? (
+        <div className="flex gap-2 px-4 py-3">
+          <Button
+            variant="primary"
+            size={size}
+            data-testid="mate-done"
+            onClick={props.making.onDone}
+          >
+            Done
+          </Button>
+          <Button variant="ghost" size={size} onClick={props.making.onCancel}>
+            Cancel
+          </Button>
+        </div>
+      ) : edit ? (
         <div className="flex gap-2 px-4 py-3">
           <Button variant="ghost" size={size} onClick={() => edit.onSuppressed(!props.suppressed)}>
             {props.suppressed ? 'Unsuppress' : 'Suppress'}

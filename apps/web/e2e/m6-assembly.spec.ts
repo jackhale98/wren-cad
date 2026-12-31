@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { fid } from './fixtures';
 import { app, boot, cameraStill, pressMod, tool, toolButton, toPage } from './helpers';
 import { assemblyPartsDoc, INSTANCE, PIN, PLATE, standDoc } from './support/assembly-parts';
 
@@ -88,6 +89,13 @@ async function pinInHole(page: Page) {
   await expect(page.getByTestId('mate-inspector')).toBeVisible();
 }
 
+/** The mate that was just made stays; its panel is open again as that of any mate. */
+async function keep(page: Page, name = 'Fasten 1') {
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('mate-inspector')).toBeHidden();
+  await row(page, name).click();
+}
+
 test('assemblies are a preview: a switch in Settings offers them', async ({ page }) => {
   await boot(page);
   await app(page).load(assemblyPartsDoc());
@@ -150,7 +158,8 @@ test('insert, drag, fasten: the pin sits in the hole, each step undone alone', a
   expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
   await expect(row(page, 'Fasten 1')).toBeVisible();
 
-  // A distance is an expression with units, and one step.
+  // A distance is an expression with units, and one step once the mate is done.
+  await keep(page);
   const distance = page.getByTestId('mate-inspector').getByLabel('Distance', { exact: true });
   await distance.fill('0.5 cm');
   await distance.press('Enter');
@@ -201,6 +210,69 @@ test('a hole’s edge is taken by its centre all the way round, and a corner is 
   expect((await a.assembly())?.mates.map((m) => m.state)).toEqual(['ok']);
 });
 
+test('a screw goes into the hole at once, can be adjusted, and is one step', async ({ page }) => {
+  // The pin with a head on it, upright, beside the plate that stands on edge with its hole in front.
+  const doc = standDoc();
+  const pin = doc.parts.find((p) => p.id === PIN);
+  const shaft = pin?.features[0];
+  if (!pin || shaft?.type !== 'primitive' || shaft.shape !== 'cylinder') throw new Error('no pin');
+  pin.features.push({
+    ...shaft,
+    id: fid('APHEAD'),
+    name: 'Head',
+    op: 'add',
+    radius: '8 mm',
+    height: '6 mm',
+    frame: { origin: [0, 0, 30], z: [0, 0, 1], x: [1, 0, 0] },
+  });
+  pin.rollbackIndex = 2;
+  for (const i of doc.assemblies[0]?.instances ?? []) {
+    i.placement =
+      i.id === INSTANCE.pin
+        ? { origin: [-30, 0, 0], z: [0, 0, 1], x: [1, 0, 0] }
+        : { origin: [0, 0, 0], z: [0, -1, 0], x: [1, 0, 0] };
+  }
+  await start(page, doc);
+  await page.getByTestId('part-switcher').click();
+  await page.getByTestId('part-list').getByRole('button', { name: 'Stand', exact: true }).click();
+  const a = app(page);
+  await a.idle();
+  await cameraStill(page);
+  const steps = (await a.history()).past.length;
+
+  await tool(page, 'fasten');
+  // The lower edge of the head, seen from the front and above.
+  const under = await toPage(page, [-30, -8, 30]);
+  await page.mouse.click(under.x, under.y);
+  await expect(page.getByText('Pick where it goes')).toBeVisible();
+  const rim = await toPage(page, [20, -10, 25]);
+  await page.mouse.click(rim.x, rim.y);
+
+  // Its own axis goes to the back, into the hole: the head is in front of the plate.
+  const inspector = page.getByTestId('mate-inspector');
+  await expect(inspector).toBeVisible();
+  await expect(inspector.getByText('Edge of Pin 1')).toBeVisible();
+  await expect.poll(() => at(page, 'Pin 1')).toEqual([20, 20, 20]);
+  await expect(page.getByTestId('prompt-chip')).toContainText('Fasten 1: flip or adjust it');
+  await inspector.getByRole('button', { name: 'Flip' }).click();
+  await expect.poll(() => at(page, 'Pin 1')).toEqual([20, -40, 20]);
+  await inspector.getByRole('button', { name: 'Flip' }).click();
+  expect((await a.history()).past).toHaveLength(steps + 1);
+
+  // Esc takes it back as a whole; Done keeps it.
+  await page.keyboard.press('Escape');
+  await expect.poll(() => at(page, 'Pin 1')).toEqual([-30, 0, 0]);
+  expect((await assembly(page)).mates).toEqual([]);
+  expect((await a.history()).past).toHaveLength(steps);
+  await tool(page, 'fasten');
+  await page.mouse.click(under.x, under.y);
+  await page.mouse.click(rim.x, rim.y);
+  await page.getByTestId('prompt-done').click();
+  await expect(inspector).toBeHidden();
+  expect(await at(page, 'Pin 1')).toEqual([20, 20, 20]);
+  expect((await a.history()).past).toHaveLength(steps + 1);
+});
+
 test('a cylindrical mate: the pin slides and turns in the hole, by hand and by value', async ({
   page,
 }) => {
@@ -219,7 +291,7 @@ test('a cylindrical mate: the pin slides and turns in the hole, by hand and by v
   await expect(inspector.getByLabel('About the axis')).toHaveValue('0');
 
   // Drag up and to the side: it goes up as far as the pointer does, and stays on the axis.
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
   await cameraStill(page);
   const before = await at(page, 'Pin 1');
   const from = await onPin(page);
@@ -380,7 +452,7 @@ test('an exploded view: dragged apart, opened and closed, and nothing has moved'
   await insertBoth(page);
   const a = app(page);
   await fasten(page);
-  await page.keyboard.press('Escape');
+  await page.keyboard.press('Enter');
   const home = await at(page, 'Pin 1');
   const mates = (await a.assembly())?.mates;
   const shown = async () => {
@@ -457,7 +529,7 @@ test('the parts list: counted, weighed, found in the view, and saved as CSV', as
   await expect(plate).toContainText('Plate');
   await expect(pin).toContainText('P-5 · Steel');
   await expect(pin).toContainText(/×\s*2/);
-  await expect(pin).toContainText('36.9923 g'); // 2 × π·5²·30 mm³ of steel
+  await expect(pin).toContainText('36.992 g in all'); // 2 × π·5²·30 mm³ of steel
   await expect(list.getByTestId('mass-missing')).toContainText('Plate');
 
   // A component in the view finds its row.

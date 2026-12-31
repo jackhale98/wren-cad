@@ -234,6 +234,25 @@ describe('coalescing', () => {
     expect(part(store)).toMatchObject({ name: 'with the box', features: [{}] });
   });
 
+  it('takeBack() drops the last step made with a key, committed or amended, and gives back redo', () => {
+    const { store } = setup();
+    must(add(store, box(10)));
+    must(store.apply({ kind: 'renamePart', partId: pid, name: 'before' }));
+    store.undo();
+    const was = store.getDoc();
+    must(store.apply({ kind: 'renamePart', partId: pid, name: 'new' }, { coalesceKey: 'mate' }));
+    store.commit();
+    expect(store.amend({ kind: 'renamePart', partId: pid, name: 'newer' }, 'Name it')).toBe(true);
+    expect(store.history().past.at(-1)?.label).toBe('Name it');
+    expect(store.isLast('mate')).toBe(true);
+    expect(store.takeBack('other')).toBe(false);
+    expect(store.takeBack('mate')).toBe(true);
+    expect(store.getDoc()).toEqual(was);
+    expect(store.history().past).toHaveLength(1);
+    expect(store.history().future.map((e) => e.label)).toEqual(['Rename P']);
+    expect(store.isLast('mate')).toBe(false);
+  });
+
   it('cancelGroup() reverts an open group and leaves nothing on either stack', () => {
     const { store } = setup();
     must(add(store, box(10)));
