@@ -137,6 +137,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       }
       return;
   }
+  if (cmd.id === 'view:fit') {
+    e.preventDefault();
+    wb.viewport?.fitAll(true);
+    return;
+  }
   if (cmd.id === 'view:normal') {
     e.preventDefault();
     lookNormal(wb, selectedFace(wb) ?? faceUnderPointer(wb));

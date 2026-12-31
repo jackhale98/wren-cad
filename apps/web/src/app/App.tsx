@@ -297,6 +297,13 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.setOriginPlanes(!originPlanes),
       },
       {
+        id: 'fit',
+        label: 'Fit view',
+        hint: 'Show everything',
+        shortcut: 'Home',
+        run: () => wb.viewport?.fitAll(true),
+      },
+      {
         id: 'view-normal',
         label: inSketch ? 'Normal to the sketch' : 'Normal to the selected face',
         hint: 'Look straight at it',

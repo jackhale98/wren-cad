@@ -484,6 +484,22 @@ test('an exploded view: dragged apart, opened and closed, and nothing has moved'
   await distance.fill('4 cm');
   await distance.press('Enter');
   await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 40, 6);
+  // Home brings everything on the screen where it is now, not where it is when it is together.
+  await distance.fill('400 mm');
+  await distance.press('Enter');
+  await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 400, 6);
+  const top = async () => {
+    const p = await toPage(page, [20, 20, (home?.[2] ?? 0) + 430]);
+    const box = await page.locator('canvas').first().boundingBox();
+    return box !== null && p.x > box.x && p.x < box.x + box.width && p.y > box.y;
+  };
+  expect(await top()).toBe(false);
+  await distance.blur();
+  await page.keyboard.press('Home');
+  await cameraStill(page);
+  expect(await top()).toBe(true);
+  await distance.fill('4 cm');
+  await distance.press('Enter');
   const slider = explode.getByRole('slider', { name: 'Apart' });
   await slider.fill('0.5');
   await expect.poll(async () => (await shown())[2]).toBeCloseTo((home?.[2] ?? 0) + 20, 6);

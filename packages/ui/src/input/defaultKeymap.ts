@@ -57,6 +57,7 @@ export const DEFAULT_COMMANDS: readonly KeymapCommand[] = [
   cmd('assembly:explode', 'Explode', 'Assembly', 'assembly', K('E')),
   cmd('assembly:partsList', 'Parts list', 'Assembly', 'assembly', K('T')),
 
+  cmd('view:fit', 'Fit view', 'View', 'global', 'Home'),
   cmd('view:iso', 'Isometric view', 'View', 'global', 'Digit0', 'Digit7', 'Numpad0', 'Numpad7'),
   cmd('view:front', 'Front view', 'View', 'global', 'Digit1', 'Numpad1'),
   cmd('view:back', 'Back view', 'View', 'global', 'Digit2', 'Numpad2'),
