@@ -96,6 +96,8 @@ export interface DrawingBuildInput {
   features?: FeatureCalloutData;
   tables?: (table: DrawingTable) => TableData | undefined;
   centerMarkAnchors?: SheetInput['centerMarkAnchors'];
+  /** The cylinders and threads of what a view shows; without them neither is drawn. */
+  rounds?: SheetInput['rounds'];
   /**
    * Which ref names are construction geometry drawn when a placement uses them (ADR-095). Default
    * `defaultIsConstruction`: every construction name except a non-origin sketch point (the app
@@ -157,6 +159,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
     const res = input.resolutions(viewConfiguration(drawing, v)) ?? new Map();
     const model = modelOf(v);
     const annotations = byId(model.annotations);
+    const projection = input.projections.get(v.id);
     const ctx: Omit<PlacementContext, 'placed'> = {
       view: sol,
       style: drawing.style,
@@ -166,6 +169,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       resolutions: res,
       ...(input.fitDeviations ? { fitDeviations: input.fitDeviations } : {}),
       ...(model.features ? { features: model.features } : {}),
+      ...(projection ? { projection } : {}),
     };
     contexts.set(v.id, ctx);
     const own = drawing.placements.filter((p) => p.viewId === v.id);
@@ -226,6 +230,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       ...(input.projectFields ? { projectFields: input.projectFields } : {}),
       ...(input.tables ? { tables: input.tables } : {}),
       ...(input.centerMarkAnchors ? { centerMarkAnchors: input.centerMarkAnchors } : {}),
+      ...(input.rounds ? { rounds: input.rounds } : {}),
       construction,
       balloons,
       ...(assembly ? { hatchOf: variantOf } : {}),

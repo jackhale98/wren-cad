@@ -38,8 +38,12 @@ import {
 /** Evaluates a drawing `Expr`: `ratio` = unitless scale (`1/2`), `angle` = radians. */
 export type ExprEvaluator = (expr: Expr, kind: 'ratio' | 'angle') => number | undefined;
 
-/** Resolves a model entity to a part-space point (`AnnotationAnchor`-style), or undefined. */
-export type RefResolver = (ref: EntityRef, point: RefPoint | undefined) => Vec3 | undefined;
+/** Resolves a model entity to a point of the part `view` shows (`AnnotationAnchor`-style), or undefined. */
+export type RefResolver = (
+  ref: EntityRef,
+  point: RefPoint | undefined,
+  view: DrawingView,
+) => Vec3 | undefined;
 
 export type ViewProblem =
   | { kind: 'sheetMissing'; sheetId: Id }
@@ -58,6 +62,8 @@ export interface SolvedView {
   frame: ViewFrame;
   /** Unitless view scale (sheet mm per part mm). */
   scale: number;
+  /** Scale of the sheet it is on; a view at another one says so under its label. */
+  sheetScale?: number;
   /** View centre on the sheet (the layout position), sheet mm. */
   position: Vec2;
   /** View-plane point (part mm) shown at `position`: the projected 3D box centre. */
@@ -124,12 +130,23 @@ function resolvePoint(
   p: AnchoredPoint,
   parent: ViewFrame,
   resolve: RefResolver | undefined,
+  view: DrawingView,
   path: string,
 ): { ok: true; at: Vec2 } | { ok: false; problem: ViewProblem } {
   if (p.kind === 'free') return { ok: true, at: p.at };
-  const at3 = resolve?.(p.ref, p.point);
+  const at3 = resolve?.(p.ref, p.point, view);
   if (!at3) return { ok: false, problem: { kind: 'pointUnresolved', path, ref: p.ref } };
   return { ok: true, at: add2(projectToView(parent, at3), p.offset ?? [0, 0]) };
+}
+
+/** The points of views that follow model entities: what a `RefResolver` is asked for. */
+export function anchoredRefs(
+  views: readonly DrawingView[],
+): { view: DrawingView; ref: EntityRef }[] {
+  return views.flatMap((view) => {
+    const points = view.kind === 'section' ? view.cut : view.kind === 'detail' ? [view.center] : [];
+    return points.flatMap((p) => (p.kind === 'ref' ? [{ view, ref: p.ref }] : []));
+  });
 }
 
 /** Resolves every view in dependency order; views are returned keyed by id. */
@@ -185,6 +202,7 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
     }
 
     // Scale: base and iso use the sheet's; projected and section their parent's; detail its own.
+    const sheetScale = sheet ? evaluate(sheet.scale, 'ratio') : undefined;
     let scale: number | undefined;
     const scaleExpr =
       view.scale ?? (view.kind === 'base' || view.kind === 'iso' ? sheet?.scale : undefined);
@@ -228,7 +246,7 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
         }
         const pts: Vec2[] = [];
         view.cut.forEach((p, i) => {
-          const r = resolvePoint(p, pf, input.resolveRef, `/cut/${i}`);
+          const r = resolvePoint(p, pf, input.resolveRef, view, `/cut/${i}`);
           if (r.ok) pts.push(r.at);
           else problems.push(r.problem);
         });
@@ -255,7 +273,7 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
       case 'detail': {
         const pf = (parent as SolvedView).frame;
         frame = pf;
-        const r = resolvePoint(view.center, pf, input.resolveRef, '/center');
+        const r = resolvePoint(view.center, pf, input.resolveRef, view, '/center');
         if (!r.ok) problems.push(r.problem);
         else {
           clip = { center: r.at, radius: view.radius };
@@ -303,6 +321,7 @@ export function solveViews(input: SolveViewsInput): Map<Id, ViewSolution> {
       ok: true,
       frame,
       scale,
+      ...(sheetScale !== undefined ? { sheetScale } : {}),
       position,
       center,
       bounds,

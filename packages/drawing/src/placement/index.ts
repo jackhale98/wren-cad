@@ -8,3 +8,4 @@ export * from './anchors';
 export * from './angle';
 export * from './layout';
 export * from './leader-forms';
+export * from './profile';

@@ -13,6 +13,7 @@ import type {
   CenterMark,
   Drawing,
   DrawingTable,
+  DrawingView,
   HatchStyle,
   Id,
   ProjectedCurve,
@@ -43,6 +44,7 @@ import { curveToSheet } from '../view/curve';
 import { projectToView } from '../view/frame';
 import { type SolvedView, type ViewSolution, viewOutline, viewToSheet } from '../view/solve';
 import { hatchLines, hatchVariant } from './hatch';
+import { centerLineItems, type RoundFaces, threadItems } from './rounds';
 
 export interface TableData {
   header: string[];
@@ -76,6 +78,8 @@ export interface SheetInput {
   balloons?: readonly PlacedBalloon[];
   /** Which hatching a component has (`hatchVariant`), so that parts that touch differ. */
   hatchOf?: HatchOf;
+  /** The cylinders and threads a view is drawn from: centre lines and cosmetic threads. */
+  rounds?: (view: DrawingView) => RoundFaces | undefined;
 }
 
 export type HatchOf = (path: readonly Id[]) => number;
@@ -159,6 +163,7 @@ export function viewItems(
   proj: ViewProjection | undefined,
   drawing: Drawing,
   hatchOf?: HatchOf,
+  rounds?: RoundFaces,
 ): DisplayItem[] {
   const items: DisplayItem[] = [];
   if (!proj) return items;
@@ -202,6 +207,10 @@ export function viewItems(
     byRole[role].push({ ...curveToSheet(c.curve, v), role, source });
   }
   items.push(...(byRole.hidden ?? []), ...(byRole.tangent ?? []), ...(byRole.visible ?? []));
+  const roleOf = (c: ProjectedCurve) => curveRole(c, v);
+  if (rounds && v.display.threads)
+    items.push(...threadItems(v, proj, drawing, roleOf, rounds.threads));
+  if (rounds && v.display.centerLines) items.push(...centerLineItems(v, proj, roleOf, rounds));
   // Automatic centre marks on full circles seen face-on.
   if (v.display.centerMarks) {
     for (const c of proj.curves) {
@@ -217,18 +226,39 @@ export function viewItems(
   return items;
 }
 
-function viewLabel(v: SolvedView, drawing: Drawing): string | null {
-  const view = v.view;
-  if (view.showLabel === false) return null;
-  if (view.label !== undefined) return view.label;
+/** `A–A`, `B (2:1)`: what a view is called when it has no label of its own. */
+export function derivedViewLabel(v: SolvedView, drawing: Drawing): string {
+  const { view } = v;
   const asme = drawing.standard.family === 'asme';
-  if (view.kind === 'section')
-    return asme ? `SECTION ${view.letter}-${view.letter}` : `${view.letter}–${view.letter}`;
-  if (view.kind === 'detail') {
-    const s = formatScale(v.scale);
-    return asme ? `DETAIL ${view.letter} SCALE ${s}` : `${view.letter} (${s})`;
-  }
-  return view.showLabel ? '' : null;
+  const name =
+    view.kind === 'section'
+      ? asme
+        ? `SECTION ${view.letter}-${view.letter}`
+        : `${view.letter}–${view.letter}`
+      : view.kind === 'detail'
+        ? asme
+          ? `DETAIL ${view.letter}`
+          : view.letter
+        : '';
+  return withScale(name, v, asme, view.kind === 'detail');
+}
+
+/** ISO 5455, ASME Y14.3: a view at another scale than the sheet's says which. */
+function withScale(name: string, v: SolvedView, asme: boolean, always = false): string {
+  const other = v.sheetScale !== undefined && Math.abs(v.scale / v.sheetScale - 1) > 1e-6;
+  if (!other && !always) return name;
+  const s = formatScale(v.scale);
+  return `${name} ${asme ? `SCALE ${s}` : `(${s})`}`.trim();
+}
+
+function viewLabel(v: SolvedView, drawing: Drawing): string | null {
+  const { view } = v;
+  if (view.showLabel === false) return null;
+  if (view.label !== undefined)
+    return view.label.includes(formatScale(v.scale))
+      ? view.label
+      : withScale(view.label, v, drawing.standard.family === 'asme');
+  return derivedViewLabel(v, drawing) || null;
 }
 
 /** The view's label (section `A–A`, detail `B (2:1)`, or the stored one), as drawn on the sheet. */
@@ -254,6 +284,34 @@ export function labelItems(v: SolvedView, drawing: Drawing): DisplayItem[] {
   ];
 }
 
+/** How far a cut line stands out of its view, sheet mm: its arrows and letters are then clear of it. */
+export const CUT_OVERRUN = 3;
+
+/**
+ * A cut line (sheet mm) with both ends carried on past the outline of the view it is drawn on. The
+ * section is cut through the whole part whatever the ends are, so this only moves the arrows.
+ */
+export function cutPastOutline(points: readonly Vec2[], parent: SolvedView): Vec2[] {
+  const o = viewOutline(parent);
+  const min: Vec2 = [o.min[0] - CUT_OVERRUN, o.min[1] - CUT_OVERRUN];
+  const max: Vec2 = [o.max[0] + CUT_OVERRUN, o.max[1] + CUT_OVERRUN];
+  const out = (end: Vec2, before: Vec2): Vec2 => {
+    const d = norm2(sub2(end, before));
+    let t = Number.POSITIVE_INFINITY;
+    for (const k of [0, 1] as const) {
+      if (end[k] <= min[k] || end[k] >= max[k]) return end;
+      if (Math.abs(d[k]) > 1e-9) t = Math.min(t, ((d[k] > 0 ? max[k] : min[k]) - end[k]) / d[k]);
+    }
+    return Number.isFinite(t) ? add2(end, scale2(d, t)) : end;
+  };
+  if (points.length < 2) return [...points];
+  const pts = [...points];
+  const n = pts.length;
+  pts[0] = out(points[0] as Vec2, points[1] as Vec2);
+  pts[n - 1] = out(points[n - 1] as Vec2, points[n - 2] as Vec2);
+  return pts;
+}
+
 /** Cutting-plane line, arrows and letters on the parent view of a section. */
 export function cuttingPlaneItems(
   section: SolvedView,
@@ -263,7 +321,10 @@ export function cuttingPlaneItems(
   const view = section.view;
   if (view.kind !== 'section' || !section.section) return [];
   const source: ItemSource = { kind: 'view', viewId: view.id, on: parent.view.id };
-  const pts = section.section.cut.map((p) => viewToSheet(parent, projectToView(parent.frame, p)));
+  const pts = cutPastOutline(
+    section.section.cut.map((p) => viewToSheet(parent, projectToView(parent.frame, p))),
+    parent,
+  );
   if (pts.length < 2) return [];
   const items: DisplayItem[] = [{ kind: 'polyline', points: pts, role: 'cuttingPlane', source }];
   const thick = 5;
@@ -571,7 +632,15 @@ export function composeSheet(input: SheetInput): ComposedSheet {
     .map((v) => input.views.get(v.id))
     .filter((s): s is SolvedView => !!s && s.ok);
   for (const v of solved)
-    items.push(...viewItems(v, input.projections.get(v.view.id), drawing, input.hatchOf));
+    items.push(
+      ...viewItems(
+        v,
+        input.projections.get(v.view.id),
+        drawing,
+        input.hatchOf,
+        input.rounds?.(v.view),
+      ),
+    );
   for (const v of solved) items.push(...(input.construction?.get(v.view.id) ?? []));
   for (const v of solved) {
     items.push(

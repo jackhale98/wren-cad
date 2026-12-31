@@ -29,6 +29,7 @@ import type {
   Tolerance,
   Vec2,
   Vec3,
+  ViewProjection,
 } from '@wren-cad/contracts';
 import {
   chamferText,
@@ -91,6 +92,7 @@ import {
   leaderCorners,
   outwardOffset,
 } from './leader-forms';
+import { faceProfile, profileToward } from './profile';
 
 /** Placement-level problems (the drawing's needs-attention panel lists them). */
 export type PlacementIssue =
@@ -173,6 +175,8 @@ export interface PlacementContext {
   annotations: ReadonlyMap<Id, Annotation>;
   resolutions: ReadonlyMap<Id, AnnotationResolution>;
   features?: FeatureCalloutData;
+  /** What the view draws: a chamfer's leader goes to the chamfer where it is seen in profile. */
+  projection?: ViewProjection;
   /** Placements already laid out (leader attach to another placement). */
   placed: ReadonlyMap<Id, PlacedAnnotation>;
 }
@@ -805,6 +809,13 @@ function leaderGeometry(
       attach = attachPoint(v, anchor, l.attach.t);
       const seg = projectedSegment(v, anchor);
       if (seg && dist2(seg[0], seg[1]) > 1e-9) on = seg;
+      const face = a.kind === 'chamfer' ? a.refs[l.attach.index]?.name : undefined;
+      const profile = face ? faceProfile(v, ctx.projection, face, anchor) : [];
+      const to = profileToward(profile, l.text);
+      if (to) {
+        on = to;
+        attach = lerp2(to[0], to[1], l.attach.t ?? 0.5);
+      }
     }
   } else {
     const other = ctx.placed.get(l.attach.placementId);

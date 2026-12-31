@@ -30,6 +30,7 @@ import {
   toleranceRuns,
 } from '../src/annotation';
 import { stylePreset } from '../src/style';
+import { alignedDirection } from '../src/view';
 
 const style = stylePreset('iso');
 const dim: DimensionStyle = style.dimension;
@@ -115,10 +116,30 @@ describe('symbol library', () => {
     expect(l.a[0]).toBeCloseTo(9);
     expect(l.b[1]).toBeCloseTo(22);
   });
-  it('mirrors the projection symbol between first and third angle', () => {
-    const first = symbolGlyph('projectionFirst').prims[0] as Extract<Primitive, { kind: 'arc' }>;
-    const third = symbolGlyph('projectionThird').prims[0] as Extract<Primitive, { kind: 'arc' }>;
-    expect(first.center[0]).toBeLessThan(third.center[0]);
+  it('draws the projection symbol as the method projects a cone', () => {
+    for (const method of ['first', 'third'] as const) {
+      const { prims } = symbolGlyph(method === 'first' ? 'projectionFirst' : 'projectionThird');
+      const [big, small] = prims.filter((p) => p.kind === 'arc');
+      const cone = prims.find((p) => p.kind === 'polyline');
+      if (!big || !small || !cone) throw new Error('no cone and circles');
+      const xs = cone.points.map((p) => p[0]);
+      const height = (x: number) => {
+        const ys = cone.points.filter((p) => p[0] === x).map((p) => p[1]);
+        return Math.max(...ys) - Math.min(...ys);
+      };
+      const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+      expect([big.radius, small.radius].map((r) => 2 * r).sort()).toEqual(
+        [height(x0), height(x1)].sort(),
+      );
+      // Both circles are seen, so the end view is from the small end's side of the side view.
+      const from: Vec2 = height(x0) < height(x1) ? [-1, 0] : [1, 0];
+      // Where the method puts a view from that side, as the views on the sheet are put.
+      const onSheet = alignedDirection(from, method)[0];
+      const circlesAt = big.center[0] < x0 ? -1 : 1;
+      expect(circlesAt).toBe(onSheet);
+      // As the standard draws it: first angle has the cone at the left, third the circles.
+      expect(circlesAt).toBe(method === 'first' ? 1 : -1);
+    }
   });
 });
 
