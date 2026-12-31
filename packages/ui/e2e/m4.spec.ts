@@ -36,6 +36,8 @@ const STATES: Record<string, string[]> = {
     'default',
     'own-scale',
     'section',
+    'whole',
+    'whole-none',
     'detail',
     'detail-center',
     'config',

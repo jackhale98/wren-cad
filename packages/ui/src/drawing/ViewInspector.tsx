@@ -584,9 +584,8 @@ function WholeSection({
         <ul className="flex flex-col gap-1" data-testid="view-whole">
           {list.map((x) => (
             <li key={x.key} className="flex items-center justify-between gap-2 text-ui">
-              <span className="min-w-0 truncate" title={x.name}>
-                {x.name}
-              </span>
+              {/* In full: of a part in a sub-assembly, the end of the name says which it is. */}
+              <span className="min-w-0 break-words">{x.name}</span>
               <Button
                 variant="ghost"
                 size={touch ? 'touch' : 'md'}

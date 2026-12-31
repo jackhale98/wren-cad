@@ -432,6 +432,26 @@ function Views() {
   );
 }
 
+/** A section of an assembly: with a shaft and a screw left whole, or with nothing yet. */
+const wholeOf = (some: boolean): NonNullable<ViewInspectorProps['whole']> => ({
+  ...(some ? { picked: { name: 'Shaft 1', whole: true, onChange: () => {} } } : {}),
+  list: some
+    ? [
+        { key: 's', name: 'Shaft 1' },
+        {
+          key: 'c/b',
+          name: 'Bearing unit, drive side 1 › Hexagon socket head cap screw M5 x 16 3',
+        },
+      ]
+    : [],
+  options: [
+    { key: 'h', name: 'Pillow block 1' },
+    { key: 'r', name: 'Retaining cap 1' },
+  ],
+  onAdd: () => {},
+  onRemove: () => {},
+});
+
 function ViewInsp() {
   const s = state();
   const base: ViewInspectorProps = {
@@ -468,7 +488,7 @@ function ViewInsp() {
   const over: Partial<ViewInspectorProps> =
     s === 'own-scale'
       ? { scale: '1/4' }
-      : s === 'section'
+      : s === 'section' || s === 'whole' || s === 'whole-none'
         ? {
             kind: 'section',
             title: 'Section A–A',
@@ -486,6 +506,7 @@ function ViewInsp() {
             position: { x: 330, y: 200 },
             onPosition: () => {},
             alignment: { aligned: false, parent: 'Front view', onChange: () => {} },
+            ...(s === 'section' ? {} : { whole: wholeOf(s === 'whole') }),
           }
         : s === 'detail' || s === 'detail-center'
           ? {
