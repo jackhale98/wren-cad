@@ -99,7 +99,7 @@ export const cubeRecord = (
   ],
 });
 
-const box = (id: Id): PrimitiveFeature => ({
+export const box = (id: Id): PrimitiveFeature => ({
   id,
   type: 'primitive',
   name: id,

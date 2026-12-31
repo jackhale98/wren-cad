@@ -1,6 +1,8 @@
 import type { MateType } from '@wren-cad/contracts';
 import {
   Anchor,
+  Copy,
+  CopyPlus,
   Expand,
   FlipVertical2,
   Link2,
@@ -286,6 +288,9 @@ export interface InstanceInspectorProps extends AttentionProps {
     /** By this angle, about an axis through its origin. */
     onTurn(axis: Axis, expr: string): void;
     onConfiguration(id: string | null): void;
+    onDuplicate(): void;
+    /** Absent when it is not fastened to a hole that has others like it. */
+    onRepeat?(): void;
     onDelete(): void;
     /** Why it cannot move ("Bracket 1 is fixed in place"); absent when it can. */
     held?: string;
@@ -310,7 +315,7 @@ export function InstanceInspector(props: InstanceInspectorProps) {
       ) : props.state === 'building' ? (
         <Note tone="muted">Building {props.source}…</Note>
       ) : null}
-      <div className="px-4 pb-3">
+      <div className="flex flex-wrap gap-2 px-4 pb-3">
         <Button
           variant="secondary"
           size={size}
@@ -319,6 +324,27 @@ export function InstanceInspector(props: InstanceInspectorProps) {
         >
           Open {noun}
         </Button>
+        {edit ? (
+          <Button
+            variant="secondary"
+            size={size}
+            icon={<Copy className="size-4" />}
+            onClick={edit.onDuplicate}
+          >
+            Duplicate
+          </Button>
+        ) : null}
+        {edit?.onRepeat ? (
+          <Button
+            variant="secondary"
+            size={size}
+            icon={<CopyPlus className="size-4" />}
+            onClick={edit.onRepeat}
+            data-testid="instance-repeat"
+          >
+            Repeat on other holes
+          </Button>
+        ) : null}
       </div>
       {configurations && edit ? (
         <Section title="Configuration">
@@ -491,7 +517,7 @@ export function InstancesInspector({
   allFixed: boolean;
   /** Of all of them together. */
   mass?: AssemblyMassProps;
-  edit?: { onFixed(on: boolean): void; onHide(): void; onDelete(): void };
+  edit?: { onFixed(on: boolean): void; onDuplicate(): void; onHide(): void; onDelete(): void };
   size?: Size;
 }) {
   return (
@@ -507,7 +533,15 @@ export function InstancesInspector({
             onChange={edit.onFixed}
             className={size === 'touch' ? 'min-h-11' : 'min-h-8'}
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size={size}
+              icon={<Copy className="size-4" />}
+              onClick={edit.onDuplicate}
+            >
+              Duplicate
+            </Button>
             <Button variant="secondary" size={size} onClick={edit.onHide}>
               Hide
             </Button>

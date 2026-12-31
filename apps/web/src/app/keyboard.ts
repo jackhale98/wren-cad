@@ -65,8 +65,8 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
       wb.advancePicking();
       return;
     }
-    // Enter keeps the mate that was just made; on a button it presses that.
-    if (e.key === 'Enter' && !typing && !activatesOnSpace(e.target) && assembly?.keepNew()) {
+    // Enter keeps the mate that was just made, or makes the copies; on a button it presses that.
+    if (e.key === 'Enter' && !typing && !activatesOnSpace(e.target) && assembly?.confirm()) {
       e.preventDefault();
       return;
     }
@@ -104,6 +104,11 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
     case 'open':
       e.preventDefault();
       void wb.openFromDisk();
+      return;
+    case 'assembly:duplicate':
+      if (typing) return;
+      e.preventDefault(); // the browser would bookmark the page
+      assembly?.duplicate(assembly.view.get().selected);
       return;
     case 'palette':
       return; // the shell's command palette handles its own key

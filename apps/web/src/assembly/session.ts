@@ -64,6 +64,7 @@ import { freeSide, inFrameOf } from './fit';
 import { corners, dragPlane, hitOfRef, placedBounds, refOfHit } from './geometry';
 import { type AssemblyWeight, weigh } from './mass';
 import { mateLabel, names, PICKS } from './mate-words';
+import { baseName, Repeat, type RepeatTool } from './repeat';
 import { AssemblyShapes, brokenOf, meshIn, type PartShape, shapeId } from './shapes';
 import { partTrouble, whyLost } from './why';
 
@@ -83,6 +84,8 @@ export type AssemblyTool =
    * 0 = together, 1 = apart.
    */
   | { kind: 'explode'; viewId: Id; amount: number }
+  /** Holes are chosen that get a copy of a component. */
+  | RepeatTool
   /** The parts list is open. `row`, `over`: whose components are marked in the view. */
   | { kind: 'partsList'; level: PartsListLevel; row: string | null; over: string | null };
 
@@ -180,6 +183,7 @@ export class AssemblySession {
   private placed: readonly AssemblyLeaf[] = [];
   private leaves: readonly AssemblyLeaf[] = [];
   readonly exploded = new Exploded(this);
+  readonly repeater = new Repeat(this);
   private problems: readonly AssemblyProblem[] = [];
   /** Shapes the viewport has, by id: what they were made of. */
   private readonly drawn = new Map<string, { record: PartRecord; color: string | undefined }>();
@@ -322,6 +326,8 @@ export class AssemblySession {
 
   private stillValid(tool: AssemblyTool | null): AssemblyTool | null {
     if (tool?.kind === 'repick') return this.mate(tool.mateId) ? tool : null;
+    if (tool?.kind === 'repeat')
+      return this.instance(tool.instanceId) && this.mate(tool.mateId) ? tool : null;
     const path = tool?.kind === 'mate' ? tool.first?.ref.path : undefined;
     if (tool?.kind === 'mate' && path && !this.instance(path[0])) return { ...tool, first: null };
     return tool;
@@ -352,17 +358,34 @@ export class AssemblySession {
 
   private patch(patch: Partial<AssemblyView>): void {
     const before = this.exploded.open;
+    const copies = this.repeater.open;
     this.view.set((v) => {
       const stays = patch.mateId === undefined || patch.mateId === v.mateId;
       return { ...v, making: stays ? v.making : null, ...patch };
     });
     if (this.exploded.open !== before) this.refreshShown();
+    if (this.repeater.open !== copies) {
+      this.draw();
+      this.pushHighlights();
+    }
   }
 
   /** @internal */
   setTool(tool: AssemblyTool): void {
     this.patch({ tool });
     this.wb.syncSection();
+  }
+
+  /** Starts a tool that has its own panel. @internal */
+  openTool(tool: AssemblyTool): void {
+    this.patch({ tool, selected: [], mateId: null, hover: null });
+    this.pushHighlights();
+    this.reveal();
+  }
+
+  /** @internal */
+  say(text: string): void {
+    this.wb.toast(text, 'info');
   }
 
   /** Puts the parts where the exploded view has them now, with no rebuild. */
@@ -433,7 +456,7 @@ export class AssemblySession {
       });
     }
     v.setInstances(
-      this.leaves.map((l) => ({
+      [...this.leaves, ...this.repeater.copies(this.placed)].map((l) => ({
         path: l.path,
         shape: shapeId(l),
         placement: l.frame,
@@ -462,9 +485,19 @@ export class AssemblySession {
 
   // ------------------------------------------------------------------ where things are
 
-  private shapeAt(path: readonly Id[] | undefined): PartShape | undefined {
+  shapeAt(path: readonly Id[] | undefined): PartShape | undefined {
     const leaf = this.leafAt(path);
     return leaf && this.shapes.get(leaf);
+  }
+
+  /** A part where it is solved, also while an exploded view shows it elsewhere. */
+  placedAt(path: readonly Id[] | undefined): AssemblyLeaf | undefined {
+    const key = path?.join('/');
+    return this.placed.find((l) => l.path.join('/') === key);
+  }
+
+  onScreen(p: Vec3): { x: number; y: number; visible: boolean } | null {
+    return this.viewport?.worldToScreen(p) ?? null;
   }
 
   private leafAt(path: readonly Id[] | undefined): AssemblyLeaf | undefined {
@@ -523,7 +556,12 @@ export class AssemblySession {
 
   select(ids: readonly Id[]): void {
     const { tool } = this.view.get();
-    const list = tool?.kind === 'partsList' ? { tool: { ...tool, row: null } } : {};
+    const list =
+      tool?.kind === 'partsList'
+        ? { tool: { ...tool, row: null } }
+        : tool?.kind === 'repeat'
+          ? { tool: null }
+          : {};
     this.patch({ selected: [...new Set(ids)], mateId: null, ...list });
     this.pushHighlights();
   }
@@ -531,7 +569,8 @@ export class AssemblySession {
   selectMate(id: Id | null): void {
     // Its panel would be behind that of an exploded view or the parts list.
     const { tool } = this.view.get();
-    const ends = id !== null && (tool?.kind === 'explode' || tool?.kind === 'partsList');
+    const panels: readonly unknown[] = ['explode', 'partsList', 'repeat'];
+    const ends = id !== null && panels.includes(tool?.kind);
     this.patch({ mateId: id, selected: [], ...(ends ? { tool: null } : {}) });
     this.pushHighlights();
     if (id !== null) this.wb.revealInspector(true);
@@ -550,7 +589,7 @@ export class AssemblySession {
     const over = hit?.path?.[0] ?? null;
     const usable = hit && this.picksGeometry && this.connectorOf(hit) ? hit : null;
     this.hoverHit = usable;
-    const next = this.picksGeometry ? null : over;
+    const next = this.picksGeometry || this.repeater.open ? null : over;
     if (this.view.get().hover !== next) this.patch({ hover: next });
     this.pushHighlights();
   }
@@ -563,7 +602,11 @@ export class AssemblySession {
     const pathsOf = (row: string | null | undefined) =>
       row ? (this.partsRows().find((r) => r.id === row)?.paths ?? []) : [];
     v.setInstanceHighlights({
-      selected: [...selected.map((id) => [id]), ...pathsOf(list?.row)],
+      selected: [
+        ...selected.map((id) => [id]),
+        ...pathsOf(list?.row),
+        ...this.repeater.copies(this.placed).map((l) => l.path),
+      ],
       preselected: [
         ...(hover === null || selected.includes(hover) ? [] : [[hover]]),
         ...(list?.over === list?.row ? [] : pathsOf(list?.over)),
@@ -588,7 +631,10 @@ export class AssemblySession {
         ? [{ bodyId: h.bodyId, path: h.path, kind: h.kind, index: h.index }]
         : [],
     });
-    const markers = [...picked, ...(over ? [over] : [])].flatMap((k) => this.axisMarker(k));
+    const markers = [
+      ...[...picked, ...(over ? [over] : [])].flatMap((k) => this.axisMarker(k)),
+      ...this.repeater.markers(),
+    ];
     v.setMarkers(MARKERS, markers.length > 0 ? markers : null);
   }
 
@@ -648,6 +694,11 @@ export class AssemblySession {
   tap(x: number, y: number, pointerType: string, additive: boolean): void {
     const { wb } = this;
     const kinds = wb.pickKinds();
+    if (this.repeater.open && !wb.ui.get().section.picking) {
+      const { best } = resolvePick(wb.pickAt(x, y, pointerType, kinds), { pointerType });
+      const spot = this.repeater.at(x, y, pointerType, best?.path);
+      return void (spot && this.repeater.toggle(spot.name));
+    }
     const { best, ties } = this.resolve(wb.pickAt(x, y, pointerType, kinds), pointerType);
     // Several faces of one component are no question when a component is wanted.
     const usable = this.picksGeometry ? ties.filter((h) => this.connectorOf(h)) : ties.slice(0, 1);
@@ -690,7 +741,7 @@ export class AssemblySession {
     mods: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
   ): void {
     const v = this.viewport;
-    if (!v) return;
+    if (!v || this.repeater.open) return;
     const { mode, x0, y0, x1, y1 } = rect;
     let found: Id[];
     if (mode === 'crossing') {
@@ -732,7 +783,7 @@ export class AssemblySession {
    */
   press(e: PointerEvent): boolean {
     if (this.drag || e.button !== 0 || !this.editable) return false;
-    if (this.picksGeometry || this.wb.ui.get().section.picking) return false;
+    if (this.picksGeometry || this.repeater.open || this.wb.ui.get().section.picking) return false;
     const v = this.viewport;
     const { x, y } = this.wb.local(e);
     const tolerancePx = toleranceFor(e.pointerType);
@@ -974,6 +1025,47 @@ export class AssemblySession {
     ]);
   }
 
+  /**
+   * Copies of components, beside everything. What mates them to each other is copied with them; what
+   * holds them to the rest is not, as it would put the copy where the original is.
+   */
+  duplicate(ids: readonly Id[]): void {
+    const { assembly } = this;
+    const originals = (assembly?.instances ?? []).filter((i) => ids.includes(i.id));
+    if (!assembly || originals.length === 0 || !this.editable) return;
+    const by = this.beside(this.bounds(new Set(ids), this.placed));
+    const next = { instances: [...assembly.instances], mates: [...assembly.mates] };
+    const copyOf = new Map<Id, Id>();
+    for (const { fixed: _fixed, hidden: _hidden, ...i } of originals) {
+      const { origin, ...way } = this.solved.frames.get(i.id) ?? i.placement;
+      const id = ulid();
+      copyOf.set(i.id, id);
+      const name = nextInstanceName(next, baseName(i.name));
+      next.instances.push({ ...i, id, name, placement: { ...way, origin: plus(origin, by, 1) } });
+    }
+    const other = (k: MateConnector): MateConnector | null => {
+      const [first, ...inner] = k.ref.path ?? [];
+      const copy = first === undefined ? undefined : copyOf.get(first);
+      return copy ? { ...k, ref: { ...k.ref, path: [copy, ...inner] } } : null;
+    };
+    for (const m of assembly.mates) {
+      const [a, b] = [other(m.a), other(m.b)];
+      if (a && b) next.mates.push({ ...m, id: ulid(), name: nextMateName(next, m.type), a, b });
+    }
+    const instances = next.instances.slice(assembly.instances.length);
+    const mates = next.mates.slice(assembly.mates.length);
+    const what = originals.length === 1 ? originals[0]?.name : `${originals.length} components`;
+    this.arriving = true;
+    const done = this.edit(
+      [
+        { kind: 'addInstances', assemblyId: this.id, instances },
+        ...mates.map((mate) => ({ kind: 'addMate', assemblyId: this.id, mate }) as const),
+      ],
+      `Duplicate ${what}`,
+    );
+    if (done) this.select([...copyOf.values()]);
+  }
+
   /** Opens the part or sub-assembly a component shows. */
   openSource(id: Id): void {
     const of = this.instance(id)?.of;
@@ -1212,6 +1304,10 @@ export class AssemblySession {
       const touch = this.wb.capabilities.get().density === 'touch';
       return touch ? 'Tap a component, then drag it out' : 'Drag a component out of its place';
     }
+    if (tool?.kind === 'repeat') {
+      const touch = this.wb.capabilities.get().density === 'touch';
+      return `${touch ? 'Tap' : 'Click'} a hole to add it or leave it out`;
+    }
     if (tool?.kind === 'mate') return PICKS[tool.type][tool.first ? 1 : 0];
     if (!tool && making !== null) {
       const touch = this.wb.capabilities.get().density === 'touch';
@@ -1315,7 +1411,14 @@ export class AssemblySession {
     return making !== null && mateId === id;
   }
 
-  /** Done, or Enter: the new mate stays as it is. False when none is being made. */
+  /** Enter: what is being made is made. False when nothing is. */
+  confirm(): boolean {
+    if (!this.repeater.open) return this.keepNew();
+    this.repeater.place();
+    return true;
+  }
+
+  /** Done: the new mate stays as it is. False when none is being made. */
   keepNew(): boolean {
     if (this.view.get().making === null) return false;
     this.select([]);
@@ -1445,7 +1548,10 @@ export class AssemblySession {
     else if (making !== null && !tool) this.takeBackMate(making);
     else if (tool?.kind === 'mate' && tool.first) this.startTool(tool.type);
     else if (marked && (tool?.kind === 'explode' || tool?.kind === 'partsList')) this.select([]);
-    else if (tool) {
+    else if (tool?.kind === 'repeat') {
+      this.leaveTool();
+      this.select([tool.instanceId]);
+    } else if (tool) {
       if (tool.kind === 'mate' || tool.kind === 'repick') this.endTool();
       else this.leaveTool();
     } else if (selected.length > 0 || mateId !== null) {

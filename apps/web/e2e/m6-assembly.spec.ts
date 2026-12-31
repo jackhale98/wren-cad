@@ -1,7 +1,14 @@
 import { expect, type Page, test } from '@playwright/test';
 import { fid } from './fixtures';
 import { app, boot, cameraStill, pressMod, tool, toolButton, toPage } from './helpers';
-import { assemblyPartsDoc, INSTANCE, PIN, PLATE, standDoc } from './support/assembly-parts';
+import {
+  assemblyPartsDoc,
+  INSTANCE,
+  PIN,
+  PLATE,
+  screwDoc,
+  standDoc,
+} from './support/assembly-parts';
 
 /**
  * M6 6.3 acceptance, desktop: a plate and a pin become an assembly. Insert, drag, fasten the pin to
@@ -212,20 +219,7 @@ test('a hole’s edge is taken by its centre all the way round, and a corner is 
 
 test('a screw goes into the hole at once, can be adjusted, and is one step', async ({ page }) => {
   // The pin with a head on it, upright, beside the plate that stands on edge with its hole in front.
-  const doc = standDoc();
-  const pin = doc.parts.find((p) => p.id === PIN);
-  const shaft = pin?.features[0];
-  if (!pin || shaft?.type !== 'primitive' || shaft.shape !== 'cylinder') throw new Error('no pin');
-  pin.features.push({
-    ...shaft,
-    id: fid('APHEAD'),
-    name: 'Head',
-    op: 'add',
-    radius: '8 mm',
-    height: '6 mm',
-    frame: { origin: [0, 0, 30], z: [0, 0, 1], x: [1, 0, 0] },
-  });
-  pin.rollbackIndex = 2;
+  const doc = screwDoc();
   for (const i of doc.assemblies[0]?.instances ?? []) {
     i.placement =
       i.id === INSTANCE.pin
@@ -271,6 +265,82 @@ test('a screw goes into the hole at once, can be adjusted, and is one step', asy
   await expect(inspector).toBeHidden();
   expect(await at(page, 'Pin 1')).toEqual([20, 20, 20]);
   expect((await a.history()).past).toHaveLength(steps + 1);
+});
+
+test('a screw is repeated on the other holes of its plate, and duplicated', async ({ page }) => {
+  // A longer plate with a step on it: two holes from the top, one from the step, one that is wider.
+  const doc = screwDoc();
+  const plate = doc.parts.find((p) => p.id === PLATE);
+  const [slab, hole] = plate?.features ?? [];
+  if (!plate || slab?.type !== 'primitive' || slab.shape !== 'box') throw new Error('no slab');
+  if (hole?.type !== 'primitive' || hole.shape !== 'cylinder') throw new Error('no hole');
+  const cut = (id: string, x: number, radius = '5 mm') => ({
+    ...hole,
+    id: fid(id),
+    name: id,
+    radius,
+    frame: { origin: [x, 20, -10], z: [0, 0, 1], x: [1, 0, 0] } as typeof hole.frame,
+  });
+  slab.dx = '120 mm';
+  const step = { ...slab, id: fid('STEP'), name: 'Step', op: 'add' as const, dx: '30 mm' };
+  step.frame = { origin: [70, 0, 6], z: [0, 0, 1], x: [1, 0, 0] };
+  plate.features = [slab, step, hole, cut('HB', 50), cut('HC', 85), cut('HD', 110, '4 mm')];
+  plate.rollbackIndex = plate.features.length;
+  for (const i of doc.assemblies[0]?.instances ?? [])
+    if (i.id === INSTANCE.pin) i.placement = { ...i.placement, origin: [-40, 20, 0] };
+  await start(page, doc);
+  await page.getByTestId('part-switcher').click();
+  await page.getByTestId('part-list').getByRole('button', { name: 'Stand', exact: true }).click();
+  const a = app(page);
+  await a.idle();
+  await cameraStill(page);
+
+  const click = async (point: [number, number, number]) => {
+    const p = await toPage(page, point);
+    await page.mouse.click(p.x, p.y);
+  };
+  await tool(page, 'fasten');
+  await click([-40, 12, 30]); // the lower edge of the head
+  await expect(page.getByText('Pick where it goes')).toBeVisible();
+  await click([20, 15, 10]);
+  await expect.poll(() => at(page, 'Pin 1')).toEqual([20, 20, -20]);
+  await page.keyboard.press('Enter');
+  const steps = (await a.history()).past.length;
+
+  await row(page, 'Pin 1').click();
+  await page.getByTestId('instance-repeat').click();
+  const panel = page.getByTestId('repeat-panel');
+  await expect(panel).toContainText('On the other holes in Plate 1 like the one it is in');
+  // The one from the top is chosen, the one from the step is offered, the wider one is not.
+  const box = (name: string) => panel.getByRole('checkbox', { name });
+  await expect(panel.getByRole('checkbox')).toHaveCount(2);
+  await expect(box('Hole 1')).toBeChecked();
+  await expect(box('Hole 2')).not.toBeChecked();
+  await cameraStill(page);
+  await click([85, 20, 16]);
+  await expect(box('Hole 2')).toBeChecked();
+  await click([50, 20, 16]); // on the head of the copy that is drawn there
+  await expect(box('Hole 1')).not.toBeChecked();
+  await click([50, 20, 10]);
+  await expect(box('Hole 1')).toBeChecked();
+  expect((await assembly(page)).instances).toHaveLength(2);
+
+  await panel.getByRole('button', { name: 'Place 2 copies' }).click();
+  await expect(panel).toBeHidden();
+  expect(await at(page, 'Pin 2')).toEqual([50, 20, -20]);
+  expect(await at(page, 'Pin 3')).toEqual([85, 20, -14]);
+  expect((await assembly(page)).mates).toHaveLength(3);
+  await expect(page.getByTestId('instances-inspector')).toContainText('2 components');
+  expect((await a.history()).past).toHaveLength(steps + 1);
+  await pressMod(page, 'z');
+  await expect(row(page, 'Pin 2')).toHaveCount(0);
+
+  // A plain copy goes beside everything, and is held by nothing.
+  await row(page, 'Pin 1').click();
+  await pressMod(page, 'd');
+  await expect(row(page, 'Pin 2')).toBeVisible();
+  expect((await at(page, 'Pin 2'))?.[0]).toBeGreaterThan(120);
+  expect((await assembly(page)).mates).toHaveLength(1);
 });
 
 test('a cylindrical mate: the pin slides and turns in the hole, by hand and by value', async ({

@@ -5,7 +5,8 @@ import type { KeymapCommand } from './keymap';
  * apps/web/src/app/workbench.ts `onKey` and the sketch toolbar handle today, so the integration
  * can replace their `e.key` switches with `matchCommand`. Command ids are the app's own tool ids
  * where one exists (`tool:extrude`, `sketch:line`). The bindings avoid every
- * `BROWSER_RESERVED` entry except Save / Open, which Wren deliberately overrides.
+ * `BROWSER_RESERVED` entry except Save, Open and (in an assembly) Duplicate, which Wren deliberately
+ * overrides.
  */
 const K = (letter: string) => `Key${letter}`;
 const cmd = (
@@ -55,6 +56,7 @@ export const DEFAULT_COMMANDS: readonly KeymapCommand[] = [
   cmd('assembly:planar', 'Planar mate', 'Assembly', 'assembly', K('P')),
   cmd('assembly:ball', 'Ball mate', 'Assembly', 'assembly', K('B')),
   cmd('assembly:explode', 'Explode', 'Assembly', 'assembly', K('E')),
+  cmd('assembly:duplicate', 'Duplicate component', 'Assembly', 'assembly', `Mod+${K('D')}`),
   cmd('assembly:partsList', 'Parts list', 'Assembly', 'assembly', K('T')),
 
   cmd('view:fit', 'Fit view', 'View', 'global', 'Home'),

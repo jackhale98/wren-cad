@@ -17,6 +17,7 @@ import {
   InstancesInspector,
   MateInspector,
   PartsListPanel,
+  RepeatPanel,
 } from '@wren-cad/ui/assembly';
 import { lazy, type ReactNode, Suspense } from 'react';
 import { useObservable } from '../app/observable';
@@ -95,6 +96,9 @@ function Tree({ wb, session, caps }: PaneProps) {
               onHidden: (ids: readonly Id[], hidden: boolean) => s.updateInstance(ids, { hidden }),
               onSuppressed: (ids: readonly Id[], suppressed: boolean) =>
                 s.updateInstance(ids, { suppressed }),
+              onDuplicate: (ids: readonly Id[]) => s.duplicate(ids),
+              canRepeat: (id: Id) => s.repeater.mateOf(id) !== null,
+              onRepeat: (id: Id) => s.repeater.start(id),
               onDelete: (ids: readonly Id[]) => s.remove(ids),
               onRenameMate: (id: Id, name: string) => s.renameMate(id, name),
               onFlipMate: (id: Id) => s.flipMate(id),
@@ -202,6 +206,26 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
       />
     );
   }
+  if (tool?.kind === 'repeat') {
+    const { repeater } = s;
+    return (
+      <RepeatPanel
+        name={s.instance(tool.instanceId)?.name ?? ''}
+        target={repeater.target}
+        holes={repeater.spots().map(({ name, label, near }) => ({
+          id: name,
+          label,
+          near,
+          on: tool.on.includes(name),
+        }))}
+        onToggle={(name) => repeater.toggle(name)}
+        onAll={(on) => repeater.setAll(on)}
+        onPlace={() => repeater.place()}
+        onCancel={() => s.cancel()}
+        size={size}
+      />
+    );
+  }
   const mate = s.mate(mateId);
   if (mate) {
     const { state, message, cause } = mateState(s, mate);
@@ -261,6 +285,7 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
           ? {
               edit: {
                 onFixed: (fixed: boolean) => s.updateInstance(selected, { fixed }),
+                onDuplicate: () => s.duplicate(selected),
                 onHide: () => s.updateInstance(selected, { hidden: true }),
                 onDelete: () => s.remove(selected),
               },
@@ -318,6 +343,8 @@ function Details({ wb, session: s, caps, children }: PaneProps & { children?: Re
                 },
                 onConfiguration: (id: Id | null) =>
                   s.updateInstance([one.id], { configurationId: id ?? undefined }),
+                onDuplicate: () => s.duplicate([one.id]),
+                ...(s.repeater.mateOf(one.id) ? { onRepeat: () => s.repeater.start(one.id) } : {}),
                 onDelete: () => s.remove([one.id]),
                 ...(held === null ? {} : { held }),
               },

@@ -407,7 +407,7 @@ export function App({ wb }: { wb: Workbench }) {
         ? 'measure'
         : ui.section.open
           ? 'section'
-          : assemblyTool !== null && assemblyTool !== 'repick'
+          : assemblyTool !== null && assemblyTool !== 'repick' && assemblyTool !== 'repeat'
             ? assemblyTool
             : (ui.prompt?.tool ?? pickingTool(part?.features, ui.picking?.featureId));
   // The next tap belongs in the view: a panel over it (phone, narrow tablet) steps aside.
