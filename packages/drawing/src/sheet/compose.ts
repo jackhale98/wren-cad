@@ -25,7 +25,7 @@ import type {
 import { arrowhead } from '../annotation/dimension-layout';
 import type { DisplayItem, DisplayList, ItemSource, StrokeRole } from '../annotation/display';
 import { flattenPrimitive } from '../annotation/flatten';
-import { add2, dist2, norm2, scale2, sub2, TAU } from '../annotation/geom';
+import { add2, dist2, dot2, norm2, scale2, sub2, TAU } from '../annotation/geom';
 import { formatScale } from '../annotation/numbers';
 import { normalizeText, textWidth } from '../annotation/text';
 import type { PlacedBalloon } from '../balloon/place';
@@ -449,8 +449,11 @@ function manualCenterMarks(
         const [s0, s1] = segs as [readonly [never, never], readonly [never, never]];
         const p = (x: readonly [number, number, number]) =>
           viewToSheet(v, projectToView(v.frame, [x[0], x[1], x[2]]));
-        const a = scale2(add2(p(s0[0]), p(s1[0])), 0.5);
-        const b = scale2(add2(p(s0[1]), p(s1[1])), 0.5);
+        // The two edges may run opposite ways: end to the nearer end.
+        const [p0, p1, q0, q1] = [p(s0[0]), p(s0[1]), p(s1[0]), p(s1[1])];
+        const same = dot2(sub2(p1, p0), sub2(q1, q0)) >= 0;
+        const a = scale2(add2(p0, same ? q0 : q1), 0.5);
+        const b = scale2(add2(p1, same ? q1 : q0), 0.5);
         const u = norm2(sub2(b, a));
         items.push({
           kind: 'line',

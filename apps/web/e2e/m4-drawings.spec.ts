@@ -15,6 +15,7 @@ import {
   newDrawing,
   openDemo,
   panelTab,
+  placeHere,
   sameShapes,
   sheetStill,
   sheetToPage,
@@ -1590,6 +1591,7 @@ test.describe('ordinate and chamfer dimensions (P1)', () => {
     await expect
       .poll(async () => (await drawing(page).state()).resolutions.find((r) => r.id === a.id)?.state)
       .toBe('ok');
+    await placeHere(page);
     expect((await app(page).history()).past.at(-1)?.label).toBe('Add chamfer callout');
     // The numbers are the feature's: distance and angle, never a placeholder.
     await expect
@@ -1599,7 +1601,7 @@ test.describe('ordinate and chamfer dimensions (P1)', () => {
       .toBe(true);
     // A second callout for the same chamfer is not made.
     await click(page, pick.at);
-    await expect(page.getByTestId('drawing-toast')).toContainText('already has a callout');
+    await expect(page.getByTestId('drawing-toast')).toContainText('callout is already on');
     expect(await annotations(page)).toHaveLength(1);
     await a11y(page);
   });

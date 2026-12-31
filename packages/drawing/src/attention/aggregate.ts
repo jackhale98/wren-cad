@@ -104,7 +104,7 @@ const SEVERITY: Record<AnnotationIssue['kind'], Severity> = {
   placedTwice: 'warning',
 };
 
-function annotationName(a: Annotation | undefined): string {
+export function annotationName(a: Annotation | undefined): string {
   if (!a) return 'Annotation';
   switch (a.kind) {
     case 'datumFeature':

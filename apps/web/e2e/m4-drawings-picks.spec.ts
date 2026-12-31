@@ -10,6 +10,7 @@ import {
   newDrawing,
   openDemo,
   panelTab,
+  placeHere,
   sheetToPage,
   viewOf,
 } from './support/drawing-ui';
@@ -113,11 +114,13 @@ test.describe('circles: centre to centre, diameter, radius, linear across (M4.1)
     await click(page, a.edge.at);
     await click(page, a.edge.at);
     await expect.poll(kinds).toEqual(['diameter']);
+    await placeHere(page);
     await built(page);
     await drawing(page).exact();
     await click(page, a.edge.at);
     await click(page, a.edge.at, 'Alt');
     await expect.poll(kinds).toEqual(['diameter', 'radius']);
+    await placeHere(page);
 
     // Shift on the second pick, at the circle's side: across it along x, at its extremes.
     const side: [number, number] = [a.centre[0] + a.r, a.centre[1]];
@@ -127,6 +130,7 @@ test.describe('circles: centre to centre, diameter, radius, linear across (M4.1)
     await click(page, a.edge.at);
     await click(page, side, 'Shift');
     await expect.poll(async () => (await kinds()).length).toBe(3);
+    await placeHere(page);
     expect(await historyLen(page)).toBe(before + 1);
     const across = (await annotations(page))[2] as Extract<Annotation, { kind: 'linear' }>;
     expect(across).toMatchObject({ kind: 'linear', at: ['min', 'max'] });
@@ -208,6 +212,7 @@ test.describe('construction geometry while measuring (M4.1)', () => {
     if (!right) throw new Error('no right side');
     await click(page, right.at);
     await expect.poll(async () => (await annotations(page)).length).toBe(1);
+    await placeHere(page);
     const d = (await annotations(page))[0] as Extract<Annotation, { kind: 'linear' }>;
     expect(d.refs[0]).toEqual({ name: 'origin:Y', kind: 'edge' });
     expect(d.direction?.map((v) => v + 0)).toEqual([1, 0, 0]);

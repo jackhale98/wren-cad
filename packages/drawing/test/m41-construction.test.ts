@@ -227,6 +227,13 @@ describe('used construction refs on the sheet', () => {
     expect(usedConstruction(placements, annotations, resolutions).map((c) => c.name)).toEqual([
       'origin:X',
     ]);
+    // What an annotation brings with it (a hole's pitch circle) is drawn too, once.
+    const pitch: ConstructionCandidate = {
+      name: 'F9:pitch',
+      anchor: { kind: 'circle', center: [0, 0, 0], normal: [0, 0, 1], radius: 26 },
+    };
+    const more = usedConstruction(placements, annotations, resolutions, undefined, () => [pitch]);
+    expect(more.filter((c) => c.name === 'F9:pitch')).toEqual([pitch]);
   });
 
   it('compose draws them as centre lines on their view, and nothing for an unused or unresolved ref', () => {

@@ -16,6 +16,7 @@ export type DrawingTool =
   | 'gdt'
   | 'finish'
   | 'note'
+  | 'centerLine'
   | 'balloon'
   | 'reattach';
 
@@ -27,6 +28,7 @@ export type Selected =
   | { kind: 'note'; id: Id }
   | { kind: 'table'; id: Id }
   | { kind: 'balloon'; id: Id }
+  | { kind: 'mark'; id: Id }
   | { kind: 'cell'; slot: string }
   | null;
 
@@ -77,7 +79,7 @@ export interface ToolHint {
 }
 
 export interface HintAction {
-  id: 'callout' | 'plain' | 'length' | 'overall';
+  id: 'callout' | 'plain' | 'length' | 'overall' | 'mark' | 'boltCircle';
   label: string;
 }
 

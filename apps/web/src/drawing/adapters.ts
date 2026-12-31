@@ -12,6 +12,7 @@ import type {
   Part,
 } from '@wren-cad/contracts';
 import type { AttentionEntry, ImportPlan, TitleBlockCell } from '@wren-cad/drawing';
+import { annotationName, sourceExpr } from '@wren-cad/drawing';
 import {
   chamferText,
   dimensionLabel,
@@ -100,6 +101,64 @@ function directionsFor(b: Built, e: AttentionEntry): AttentionRow['choices'] {
   return a && pl ? directionChoice(b, a, pl)?.options : undefined;
 }
 
+/** The build with what every annotation last said, from the build before it. */
+export function withLastValues(b: Built, before: Built | null): Built {
+  if (b.kind !== 'part') return b;
+  const same = before?.kind === 'part' && before.drawing.id === b.drawing.id;
+  const last = new Map(same ? before.lastValues : []);
+  for (const a of annotationsOf(b)) {
+    const now = valueText(a, b.main.resolutions.get(a.id));
+    if (now) last.set(a.id, now);
+  }
+  return { ...b, lastValues: last };
+}
+
+/** `Fillet 1 in Pillow block failed`: why what an annotation refers to is not there. */
+function causeText(b: Built, e: AttentionEntry): string | undefined {
+  if (b.kind !== 'part' || !e.unresolved?.length) return undefined;
+  const part = b.main.doc.parts.find((p) => p.id === b.part.id) ?? b.part;
+  const nameOf = (id: Id) => part.features.find((f) => f.id === id)?.name;
+  const states = b.main.result.features;
+  const failed = states.find((s) => s.state === 'error');
+  const id = e.cause?.featureId ?? failed?.featureId;
+  const name = id && nameOf(id);
+  if (!id || !name)
+    return e.cause?.kind === 'deleted' ? `A feature of ${part.name} was deleted` : undefined;
+  const what = `${name} in ${part.name}`;
+  switch (e.cause?.kind) {
+    case 'changed':
+      return `${what} changed${e.cause.detail ? ` (${e.cause.detail})` : ''}`;
+    case 'suppressed':
+      return `${what} is suppressed`;
+    case 'reordered':
+      return `${what} was moved below what uses it`;
+    case 'deleted':
+      return `${what} was deleted`;
+    default:
+      return `${what} failed`;
+  }
+}
+
+/** What an entry says, without the annotation's name in front: the row's title says that. */
+function entryText(e: AttentionEntry, a: Annotation | undefined): string {
+  const name = `${annotationName(a)}: `;
+  if (!a || !e.message.startsWith(name)) return e.message;
+  const rest = e.message.slice(name.length);
+  return `${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+}
+
+/** The value of an annotation that has none now: what it said last, or what drives it. */
+function lastValue(b: PartBuilt, a: Annotation): string | undefined {
+  if (valueText(a, b.main.resolutions.get(a.id))) return undefined;
+  const seen = b.lastValues?.get(a.id);
+  if (seen) return seen;
+  const expr = sourceExpr(b.part, a);
+  const value = expr && b.evaluateAnnotation(expr, a.kind === 'angle' ? 'angle' : 'length');
+  return typeof value === 'number'
+    ? valueText(a, { annotationId: a.id, state: 'ok', value: Math.abs(value) })
+    : undefined;
+}
+
 /** One row per annotation or view: its entries (several can describe one problem) merge. */
 export function attentionRows(b: Built): AttentionRow[] {
   const annotations = new Map(annotationsOf(b).map((a) => [a.id, a]));
@@ -116,14 +175,17 @@ export function attentionRows(b: Built): AttentionRow[] {
     const have = rows.get(subject);
     const choices = e.issue?.kind === 'directionMissing' ? directionsFor(b, e) : undefined;
     const reattach = e.subject.kind === 'annotation' && (e.unresolved?.length ?? 0) > 0;
+    const a = e.subject.kind === 'annotation' ? annotations.get(e.subject.annotationId) : undefined;
+    const why = causeText(b, e);
+    const text = entryText(e, a) + (why ? `. ${why}` : '');
     if (have) {
-      if (!have.message.includes(e.message)) have.message = `${have.message}. ${e.message}`;
+      if (!have.message.includes(text)) have.message = `${have.message}. ${text}`;
       if (order[e.severity] < order[have.severity]) have.severity = e.severity;
       have.reattach ||= reattach;
       if (choices) have.choices = choices;
       continue;
     }
-    const a = e.subject.kind === 'annotation' ? annotations.get(e.subject.annotationId) : undefined;
+    const was = b.kind === 'part' && a ? lastValue(b, a) : undefined;
     const v =
       e.subject.kind === 'view'
         ? b.drawing.views.find((x) => x.id === (e.subject as { viewId: Id }).viewId)
@@ -131,12 +193,12 @@ export function attentionRows(b: Built): AttentionRow[] {
     rows.set(subject, {
       key: e.key,
       severity: e.severity,
-      message: e.message,
+      message: text,
       ...(choices ? { choices } : {}),
       ...(e.zone ? { zone: e.zone } : {}),
       ...(e.sheetId && b.drawing.sheets.length > 1 ? { sheet: sheets.get(e.sheetId) ?? '' } : {}),
       title: a
-        ? host.describeAnnotation(a)
+        ? `${host.describeAnnotation(a)}${was ? `, was ${was}` : ''}`
         : v
           ? viewName(v)
           : e.subject.kind === 'balloon'

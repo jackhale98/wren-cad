@@ -346,6 +346,16 @@ export async function drag(
   await page.mouse.up({ button });
 }
 
+/** Puts down the dimension that is on the pointer, where the pointer is. */
+export async function placeHere(page: Page): Promise<void> {
+  const chip = page.getByTestId('prompt-chip');
+  await expect(chip).toContainText('Click where the dimension goes');
+  await built(page);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(chip).not.toContainText('Click where the dimension goes');
+}
+
 export const panelTab = (page: Page, name: string) => page.getByRole('tab', { name });
 
 /** The first view of a kind. */

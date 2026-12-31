@@ -524,7 +524,7 @@ function chooseRefs(
 }
 
 /** The driving expression a promoted annotation shows (its source's value). */
-function sourceExpr(part: Part, a: Annotation): Expr | undefined {
+export function sourceExpr(part: Part, a: Annotation): Expr | undefined {
   const s = 'source' in a ? a.source : undefined;
   if (!s) return undefined;
   const f = part.features.find((x) => x.id === s.featureId);

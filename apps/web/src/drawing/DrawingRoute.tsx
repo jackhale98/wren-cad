@@ -88,6 +88,7 @@ const TOOL_BY_ID: Partial<Record<DrawingToolId, DrawingTool>> = {
   gdt: 'gdt',
   finish: 'finish',
   note: 'note',
+  centerLine: 'centerLine',
   balloon: 'balloon',
 };
 
@@ -103,6 +104,7 @@ const PROMPTS: Partial<Record<DrawingTool, string>> = {
   gdt: 'Pick the line of a surface, or a size dimension for its feature of size',
   finish: 'Pick the edge the surface finish is on',
   note: 'Pick the edge the note points at',
+  centerLine: 'Pick a circle or an arc, or two edges for a line midway between them',
   balloon: 'Pick a line of a component, or drag from it to where the balloon goes',
   reattach: 'Pick the geometry again',
 };
@@ -178,8 +180,12 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     if (s.kind === 'note') return new Set([`note:${s.id}`]);
     if (s.kind === 'table') return new Set([`table:${s.id}`]);
     if (s.kind === 'balloon') return new Set([`balloon:${s.id}`]);
+    if (s.kind === 'mark') {
+      const on = b?.drawing.centerMarks.find((m) => m.id === s.id)?.viewId;
+      return new Set(on ? [`centerMark:${on}:${s.id}`] : []);
+    }
     return new Set([`titleBlock:${s.slot}`]);
-  }, [ui.selected]);
+  }, [ui.selected, b]);
 
   // ---- choose / missing -------------------------------------------------------------------
   if (ui.phase === 'choose') {
@@ -237,6 +243,24 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       <TablePanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'balloon' && b.kind === 'assembly' ? (
       <BalloonPanelBody c={c} b={b} size={size} />
+    ) : ui.selected?.kind === 'mark' ? (
+      <div className="flex flex-col gap-3 px-4 pb-4 text-xs text-fg-muted" data-testid="mark-panel">
+        <p>
+          {
+            {
+              centerMark: 'Centre mark: it follows its circle.',
+              centerLine: 'Centre line: it stays midway between its two edges.',
+              boltCircle: 'Bolt circle: it goes through the centres of its holes.',
+            }[
+              b.drawing.centerMarks.find((m) => m.id === (ui.selected as { id: string }).id)
+                ?.kind ?? 'centerLine'
+            ]
+          }
+        </p>
+        <Button variant="secondary" size={size} onClick={() => c.deleteSelected()}>
+          Delete
+        </Button>
+      </div>
     ) : ui.selected?.kind === 'cell' ? (
       <TitlePanelBody c={c} b={b} size={size} focusSlot={ui.selected.slot} />
     ) : (
@@ -328,6 +352,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       'gdt',
       'finish',
       'note',
+      'centerLine',
       'balloon',
       'balloonAll',
     ] as const)
@@ -558,7 +583,10 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
               }}
               actions={(ui.hint?.actions ?? []).map((a) => ({
                 label: a.label,
-                onClick: () => void runHintAction(c, a.id, touch ? 'touch' : 'mouse'),
+                onClick: () => {
+                  viewer.current?.focus();
+                  void runHintAction(c, a.id, touch ? 'touch' : 'mouse');
+                },
               }))}
             >
               {hintText}

@@ -61,7 +61,12 @@ import {
   type TableData,
   tableItems,
 } from './compose';
-import { constructionItems, constructionShapes, usedConstruction } from './construction';
+import {
+  type ConstructionCandidate,
+  constructionItems,
+  constructionShapes,
+  usedConstruction,
+} from './construction';
 import { primitiveBox } from './obstacles';
 
 /** What the views of one configuration are drawn from (audit 2.8). */
@@ -72,6 +77,11 @@ export interface ConfigurationModel {
   annotationIssues: (annotation: Annotation, standard: GpsStandard) => AnnotationIssue[];
   features?: FeatureCalloutData;
   isConstruction?: (name: string) => boolean;
+  /** Construction that is drawn with an annotation it does not itself refer to. */
+  alsoDrawn?: (
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ) => readonly ConstructionCandidate[];
 }
 
 export interface DrawingBuildInput {
@@ -198,7 +208,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
     contexts.set(v.id, ctx);
     const own = drawing.placements.filter((p) => p.viewId === v.id);
     placed.push(...layoutView(own, ctx));
-    const used = usedConstruction(own, annotations, res, model.isConstruction);
+    const used = usedConstruction(own, annotations, res, model.isConstruction, model.alsoDrawn);
     if (used.length > 0)
       construction.set(v.id, constructionItems(sol, constructionShapes(sol, used)));
   }

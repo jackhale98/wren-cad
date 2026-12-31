@@ -48,6 +48,7 @@ import { featureIn } from '../model/parts';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
 import type { Composition, DrawingKernel } from './kernel';
+import { pitchNameOf } from './ops-marks';
 import { holeSizeOf } from './rounds';
 
 const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
@@ -82,6 +83,8 @@ export interface PartBuilt extends BuiltBase {
   /** The drawing's own configuration. */
   main: ConfigData;
   data: ReadonlyMap<string, ConfigData>;
+  /** What each annotation said when it last had a value (this session). */
+  lastValues?: ReadonlyMap<Id, string>;
   /** Annotation expressions: lengths in mm, angles in rad. */
   evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
 }
@@ -284,9 +287,14 @@ export async function runPipeline(
     wanted.set(host.keyOf(c), c);
   }
   const followed = new Map<string, EntityRef[]>();
-  for (const { view, ref } of anchoredRefs(drawing.views)) {
+  const follow = (view: DrawingView, refs: readonly EntityRef[]) => {
     const k = host.keyOf(viewConfiguration(drawing, view));
-    followed.set(k, [...(followed.get(k) ?? []), ref]);
+    followed.set(k, [...(followed.get(k) ?? []), ...refs]);
+  };
+  for (const { view, ref } of anchoredRefs(drawing.views)) follow(view, [ref]);
+  for (const m of drawing.centerMarks) {
+    const view = drawing.views.find((v) => v.id === m.viewId);
+    if (view) follow(view, m.refs);
   }
   const lookups = new Map<string, ConfigLookup>();
   await Promise.all(
@@ -355,6 +363,13 @@ export async function runPipeline(
         chamfer: (a) => chamferCalloutData(d.doc, a),
       },
       isConstruction: (n) => defaultIsConstruction(n) || standalone.has(n),
+      alsoDrawn: (a, r) => {
+        const sized = a.kind === 'holeCallout' || a.kind === 'diameter' || a.kind === 'radius';
+        if (!sized) return [];
+        const names = [...a.refs, ...(r.instances ?? [])].map((x) => x.name);
+        const own = new Set(pitchNameOf({ main: d, part }, names));
+        return d.construction.filter((x) => own.has(x.name));
+      },
     };
   };
   const models = new Map([...data].map(([k, d]) => [k, modelOf(d)] as const));
@@ -394,6 +409,11 @@ export async function runPipeline(
     resolveRef,
     projections,
     rounds: (v) => dataFor(v)?.rounds,
+    centerMarkAnchors: (m) => {
+      const view = drawing.views.find((v) => v.id === m.viewId);
+      const anchors = view && dataFor(view)?.anchors;
+      return m.refs.map((r) => anchors?.get(r.name) ?? null);
+    },
     resolutions: resolutionsFor,
     titleBlock,
     ...(wbDoc.drawingDefaults?.fields ? { projectFields: wbDoc.drawingDefaults.fields } : {}),

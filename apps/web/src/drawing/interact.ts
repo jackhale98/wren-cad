@@ -145,6 +145,7 @@ export function selectHit(c: DrawingController, hit: HitResult | null): void {
   else if (s.kind === 'note') c.select({ kind: 'note', id: s.noteId });
   else if (s.kind === 'table') c.select({ kind: 'table', id: s.tableId });
   else if (s.kind === 'balloon') c.select({ kind: 'balloon', id: s.balloonId });
+  else if (s.kind === 'centerMark' && s.markId) c.select({ kind: 'mark', id: s.markId });
   else if (s.kind === 'titleBlock' && s.slot) c.select({ kind: 'cell', slot: s.slot });
   else c.select(null);
 }
@@ -849,6 +850,7 @@ export function beginInteraction(c: DrawingController, p: SheetPointer): SheetDr
     case 'gdt':
     case 'finish':
     case 'note':
+    case 'centerLine':
     case 'reattach':
       return pickTool(c, p);
     case 'balloon':

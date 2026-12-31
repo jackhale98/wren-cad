@@ -900,6 +900,8 @@ export async function dimensionTool(
       note: `the ${toolName} tool made nothing from ${seq.map((s) => s.e.construction || s.e.name || s.e.cut || `outline of ${s.e.face}`).join(' + ')}${toast || toasts.length ? ` (${[...new Set([...toasts, toast].filter(Boolean))].join('; ')})` : ''}`,
     };
   }
+  // It is on the pointer: another tool leaves it where it was put by itself.
+  await page.locator('[data-tool="select"]').click();
   const made = (await annotations(page)).find((a) => !before.has(a.id));
   // A linear dimension across a round part: the tool made its diameter, which is still selected.
   if (d.kind === 'linear' && made?.kind === 'diameter') await formLinearAcross(page, d, made.id);
@@ -999,7 +1001,7 @@ async function chamferTool(
         .getByTestId('drawing-toast')
         .innerText({ timeout: 500 })
         .catch(() => '');
-  await page.keyboard.press('Escape');
+  await page.locator('[data-tool="select"]').click();
   if (!created)
     return { note: `the Chamfer tool made nothing from ${near.name}${toast ? ` (${toast})` : ''}` };
   return { id: ((await annotations(page)).find((a) => !before.has(a.id)) as Annotation).id };

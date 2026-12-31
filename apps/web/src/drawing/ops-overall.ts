@@ -5,6 +5,7 @@
  */
 
 import type { ProjectedCurve, Vec2 } from '@wren-cad/contracts';
+import { straight } from '@wren-cad/drawing';
 import { formatLength } from '@wren-cad/drawing/annotation';
 import type { PartBuilt } from './pipeline';
 import type { EdgePick, HintAction } from './state';
@@ -28,7 +29,7 @@ function arcEnds(c: ProjectedCurve): [Vec2, Vec2] | null {
 }
 
 export interface Corners {
-  /** The corner arcs, in the order of the edge's ends `a` and `b`. */
+  /** The corner arcs, the one at the lower end of the axis first (it is measured from its `min`). */
   arcs: [string, string];
   axis: 'x' | 'y';
   /** The edge's own length and the size over both corners, mm. */
@@ -44,17 +45,33 @@ export function cornersOf(b: PartBuilt, pick: EdgePick): Corners | null {
   const d: Vec2 = [z[0] - a[0], z[1] - a[1]];
   const axis = Math.abs(d[1]) < 1e-6 ? 'x' : Math.abs(d[0]) < 1e-6 ? 'y' : null;
   if (!axis) return null;
-  const k = axis === 'x' ? 0 : 1;
+  const [k, across] = axis === 'x' ? ([0, 1] as const) : ([1, 0] as const);
   const out = Math.sign(d[k]);
   const curves = b.projections.get(pick.viewId)?.curves ?? [];
-  // The corner at one end: its arc goes on past the end, away from the edge.
-  const corner = (end: Vec2, way: number) => {
+  // Where the side ends: other edges may go on in line with this one (a housing standing on it).
+  const farthest = (from: Vec2, way: number): Vec2 => {
+    let end = from;
+    for (let i = 0; i < curves.length; i++) {
+      const next = curves.flatMap(({ curve: c, role }) => {
+        const s = role === 'visible' ? straight(c) : null;
+        const to = s && (near(s[0], end) ? s[1] : near(s[1], end) ? s[0] : null);
+        return to && Math.abs(to[across] - end[across]) < NEAR && (to[k] - end[k]) * way > NEAR
+          ? [to]
+          : [];
+      })[0];
+      if (!next) break;
+      end = next;
+    }
+    return end;
+  };
+  // The corner there: its arc goes on past the end, away from the edge.
+  const corner = (from: Vec2, way: number) => {
+    const end = farthest(from, way);
     for (const c of curves) {
       const ends = c.name && c.role === 'visible' ? arcEnds(c) : null;
       const other = ends && (near(ends[0], end) ? ends[1] : near(ends[1], end) ? ends[0] : null);
-      if (!other) continue;
-      const past = (other[k] - end[k]) * way;
-      if (past > NEAR) return { name: c.name as string, past };
+      if (other && (other[k] - end[k]) * way > NEAR)
+        return { name: c.name as string, past: (other[k] - from[k]) * way };
     }
     return null;
   };
@@ -63,7 +80,7 @@ export function cornersOf(b: PartBuilt, pick: EdgePick): Corners | null {
   if (!first || !second) return null;
   const length = Math.abs(d[k]);
   return {
-    arcs: [first.name, second.name],
+    arcs: out > 0 ? [first.name, second.name] : [second.name, first.name],
     axis,
     length,
     overall: length + first.past + second.past,

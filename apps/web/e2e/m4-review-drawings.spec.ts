@@ -161,6 +161,122 @@ test.describe('a section drawn by mouse', () => {
   });
 });
 
+/** The new dimension is on the pointer: moves it to a sheet point and clicks it into place. */
+async function place(page: Page, at: Point) {
+  const chip = page.getByTestId('prompt-chip');
+  await expect(chip).toContainText('Click where the dimension goes');
+  const p = await sheetToPage(page, at);
+  await page.mouse.move(p.x - 6, p.y - 6);
+  await page.mouse.move(p.x, p.y, { steps: 4 });
+  await page.mouse.click(p.x, p.y);
+  await expect(chip).not.toContainText('Click where the dimension goes');
+}
+
+const clickSheet = async (page: Page, at: Point) => {
+  const p = await sheetToPage(page, at);
+  await page.mouse.click(p.x, p.y);
+};
+
+test('a new dimension follows the pointer; rounded corners offer both sizes (56)', async ({
+  page,
+}) => {
+  const { o } = await blockDrawing(page);
+  await panelTab(page, 'Views').click();
+  await page.getByTestId('add-standard-views').click();
+  await expect.poll(async () => (await sheet(page)).views.length).toBe(3);
+  await drawing(page).exact();
+  const s = await built(page);
+  const top = viewOf(s, 'projected', 'top')?.outline as { min: Point; max: Point };
+  const placements = async () => (await sheet(page)).placements;
+  const chip = page.getByTestId('prompt-chip');
+
+  // A click on nothing says so.
+  await tool(page, 'dimension');
+  await clickSheet(page, [o.max[0] + 6, o.max[1] - 4]);
+  await expect(page.getByText('There is nothing to dimension there.')).toBeVisible();
+
+  // The base's rear side runs between two R6 corners, in three pieces: the housing stands on it.
+  const edge: Point = [top.min[0] + 17, top.max[1]];
+  await clickSheet(page, edge);
+  await expect(chip.getByRole('button', { name: 'Edge only 22' })).toBeVisible();
+  await shot(page, 'overall-chip');
+  await chip.getByRole('button', { name: 'Overall 120' }).click();
+  await expect.poll(async () => (await placements()).length).toBe(1);
+  // Escape while it is on the pointer: it was never made, and there is nothing to redo.
+  await expect(chip).toContainText('Click where');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => (await placements()).length).toBe(0);
+  expect((await part(page))?.annotations ?? []).toEqual([]);
+
+  await clickSheet(page, edge);
+  await chip.getByRole('button', { name: 'Overall 120' }).click();
+  await expect.poll(async () => (await placements()).length).toBe(1);
+  await built(page);
+  await place(page, [(top.min[0] + top.max[0]) / 2, top.min[1] - 26]);
+  const placed = (await placements())[0];
+  expect(placed?.layout).toMatchObject({ kind: 'lane', side: 'bottom' });
+  expect(placed?.layout.kind === 'lane' && placed.layout.lane).toBeGreaterThan(0);
+  await shot(page, 'overall-placed');
+  const texts = (await drawing(page).extents()).map((x) => x.text);
+  expect(texts).toEqual(['120']);
+  // One undo step for making and placing it.
+  await page.getByTestId('drawing-undo').click();
+  await expect.poll(async () => (await placements()).length).toBe(0);
+
+  // The centre mark stands for its circle.
+  await clickSheet(page, boreOf(o));
+  await clickSheet(page, boreOf(o));
+  await expect.poll(async () => (await part(page))?.annotations?.[0]?.kind).toBe('diameter');
+});
+
+test('surface symbols and tolerance frames keep their meaning (24)', async ({ page }) => {
+  const { o } = await blockDrawing(page);
+  const boxes = async () => (await drawing(page).placements()).map((p) => p.box);
+  // The base's underside: the symbol hangs below it on a leader, clear of the part.
+  await tool(page, 'finish');
+  await clickSheet(page, [o.min[0] + 40, o.min[1]]);
+  await expect.poll(async () => (await sheet(page)).placements.length).toBe(1);
+  await built(page);
+  const [under] = await boxes();
+  expect(under?.max[1]).toBeLessThan(o.min[1]);
+  // Its left end: turned to read from the right, outside the part.
+  await clickSheet(page, [o.min[0], o.min[1] + 7]);
+  await expect.poll(async () => (await sheet(page)).placements.length).toBe(2);
+  await built(page);
+  const left = (await boxes())[1];
+  expect(left?.max[0]).toBeLessThanOrEqual(o.min[0] + 0.01);
+  await shot(page, 'finish');
+});
+
+test('the Centre line tool: a bolt circle, a line between two edges, Delete (57)', async ({
+  page,
+}) => {
+  const { o } = await blockDrawing(page);
+  const marks = async () => (await sheet(page)).centerMarks;
+  const chip = page.getByTestId('prompt-chip');
+  const [hx, hy] = boreOf(o).map((v) => v + 26 * Math.SQRT1_2) as Point;
+  await tool(page, 'centerLine');
+  await clickSheet(page, [hx + 2.1, hy]);
+  await chip.getByRole('button', { name: 'Bolt circle through 4 holes' }).click();
+  await expect.poll(async () => (await marks()).map((m) => m.kind)).toEqual(['boltCircle']);
+  expect((await marks())[0]?.refs).toHaveLength(4);
+  await built(page);
+  // Between the two sides of the housing.
+  await clickSheet(page, [o.min[0] + 28, o.min[1] + 25]);
+  await clickSheet(page, [o.max[0] - 28, o.min[1] + 25]);
+  await expect.poll(async () => (await marks()).length).toBe(2);
+  await built(page);
+  await shot(page, 'marks');
+  await expect(page.getByTestId('mark-panel')).toContainText('midway');
+  await page.keyboard.press('Delete');
+  await expect.poll(async () => (await marks()).map((m) => m.kind)).toEqual(['boltCircle']);
+  // Selected again by a click on it.
+  await tool(page, 'select');
+  const [bx, by] = boreOf(o);
+  await clickSheet(page, [bx + 26, by]);
+  await expect(page.getByTestId('mark-panel')).toContainText('Bolt circle');
+});
+
 test('tapped holes: thread, centre lines and the callout first (4, 57)', async ({ page }) => {
   const { id, o } = await blockDrawing(page);
   await shot(page, 'threads-front');
@@ -184,6 +300,7 @@ test('tapped holes: thread, centre lines and the callout first (4, 57)', async (
   await expect.poll(async () => (await annotations()).map((a) => a.kind)).toEqual(['holeCallout']);
   let s = await built(page);
   expect(s.texts.some((t) => t.includes('4× M5'))).toBe(true);
+  await place(page, [o.max[0] + 20, o.max[1]]);
 
   // Taken off the sheet it is placed again, not made twice (23).
   await page.keyboard.press('Delete');
@@ -192,6 +309,7 @@ test('tapped holes: thread, centre lines and the callout first (4, 57)', async (
   await chip.getByRole('button', { name: '4× M5 ↧14' }).click();
   await expect.poll(async () => (await sheet(page)).placements.length).toBe(1);
   expect(await annotations()).toHaveLength(1);
+  await place(page, [o.max[0] + 20, o.max[1]]);
 
   // The section through two of the holes shows them along their axes.
   await tool(page, 'section');

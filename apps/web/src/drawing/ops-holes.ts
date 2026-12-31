@@ -12,6 +12,7 @@ import { afterPick } from './interact-pick';
 import { placingKey } from './interact-place';
 import { viewName } from './model';
 import { createDimension, LEADER, refOf, standClear } from './ops-annot';
+import { runMarkAction } from './ops-marks';
 import { cornersOf } from './ops-overall';
 import { holeCalloutData, type PartBuilt } from './pipeline';
 import { holeOfWall, holeSizeOf } from './rounds';
@@ -67,6 +68,7 @@ export async function runHintAction(
   id: HintAction['id'],
   pointerType = 'mouse',
 ): Promise<void> {
+  if (id === 'mark' || id === 'boltCircle') return runMarkAction(c, id);
   const pick = c.ui.get().hint?.picks[0];
   const b = c.partBuilt();
   const hole = b && pick ? holeOfPick(b, pick) : null;

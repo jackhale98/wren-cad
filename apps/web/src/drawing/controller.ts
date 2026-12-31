@@ -19,14 +19,16 @@ import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 import type { Bounds } from '../model/faces';
+import { withLastValues } from './adapters';
 import type { AssemblySource } from './assembly-source';
 import { ConfigDataSource, modelKey } from './config-data';
 import { host } from './host';
-import { endPlacing } from './interact-place';
+import { endPlacing, placingKey } from './interact-place';
 import { createDrawingKernel, type DrawingKernel } from './kernel';
 import { drawingName, newDrawing, ratioExpr, suggestScale, usableArea } from './model';
 import { removePlacement } from './ops-annot';
 import { removeBalloon } from './ops-balloons';
+import { removeMark } from './ops-marks';
 import { recallSheet } from './ops-sheets';
 import { removeTable } from './ops-tables';
 import { removeView } from './ops-views';
@@ -267,6 +269,7 @@ export class DrawingController {
     else if (sel?.kind === 'placement') removePlacement(this, sel.id);
     else if (sel?.kind === 'table') removeTable(this, sel.id);
     else if (sel?.kind === 'balloon') removeBalloon(this, sel.id);
+    else if (sel?.kind === 'mark') removeMark(this, sel.id);
   }
 
   /**
@@ -484,7 +487,7 @@ export class DrawingController {
         this.builds++;
         this.ui.set((s) => ({
           ...s,
-          built: r.built,
+          built: withLastValues(r.built, s.built),
           pending: false,
           error: null,
           phase: 'drawing',
@@ -531,6 +534,9 @@ export class DrawingController {
 
   /** Applies a document command as one undo step (or coalesced with `key`). */
   apply(command: Command, label: string, key?: string): boolean {
+    // Another edit (the inspector's, say) leaves a dimension that is on the pointer where it is.
+    const { placing } = this.ui.get();
+    if (placing && key !== placingKey(placing)) endPlacing(this);
     return this.wb.apply(command, label, key);
   }
 

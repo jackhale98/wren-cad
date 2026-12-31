@@ -39,6 +39,7 @@ import {
   dimensionAt,
 } from './ops-gdt';
 import { addHoleCallout, holeActions, holeOfPick } from './ops-holes';
+import { pickMark } from './ops-marks';
 import { cornerActions } from './ops-overall';
 import type { DrawingTool, EdgePick, Selected } from './state';
 
@@ -98,12 +99,15 @@ const NOTHING: Partial<Record<DrawingTool, string>> = {
   dimension: 'There is nothing to dimension there. Click an edge, a circle or a centre mark.',
   angle: 'There is no straight edge there. Click one of the two edges of the angle.',
   chamfer: 'There is no edge there. Click an edge of the chamfer.',
+  centerLine: 'There is no edge there. Click a circle, an arc or a straight edge.',
 };
 
 /** The circle whose centre mark is under the pointer: the mark stands for its circle. */
 export function circleOfMark(
   c: DrawingController,
   p: Pick<SheetPointer, 'at' | 'tol'>,
+  /** Only at the middle of the mark, not along its arms. */
+  middle: boolean,
 ): EdgePick | null {
   const b = c.partBuilt();
   const sheetId = c.sheet()?.id;
@@ -124,7 +128,8 @@ export function circleOfMark(
     if (closer || (best && near < best.near + 1e-3 && curve.radius < best.radius))
       best = { name, near, radius: curve.radius };
   }
-  return best ? pickEdge(c, hit.viewId, best.name, p.at) : null;
+  if (!best || (middle && best.near > p.tol)) return null;
+  return pickEdge(c, hit.viewId, best.name, p.at);
 }
 
 /** Tools whose annotation follows the pointer until it is placed. */
@@ -159,9 +164,13 @@ export function pickTool(c: DrawingController, _p: SheetPointer): SheetDrag {
           return;
         }
       }
+      // The middle of a centre mark means its circle, before the axes that cross there.
+      const measures = CONSTRUCTION_TOOLS.has(tool);
       const pick =
-        edgeAt(c, q, CONSTRUCTION_TOOLS.has(tool)) ??
-        (CONSTRUCTION_TOOLS.has(tool) ? circleOfMark(c, q) : null);
+        edgeAt(c, q) ??
+        (measures
+          ? (circleOfMark(c, q, true) ?? edgeAt(c, q, true) ?? circleOfMark(c, q, false))
+          : null);
       if (!pick) {
         c.toast(NOTHING[tool] ?? 'There is no edge there. Click a line of a view.', 'error');
         return;
@@ -341,6 +350,9 @@ export async function onPick(
       return;
     case 'note':
       await addNote(c, pick);
+      return;
+    case 'centerLine':
+      await pickMark(c, pick);
       return;
     case 'reattach':
       await reattachPick(c, pick);

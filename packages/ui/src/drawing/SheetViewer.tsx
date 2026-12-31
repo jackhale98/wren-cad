@@ -94,6 +94,8 @@ export interface SheetViewerApi {
   toScreen(p: Vec2): { x: number; y: number };
   /** Zoom to a sheet rectangle (mm). */
   zoomTo(min: Vec2, max: Vec2): void;
+  /** Takes the keyboard back after a button beside the sheet was pressed. */
+  focus(): void;
 }
 
 export interface SheetViewerProps {
@@ -344,6 +346,7 @@ export function SheetViewer({
     ref,
     () => ({
       transient,
+      focus: () => box.current?.focus({ preventScroll: true }),
       fit: () => fitRef.current && set(fitRef.current),
       zoomIn: () => {
         const f = fitRef.current;
