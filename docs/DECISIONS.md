@@ -4415,6 +4415,19 @@ click in the toolbar one is usually open. `keyHandled` in packages/ui tells that
 - **The projection symbol** has the cone's small end at the left in both methods, so the end view that shows both circles
   is the view from the left: at the right in first angle, at the left in third. The test derives this from the function
   that places projected views. The older drawing was its mirror image.
+- **What an annotation of an assembly refers to is resolved in the part it is on** (`apps/web/src/drawing/assembly-annotations.ts`),
+  in that part's own regen, and then put where the assembly has the component. Each reference names its component
+  (`path`), so two copies of one part are never mixed up.
+  - Between components the value is measured from the places in the assembly (`packages/drawing/src/placement/measure.ts`).
+    Directions count as parallel within 2e-6 rad, because mates hold within 1e-6. Within a part it stays 1e-9.
+  - What can't be measured exactly that way (the extreme of a ball or of a free curve, the distance between two curves)
+    is refused with the reason, never approximated.
+  - A dimension across components that an exploded view takes apart is refused, because the arrows would show another
+    distance than the number.
+- **"Do not section" is chosen, never guessed.** `Drawing.uncut` lists components for all sections of the drawing, not for
+  one view: a shaft is whole in every section. The kernel leaves them whole before it removes hidden lines, so what is
+  behind them is hidden correctly. Rejected: leaving out everything that looks like a shaft or a screw, because a wrong
+  guess hides a cut that somebody relies on.
 - **ISO 286:** every grade and deviation up to 500 mm is compared with the values printed in IS 919-1:1993, which has the
   text of ISO 286-1:1988. They were not compared with ISO 286-1:2010 itself, so the data keeps its mark "provisional";
   the sentence about it in the app is gone.

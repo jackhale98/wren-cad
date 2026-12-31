@@ -1206,6 +1206,9 @@ what you change is prepared again.
 
 - **Views, sections and details** work as on a drawing of a part. In a section, parts that touch are hatched
   differently.
+- **Leave shafts and bolts whole.** Shafts, pins, screws and nuts are usually not cut in a section. Click one on the
+  section view and switch on **Do not section** in the inspector, or choose it under **Not sectioned**, in **Leave a
+  component whole…**. It is then whole in every section of the drawing. **Section** beside its name cuts it again.
 - **Exploded view.** Select a base or isometric view and choose one under **Exploded view** in the inspector. You make
   them in the assembly, with **Explode**. Projected views, sections and details show what the view they are made from
   shows.
@@ -1219,7 +1222,13 @@ what you change is prepared again.
 - **What needs attention.** A balloon whose component is gone or cannot be seen in its view is listed in the
   **Attention** panel. So is a part that could not be built; the drawing is not exported until that is fixed. A part that
   is a mesh is left out, and the panel says so.
-- Dimensions and tolerances are for drawings of parts. A view of an assembly cannot have them yet.
+- **Dimension**, **Angular dimension**, **Ordinate dimension**, **Datum**, **Tolerance frame**, **Surface finish** and
+  **Note** work as on a drawing of a part, on one component or between two. They follow when a component moves or its part
+  changes. If the component is removed, they are listed under **Attention**, where **Reattach…** puts them on something
+  else. Between two components that an exploded view takes apart there is no dimension: put it in a view that isn't
+  exploded.
+- **Chamfer callout**, **Centre line**, **Part properties table** and **Import model annotations** are for drawings of
+  parts.
 
 ## Drawings: tolerances and inspection dimensions
 

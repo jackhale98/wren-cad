@@ -14,6 +14,9 @@
 > - **The projection symbol** (last section) is the mirror image of the usual one, for first and third angle. By the end of
 >   the cone that faces the circles it is right; by the side the cone is on it reads as the other method. To be checked
 >   against figure 4 of ISO 5456-2, which the free preview of the standard leaves out.
+>
+> **Fixed since (2026-12-31):** all 80 findings, see ADR-119 to ADR-125. Of the missing features, 1, 2, 6, 8 and 9 are there,
+> and "Do not section" of 10. The others are listed in `docs/NEXT.md`.
 
 Built through the UI only: pillow block (sketch, counterbored holes, mirror, fillets, chamfer, tapped bolt circle), stepped shaft with keyway, retaining cap, M5 screw used 4 times, assembly with 6 mates and an exploded view, a drawing of the block and one of the assembly (both exported as PDF), STEP export, then the late change bore 40 to 42 and axis height 45 to 50. I never opened the user guide. Screenshot numbers are files in `shots/`; PDFs are in `downloads/`.
 

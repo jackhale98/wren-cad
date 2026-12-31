@@ -23,14 +23,18 @@ This file is the single state file: update it at every merge; a new session star
 - **Engineer review** (asked for by the owner, 2026-12-28): a bearing block, shaft, cap and screws, their assembly and both
   drawings, then a late change, through the UI only. 80 findings, 7 of them blockers:
   `docs/ux-research/reports/2026-12-28-engineer-review.md`. The owner asked for all of it to be fixed (2026-12-31), before
-  6.7. In batches, on the session branch:
+  6.7. All 80 are, in batches:
   - Failures, causes and undo (1, 2, 8, 12, 15 to 18, 26, 32, 41, 42): done, ADR-120 and ADR-121.
   - Sketcher (13, 14, 19, 20, 31 to 39, 69, 70, 72, 79) and diameters across a centre line: done, ADR-122. File version 7.
-  - Drawings (3, 4, 5, 7, 10, 11, 21 to 25, 55 to 63, 75, 76, 80): in work.
+  - Drawings (3, 4, 5, 7, 10, 11, 21 to 25, 55 to 63, 75, 76, 80), with dimensions on assemblies and "Do not section":
+    done, ADR-125.
   - Assemblies and narrow screens (6, 9, 10, 27, 28, 30, 51 to 54, 65, 66, 77), and repeating a component on other holes:
-    done, ADR-124. The halves of 30, 54 and 65 that are in drawings come with those.
-  - Features and 3D view (28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78): done, ADR-123. Left of 64: "um" for µm
-    in the drawing inspector, after the drawings are merged.
+    done, ADR-124.
+  - Features and 3D view (28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78): done, ADR-123.
+  - Not in this round, from the review's list of missing features: a plane tangent to a cylinder, standard parts, threads in
+    3D, measuring and interference checks in an assembly, explosion lines on the sheet, texts that follow parameters.
+  - To check: new ISO drawings say "ISO 2768-mK" (`packages/drawing/src/style.ts`). The reviewer thinks part 2 (the K)
+    was withdrawn in 2021 for ISO 22081.
   Dragging in a sketch moved everything (owner's video, 2026-12-30): fixed, ADR-119.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
