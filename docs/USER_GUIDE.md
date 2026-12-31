@@ -303,6 +303,13 @@ With no tool selected, the Pencil does two things, depending on how you press.
 - Geometry that is already selected drags at once, a tap selects, a drawing tool in use takes the Pencil
   as before, and fingers are unchanged.
 
+### Dragging geometry
+
+Drag a point, line or curve to reshape a sketch. What you grab follows the pointer, and beyond that only
+what a constraint forces moves: the corner of a level line takes the other end up and down with it, and the
+rest of the sketch stays where it is. Dragging the rim of a circle changes its radius, dragging its centre
+moves it, and dragging an arc bends it between its ends. Fully constrained geometry does not move.
+
 ### Editing sketches
 
 The **Edit** button on the sketch toolbar opens the editing tools. Each one is a small panel over

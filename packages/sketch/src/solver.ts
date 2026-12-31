@@ -11,7 +11,8 @@
  *    as ground (always present); when a conflict only exists because geometry is fixed, the
  *    explanation says so and removing the fix is offered.
  *  - Dragging: temporary planegcs constraints pull the grabbed geometry toward fixed cursor points
- *    in a dedicated planegcs system that is re-solved in place on every move.
+ *    in a dedicated planegcs system that is re-solved in place on every move. Geometry that
+ *    doesn't have to move for it is held (hold.ts), and freed again when the drag gets stuck.
  *  - Rows planegcs can't express (G2 curvature) are finished by Newton steps on our own rows after
  *    planegcs (`Row.gcs === false`); offsets and the derived poles of splines drawn through points
  *    solve downstream of everything else (`offsetSplit`).
@@ -42,10 +43,12 @@ import { analyzeDof, type DofAnalysis } from './analysis';
 import { constraintLabel, explainConflict, fixLabel, Namer, referencedEntities } from './explain';
 import { Algorithm, GcsSession, type PlanegcsModule } from './gcs';
 import { closestParam, paramCurve } from './geometry';
+import { type Hold, type Pull, planHold, sameHold } from './hold';
 import { infer } from './inference';
 import {
   buildModel,
   entitiesFrom,
+  evalSpline,
   gid,
   isSatisfied,
   measureDimension,
@@ -59,6 +62,8 @@ import { polish } from './polish';
 import { isSketchReference } from './references';
 
 const MAX_CONFLICTS = 8;
+/** Held geometry may move this many times as far as the cursor before others are asked to give way. */
+const MAX_LEAP = 6;
 
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -75,7 +80,14 @@ interface DragSession {
   split: OffsetSplit | null;
   gcs: GcsSession;
   targets: DragTarget[];
-  grab: Vec2;
+  /** The same pull as our own equations, to choose what may move and to see whether it got there. */
+  pulls: Pull[];
+  /** Parameters of the grabbed curve that are never held. */
+  loose: number[];
+  /** What stays put; null: everything may move. */
+  hold: Hold | null;
+  /** Where the cursor was at the last step. */
+  cursor: Vec2;
   x: Float64Array;
   analysis: DofAnalysis;
   redundant: Id[];
@@ -429,6 +441,11 @@ export class SketchSolverCore {
     const x = Float64Array.from(model.x0);
     const extra: SketchPrimitive[] = [];
     const cursors: { id: string; offset: Vec2 }[] = [];
+    const pulls: Pull[] = [];
+    let loose: number[] = [];
+    /** A curve that passes through the cursor: `f` = 0, its parameters giving way in this order. */
+    const curvePull = (f: Pull['f'], order: readonly (readonly number[])[]) =>
+      pulls.push({ params: order.flatMap((is, rank) => is.map((index) => ({ index, rank }))), f });
     const pointTarget = (pointId: Id) => {
       const i = model.pointIdx.get(pointId);
       if (i === undefined || (model.grounded[i] && model.grounded[i + 1])) return;
@@ -443,6 +460,14 @@ export class SketchSolverCore {
         p2_id: id,
         temporary: true,
       });
+      for (const k of [0, 1] as const) {
+        const at = i + k;
+        const off = p[k] - grab[k];
+        pulls.push({
+          params: [{ index: at, rank: 0 }],
+          f: (y, c) => (y[at] as number) - c[k] - off,
+        });
+      }
     };
     const e = model.index.get(entity);
     if (e) {
@@ -471,6 +496,24 @@ export class SketchSolverCore {
             const id = 'd:0';
             cursors.push({ id, offset: [0, 0] });
             extra.push({ id, type: 'point', x: grab[0], y: grab[1], fixed: true });
+            const toCentre = (y: Float64Array, q: Vec2) =>
+              Math.hypot(q[0] - (y[c] as number), q[1] - (y[c + 1] as number));
+            if (e.kind === 'circle') {
+              // Pulling the rim changes the radius; the centre only gives way when it can't.
+              const ri = model.radiusIdx.get(e.id) as number;
+              curvePull((y, q) => toCentre(y, q) - (y[ri] as number), [[ri], [c, c + 1]]);
+            } else {
+              // Pulling an arc bends it between its ends.
+              const s = model.pointIdx.get(e.start) as number;
+              const t = model.pointIdx.get(e.end) as number;
+              curvePull(
+                (y, q) => toCentre(y, q) - toCentre(y, [y[s] as number, y[s + 1] as number]),
+                [
+                  [c, c + 1],
+                  [s, s + 1, t, t + 1],
+                ],
+              );
+            }
             extra.push(
               e.kind === 'circle'
                 ? {
@@ -509,6 +552,25 @@ export class SketchSolverCore {
               e_id: gid(e.id),
               temporary: true,
             });
+            // Pulling the rim changes the size; the centre stays while it can.
+            const at = (y: Float64Array, i: number): Vec2 => [y[i] as number, y[i + 1] as number];
+            const rim = (y: Float64Array, q: Vec2) => {
+              const m = at(y, c);
+              const f = at(y, el.focus);
+              const b = y[el.radmin] as number;
+              const other: Vec2 = [2 * m[0] - f[0], 2 * m[1] - f[1]];
+              const a = Math.hypot(f[0] - m[0], f[1] - m[1], b);
+              return (
+                (Math.hypot(q[0] - f[0], q[1] - f[1]) +
+                  Math.hypot(q[0] - other[0], q[1] - other[1])) /
+                  2 -
+                a
+              );
+            };
+            curvePull(rim, [
+              [el.focus, el.focus + 1, el.radmin],
+              [c, c + 1],
+            ]);
           }
           break;
         }
@@ -529,13 +591,26 @@ export class SketchSolverCore {
             pointparam: u,
             temporary: true,
           });
+          // The whole spline may give way; what it is tied to is held while it can be.
+          loose = (model.entityParams.get(e.id) ?? []).slice();
+          const near = loose.map((index) => ({ index, rank: 0 }));
+          const sp = model.splineIdx.get(e.id);
+          if (sp)
+            for (const k of [0, 1] as const)
+              pulls.push({
+                params: near,
+                f: (y, c) => (evalSpline(y, sp, u, 0)[k] as number) - c[k] - (at[k] - grab[k]),
+              });
           break;
         }
       }
     }
     const split = offsetSplit(model, entity);
     const gcs = new GcsSession(this.mod);
-    gcs.load(split ? split.upstream : model, x, extra);
+    const system = split ? split.upstream : model;
+    gcs.load(system, x, extra);
+    const hold = pulls.length > 0 ? planHold(system, x, pulls, grab, loose) : null;
+    if (hold) gcs.hold(hold.held, x);
     const targets = cursors.map((c) => ({ at: gcs.extraPointIndex(c.id), offset: c.offset }));
     const analysis = analyzeDof(model, x);
     const session = this.nextSession++;
@@ -545,7 +620,10 @@ export class SketchSolverCore {
       split,
       gcs,
       targets,
-      grab,
+      pulls,
+      loose,
+      hold,
+      cursor: grab,
       x,
       analysis,
       redundant: base.redundant,
@@ -557,40 +635,8 @@ export class SketchSolverCore {
     const t0 = now();
     const s = this.sessions.get(session);
     if (!s) throw new Error(`No drag session ${session}`);
-    for (const t of s.targets) {
-      s.gcs.setFixedParam(t.at, to[0] + t.offset[0]);
-      s.gcs.setFixedParam(t.at + 1, to[1] + t.offset[1]);
-    }
-    let status: SketchSolveResult['status'] = 'solved';
-    if (s.targets.length) {
-      s.gcs.solve(Algorithm.DogLeg);
-      let x: Float64Array | null = Float64Array.from(s.x);
-      s.gcs.read(x);
-      if (!finite(x)) x = null;
-      else if (s.split) {
-        const up = s.split.upstream;
-        if (!isSatisfied(up, x) && finishes(up)) x = polish(up, x, up.rows, undefined, 12);
-        x = isSatisfied(up, x) ? solveTargets(s.model, x, s.split) : null;
-      } else if (!isSatisfied(s.model, x)) {
-        // Rows planegcs can't express: a minimum-norm Newton correction of its answer.
-        const y = finishes(s.model) ? polish(s.model, x, s.model.rows, undefined, 12) : null;
-        x = y && isSatisfied(s.model, y) ? y : null;
-      }
-      if (x) {
-        s.x = refined(s.model, x);
-      } else {
-        // Keep the last good state; re-seed planegcs from it so the next move starts clean.
-        status = 'failed';
-        const extra = s.gcs.wrapper.sketch_index
-          .get_primitives()
-          .filter((p) => p.id.startsWith('d:'));
-        s.gcs.load(s.split ? s.split.upstream : s.model, s.x, extra);
-        for (const t of s.targets) {
-          s.gcs.setFixedParam(t.at, to[0] + t.offset[0]);
-          s.gcs.setFixedParam(t.at + 1, to[1] + t.offset[1]);
-        }
-      }
-    }
+    const status = s.targets.length === 0 || this.dragStep(s, to) ? 'solved' : 'failed';
+    s.cursor = to;
     return {
       status,
       entities: entitiesFrom(s.model, s.x),
@@ -601,6 +647,66 @@ export class SketchSolverCore {
       driven: measureDriven(s.model, s.x),
       ms: now() - t0,
     };
+  }
+
+  /**
+   * Moves the session's state so the grab follows the cursor to `to`; false when nothing satisfies
+   * the constraints (the state stays as it was). First with everything held that the plan holds;
+   * if that is stuck (the shape has turned, or a link is stretched out) with a new plan from here;
+   * then with everything free.
+   */
+  private dragStep(s: DragSession, to: Vec2): boolean {
+    const system = s.split ? s.split.upstream : s.model;
+    const travel = Math.hypot(to[0] - s.cursor[0], to[1] - s.cursor[1]);
+    let best: { x: Float64Array; leap: number } | null = null;
+    /** Solves with this hold from the last state; true when the answer can be shown as it is. */
+    const attempt = (hold: Hold | null): boolean => {
+      const x = this.dragSolve(s, to, hold);
+      if (!x) return false;
+      const arrived = hold === null || hold.partial || reached(s.pulls, x, to);
+      if (!arrived) return false;
+      // Near a dead point a held shape would leap to follow a small move of the cursor.
+      const leap = longest(s.x, x);
+      if (!best || leap < best.leap) best = { x, leap };
+      return hold === null || leap <= MAX_LEAP * travel + s.model.lengthScale * 1e-6;
+    };
+    let done = s.hold !== null && attempt(s.hold);
+    if (!done) {
+      const hold = planHold(system, s.x, s.pulls, s.cursor, s.loose);
+      if (hold && !sameHold(hold, s.hold)) done = attempt(hold);
+      s.hold = hold;
+      if (!done) attempt(null);
+    }
+    const found = best as { x: Float64Array } | null;
+    if (found) s.x = found.x;
+    return found !== null;
+  }
+
+  /** The solution for the cursor at `to` with `hold` held (null: nothing), or null. */
+  private dragSolve(s: DragSession, to: Vec2, hold: Hold | null): Float64Array | null {
+    const system = s.split ? s.split.upstream : s.model;
+    const held = hold?.held ?? system.grounded;
+    s.gcs.hold(held, s.x);
+    for (const t of s.targets) {
+      s.gcs.setFixedParam(t.at, to[0] + t.offset[0]);
+      s.gcs.setFixedParam(t.at + 1, to[1] + t.offset[1]);
+    }
+    s.gcs.solve(Algorithm.DogLeg);
+    const x = Float64Array.from(s.x);
+    s.gcs.read(x);
+    if (!finite(x)) return null;
+    // Newton on our own rows must not move what is held either.
+    const mine: SketchModel = { ...system, grounded: held };
+    // Rows planegcs can't express: a minimum-norm Newton correction of its answer.
+    let y: Float64Array | null = x;
+    if (!isSatisfied(system, x))
+      y = finishes(system) ? polish(mine, x, system.rows, undefined, 12) : null;
+    if (!y || !isSatisfied(system, y)) return null;
+    if (!s.split) return refined(mine, y);
+    const z = solveTargets(s.model, y, s.split);
+    if (!z) return null;
+    const free = Uint8Array.from(held, (h, i) => (s.split?.ground[i] === 0 ? 0 : h));
+    return refined({ ...s.model, grounded: free }, z);
   }
 
   endDrag(session: number): SketchSolveResult {
@@ -739,6 +845,19 @@ function finishes(model: SketchModel): boolean {
 function refined(model: SketchModel, x: Float64Array): Float64Array {
   const p = polish(model, x);
   return isSatisfied(model, p) ? p : x;
+}
+
+/** Whether the grabbed geometry is where the cursor wants it. */
+function reached(pulls: readonly Pull[], x: Float64Array, to: Vec2): boolean {
+  return pulls.every((p) => Math.abs(p.f(x, to)) <= 1e-4);
+}
+
+/** The largest change of any parameter. */
+function longest(a: Float64Array, b: Float64Array): number {
+  let most = 0;
+  for (let i = 0; i < a.length; i++)
+    most = Math.max(most, Math.abs((b[i] as number) - (a[i] as number)));
+  return most;
 }
 
 function finite(x: Float64Array): boolean {

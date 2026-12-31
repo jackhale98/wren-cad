@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Dragging in a sketch moves only what it has to** (owner report, ADR-119). An under-constrained sketch no longer swims when you pull one corner: everything a constraint doesn't force to follow stays exactly where it is. Pulling the rim of a circle changes its radius, and pulling an arc bends it between its ends.
 - **Drawings of assemblies** (preview, ADR-118). **New drawing** works in an assembly too.
   - **Views** show the components where they are, with hidden lines exact between parts. An isometric or base view can show an exploded view instead, while the others stay together.
   - **Parts list** puts the table on the title block, one row per item, and it follows the assembly. You choose the columns, and whether sub-assemblies or the parts in them are counted.

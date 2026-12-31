@@ -4231,3 +4231,20 @@ All three work on the cached shapes; no part is loaded into the kernel for them.
 - Dimensions and tolerances on views of an assembly. They need references with a component path in the drawing.
 - Parts that are not cut in a section (shafts, bolts), quantities in a balloon, one balloon for several items.
 - Lines where parts overlap. Parts that go through each other are drawn as they are, without the line between them.
+
+## ADR-119: A sketch drag moves only what it has to (owner report, 2026-12-31, lead)
+
+Dragging one corner of an under-constrained sketch made its other lines swim (owner's video of 2026-12-30). There are
+many solutions for every cursor position, and planegcs takes whichever its step finds.
+
+- **What may move is chosen before solving** (`packages/sketch/src/hold.ts`). The active equations and "the grab follows
+  the cursor" are reduced to row-echelon form with the parameters nearest to the grab as pivots. Every other parameter is
+  held, bit for bit. What is left is a smallest set: fixing one more point would make the drag impossible.
+- **Points give way whole** (x and y), so one that has to move takes the shortest way. A parameter that would have to move
+  more than ten times as far as another is passed over, even when it is nearer.
+- **The rim of a circle changes its radius, an arc bends between its ends**, and the centre or the ends give way only when
+  a constraint asks for it.
+- **A drag that gets stuck chooses again from where it is** (a link stretched out, a right angle turned over), then frees
+  everything as before. A held point that would leap more than six times the cursor's step counts as stuck.
+- Rejected: weights that make far points reluctant. They still move a little, and a value that was 30 becomes 30.01.
+- The held system is smaller, so steps got faster: 0.1 ms median for 200 entities.

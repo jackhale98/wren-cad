@@ -78,6 +78,15 @@ export class GcsSession {
     this.map = map;
   }
 
+  /** Puts every parameter at `x` and holds the ones marked in `held` (all others are free). */
+  hold(held: Uint8Array, x: Float64Array) {
+    const gcs = this.wrapper.gcs;
+    for (let i = 0; i < x.length; i++) {
+      const at = this.map[i] as number;
+      if (at >= 0) gcs.set_p_param(at, x[i] as number, held[i] === 1);
+    }
+  }
+
   /** planegcs p-param index of a model param (or -1). */
   paramIndex(i: number): number {
     return this.map[i] ?? -1;

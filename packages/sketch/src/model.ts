@@ -2045,7 +2045,7 @@ function conicCurvature(x: Float64Array, q: ConicRef, p: number): [number, numbe
 const splineBuf = new Float64Array(6);
 
 /** Spline point and derivatives from the parameter vector (shared buffer: copy what you keep). */
-function evalSpline(x: Float64Array, sp: SplineRef, u: number, order: number): Float64Array {
+export function evalSpline(x: Float64Array, sp: SplineRef, u: number, order: number): Float64Array {
   const poles = sp.poles;
   return sp.basis.evaluate(
     u,

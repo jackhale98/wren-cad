@@ -42,7 +42,7 @@ interface SparseRow {
   vals: number[];
 }
 
-function gradient(
+export function gradient(
   row: Row,
   x: Float64Array,
   grounded: Uint8Array,
