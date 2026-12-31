@@ -31,6 +31,7 @@ export type DrawingToolId =
   | 'gdt'
   | 'finish'
   | 'note'
+  | 'centerLine'
   | 'table'
   | 'import'
   | 'balloon'
@@ -85,6 +86,24 @@ function BalloonIcon({ both }: { both?: boolean }) {
   );
 }
 
+/** A circle with its two chain lines. */
+function CenterLineIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={ic}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="6" />
+      <path d="M12 2v3M12 9.5v5M12 19v3M2 12h3M9.5 12h5M19 12h3" />
+    </svg>
+  );
+}
+
 export const drawingTools: readonly ToolDef[] = [
   {
     id: 'select',
@@ -130,7 +149,6 @@ export const drawingTools: readonly ToolDef[] = [
     shortcut: 'D',
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'angle',
@@ -139,7 +157,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Angle className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'ordinate',
@@ -148,7 +165,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <ListOrdered className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'chamfer',
@@ -166,7 +182,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Flag className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'gdt',
@@ -175,7 +190,6 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Frame className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'finish',
@@ -184,13 +198,20 @@ export const drawingTools: readonly ToolDef[] = [
     icon: <Waves className={ic} />,
     group: 'annotate',
     mode: true,
-    of: 'part',
   },
   {
     id: 'note',
     label: 'Note',
-    hint: 'Pick an edge for the leader',
+    hint: 'Text on the sheet, or on a leader to an edge of a part',
     icon: <StickyNote className={ic} />,
+    group: 'annotate',
+    mode: true,
+  },
+  {
+    id: 'centerLine',
+    label: 'Centre line',
+    hint: 'Pick a circle, holes on a circle, or two edges',
+    icon: <CenterLineIcon />,
     group: 'annotate',
     mode: true,
     of: 'part',

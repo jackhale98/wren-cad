@@ -190,6 +190,10 @@ function assemblyItemSubject(
   if (item === undefined) {
     return { kind: 'assembly', id, label: `${capital(noun)} order in ${assembly}` };
   }
+  if (coll === 'annotations') {
+    const label = annotationLabelIn(docs, id, item, `Annotation ${item}`);
+    return { kind: 'assembly', id, label: `${label} in ${assembly}` };
+  }
   const name = find<{ name?: string }>(docs, ['assemblies', id, coll, item])?.name;
   if (coll === 'instances' || coll === 'mates') {
     const kind = coll === 'instances' ? 'instance' : 'mate';
@@ -317,6 +321,7 @@ const DRAWING_FIELD: Record<string, string> = {
   centerMarks: 'centre marks',
   explodedViewId: 'exploded view',
   partsList: 'parts list',
+  uncut: 'components left whole in sections',
   centerLines: 'centre lines',
   tangentEdges: 'tangent edges',
   lineGroup: 'line group',

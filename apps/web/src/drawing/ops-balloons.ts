@@ -10,6 +10,7 @@ import {
   arrangeBalloons,
   type BalloonContext,
   componentBox,
+  freeTablePlace,
   middleOf,
   type SheetObstacle,
   sheetObstacles,
@@ -282,11 +283,13 @@ export function addPartsList(c: DrawingController): boolean {
     c.toast('This sheet already has the parts list.');
     return true;
   }
-  const { titleBlock } = sheetObstacles({
+  const on = sheetObstacles({
     drawing: b.drawing,
     sheetId: sheet.id,
-    views: new Map(),
+    views: b.build.views,
+    tables: b.tableData,
   });
+  const { titleBlock } = on;
   const table: DrawingPartsList = {
     id: host.ulid(),
     sheetId: sheet.id,
@@ -295,7 +298,20 @@ export function addPartsList(c: DrawingController): boolean {
     anchor: 'bottomRight',
     columns: [...DEFAULT_COLUMNS],
   };
+  const data = b.tableData(table);
+  const place = data
+    ? freeTablePlace({
+        drawing: b.drawing,
+        table,
+        data,
+        sheet: on,
+        circles: around(b, sheet.id).taken,
+      })
+    : table;
+  if (place) Object.assign(table, { position: place.position, anchor: place.anchor });
   const ok = c.apply({ kind: 'addTable', drawingId: b.drawing.id, table }, 'Add parts list');
+  if (ok && !place)
+    c.toast('There is no free corner for the parts list: it covers something. Move it or a view.');
   if (ok) {
     c.select({ kind: 'table', id: table.id });
     c.patch({ panel: 'inspector' });

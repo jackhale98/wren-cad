@@ -6,5 +6,8 @@
 
 export * from './anchors';
 export * from './angle';
+export * from './clear';
 export * from './layout';
 export * from './leader-forms';
+export * from './measure';
+export * from './profile';

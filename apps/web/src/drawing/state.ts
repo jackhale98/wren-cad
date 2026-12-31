@@ -16,17 +16,20 @@ export type DrawingTool =
   | 'gdt'
   | 'finish'
   | 'note'
+  | 'centerLine'
   | 'balloon'
   | 'reattach';
 
 export type DrawingPanel = 'inspector' | 'views' | 'import' | 'attention' | 'sheet' | 'export';
 
 export type Selected =
-  | { kind: 'view'; id: Id }
+  /** `path`: of an assembly, the component whose line or cut face was clicked. */
+  | { kind: 'view'; id: Id; path?: Id[] }
   | { kind: 'placement'; id: Id }
   | { kind: 'note'; id: Id }
   | { kind: 'table'; id: Id }
   | { kind: 'balloon'; id: Id }
+  | { kind: 'mark'; id: Id }
   | { kind: 'cell'; slot: string }
   | null;
 
@@ -52,6 +55,8 @@ export interface EdgePick {
   cut?: true;
   /** M4.1: construction geometry (ADR-095), `name` is its construction ref name. */
   construction?: true;
+  /** In a view of an assembly: the component it is on. */
+  path?: Id[];
   /** How the picked run is drawn: visible, a tangent (smooth) edge or a hidden one (M4.1). */
   role?: 'visible' | 'tangent' | 'hidden';
   /** `point`: a construction point (M4.1). `other`: a curve that is neither a line nor an arc. */
@@ -67,16 +72,37 @@ export interface EdgePick {
   geom?: { a: Vec2; b: Vec2 } | { centre: Vec2; radius: number; full: boolean };
 }
 
+/** Why a dimension between components is not drawn where the view takes them apart. */
+export const APART =
+  'This view takes the two components apart. Put the dimension in a view that is not exploded';
+
+/** A component's path as a key; '' in a drawing of a part. */
+export const pathKey = (path: readonly Id[] | undefined): string => path?.join('/') ?? '';
+
+/** Whether both are on one component: two of the same part have the same names. */
+export const sameOwner = (
+  a: { path?: readonly Id[] } | undefined,
+  b: { path?: readonly Id[] } | undefined,
+): boolean => pathKey(a?.path) === pathKey(b?.path);
+
 export interface ToolHint {
   /** The prompt chip text. */
   text: string;
   /** Picks so far, drawn as accents. */
   picks: EdgePick[];
+  /** What can be made of the pick right away, as buttons; the first is what is suggested. */
+  actions?: HintAction[];
+}
+
+export interface HintAction {
+  id: 'callout' | 'plain' | 'length' | 'overall' | 'mark' | 'boltCircle';
+  label: string;
 }
 
 /** A tool's rubber band while it is dragged, in sheet mm. */
 export type Ghost =
-  | { kind: 'line'; a: Vec2; b: Vec2 }
+  /** `marks`: the centres it goes through. */
+  | { kind: 'line'; a: Vec2; b: Vec2; marks?: Vec2[] }
   | { kind: 'circle'; at: Vec2; r: number }
   | { kind: 'rect'; min: Vec2; max: Vec2 }
   | null;
@@ -105,8 +131,12 @@ export interface DrawingUiState {
   hint: ToolHint | null;
   ghost: Ghost;
   hover: string | null;
+  /** A placement just made that follows the pointer until a click places it. */
+  placing: Id | null;
   importPlan: ImportPlan | null;
   importChecked: ReadonlySet<string>;
+  /** Views the user chose in the import list, by candidate key. */
+  importViews: ReadonlyMap<string, Id>;
   reattach: ReattachState | null;
   /** Placement ids to flash after an import. */
   fresh: readonly Id[];
@@ -134,8 +164,10 @@ export const initialDrawingUi: DrawingUiState = {
   hint: null,
   ghost: null,
   hover: null,
+  placing: null,
   importPlan: null,
   importChecked: new Set(),
+  importViews: new Map(),
   reattach: null,
   fresh: [],
   toast: null,

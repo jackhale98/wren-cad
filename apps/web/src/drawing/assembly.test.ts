@@ -5,6 +5,8 @@
  */
 
 import type {
+  Annotation,
+  AnnotationResolution,
   Balloon,
   BaseView,
   Drawing,
@@ -16,6 +18,7 @@ import type {
   RegenResult,
   Vec2,
   Vec3,
+  WrenDoc,
 } from '@wren-cad/contracts';
 import { projectBounds, standardPreset } from '@wren-cad/drawing';
 import type { SheetPointer } from '@wren-cad/ui/drawing';
@@ -24,11 +27,20 @@ import { installBrowserGlobals } from '../app/testing/bench';
 import { placedBounds } from '../assembly/geometry';
 import { type AssemblyBench, assemblyBench, CUBE, cubeRecord, LID } from '../assembly/testing';
 import { ensureDrawingSupport } from '../doc/drawing-support';
+import { attentionRows } from './adapters';
 import { AssemblySource } from './assembly-source';
 import { DrawingController } from './controller';
 import { buildExport } from './exports';
 import { beginInteraction } from './interact';
 import type { Composition, DrawingKernel } from './kernel';
+import {
+  createDimension,
+  deleteAnnotation,
+  pickEdge,
+  reattachPick,
+  startReattach,
+  updateAnnotation,
+} from './ops-annot';
 import {
   addPartsList,
   arrangeViewBalloons,
@@ -36,7 +48,9 @@ import {
   nudgeBalloon,
   setPartsListLevel,
 } from './ops-balloons';
+import { ownAnnotations } from './ops-forms';
 import { updateTable } from './ops-tables';
+import { setWhole } from './ops-views';
 import type { AssemblyBuilt } from './pipeline';
 import { partsListTable } from './pipeline-assembly';
 
@@ -84,6 +98,26 @@ const kernel: DrawingKernel = {
   dispose() {},
 };
 
+/** The left (`e3`) and right (`e1`) edge of a cube as the front view shows them; no others. */
+function answersOf(doc: WrenDoc, partId: Id): AnnotationResolution[] {
+  const part = doc.parts.find((p) => p.id === partId);
+  const width = Number.parseFloat((part?.features[0] as { dx?: string } | undefined)?.dx ?? '');
+  const at: Record<string, number> = { e1: width, e3: 0 };
+  return (part?.annotations ?? []).map((a): AnnotationResolution => {
+    const name = a.refs[0]?.name ?? '';
+    const x = at[name];
+    const base = { annotationId: a.id };
+    if (name === 'top' || name === 'bottom') {
+      const [z, up] = name === 'top' ? [10, 1] : [0, -1];
+      const plane = { kind: 'plane', origin: [5, 5, z], normal: [0, 0, up], outline: [] } as const;
+      return { ...base, state: 'ok', anchors: [plane as never] };
+    }
+    if (x === undefined)
+      return { ...base, state: 'needsAttention', cause: { featureId: partId, kind: 'changed' } };
+    return { ...base, state: 'ok', anchors: [{ kind: 'line', a: [x, 0, 0], b: [x, 0, 10] }] };
+  });
+}
+
 /** An engine that answers with a cube, and a mass for a part with a material. */
 function engine() {
   let revision = 0;
@@ -101,7 +135,9 @@ function engine() {
       const message = broken.get(partId);
       const bodies = message ? [] : cubeRecord(doc, partId, steel).bodies;
       const features = message ? [{ state: 'error', error: { message } }] : [];
-      return { revision: ++revision, features, bodies, sketches: [] } as unknown as RegenResult;
+      const annotations = answersOf(doc, partId);
+      const result = { revision: ++revision, features, bodies, sketches: [], annotations };
+      return result as unknown as RegenResult;
     }),
     connectors: vi.fn(async (partId: Id) => {
       const bodies = broken.has(partId) ? [] : (cubeRecord(b.wb.doc, partId).connectors ?? []);
@@ -550,7 +586,7 @@ describe('the parts list', () => {
     );
     const shown = sheet().drawing.tables[0];
     expect(shown && sheet().tableData(shown)).toMatchObject({
-      header: ['QTY', 'MATERIAL', 'MASS EACH (kg)', 'MASS (kg)'],
+      header: ['QTY', 'MATERIAL', 'MASS EACH (kg)', 'TOTAL MASS (kg)'],
       rows: [
         ['2', 'S', '2', '4'],
         ['1', '', '', ''],
@@ -598,5 +634,238 @@ describe('the parts list', () => {
     const table = { columns: ['mass', 'configuration'], massUnit: 'g' };
     const text = partsListTable(table as never, [row as never], () => 0.0123456);
     expect(text.rows).toEqual([['37.04', '']]);
+  });
+});
+
+describe('dimensions between components (7)', () => {
+  const front = () => (sheet().drawing.views[0] as BaseView).id;
+  const pick = (name: string, edge: string) => {
+    const p = pickEdge(c, front(), edge, [100, 100], 'edge', [b.id(name)]);
+    if (!p) throw new Error(`no ${edge} of ${name}`);
+    return p;
+  };
+  const measure = async () => {
+    await create();
+    await createDimension(c, [pick('Cube 1', 'e1'), pick('Cube 2', 'e3')]);
+    return edit(() => {});
+  };
+  const own = (): Annotation => here().annotations?.[0] as Annotation;
+  const said = () => sheet().resolutionsIn(front())?.get(own().id);
+
+  it('two of one part are told apart by the component, in one undo step', async () => {
+    const before = b.wb.doc;
+    await measure();
+    expect(own()).toMatchObject({
+      kind: 'linear',
+      refs: [
+        { name: 'e1', path: [b.id('Cube 1')] },
+        { name: 'e3', path: [b.id('Cube 2')] },
+      ],
+    });
+    expect(said()).toMatchObject({ state: 'ok', value: 20 });
+    expect(sheet().build.placed[0]?.textBox.length).toBeGreaterThan(0);
+    expect(problems()).toEqual([]);
+    b.wb.undo();
+    expect(b.wb.doc.assemblies).toEqual(before.assemblies);
+  });
+
+  it('follows a component that moves, turns, or whose part changes', async () => {
+    await measure();
+    const n = built.length;
+    await edit(() => place('Cube 2', [45, 0, 0]));
+    expect(said()?.value).toBe(35);
+    expect(built).toHaveLength(n);
+    const old = b.wb.doc.parts[0]?.features[0];
+    const feature = { ...old, dx: '12 mm' } as never;
+    await edit(() =>
+      b.wb.apply({ kind: 'updateFeature', partId: CUBE, featureId: old?.id as Id, feature }),
+    );
+    expect(said()?.value).toBe(33);
+    await edit(() => place('Cube 2', [45, 0, 0], [-1, 0, 0]));
+    expect(said()?.value).toBe(33);
+    await edit(() => place('Cube 2', [45, 0, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]));
+    expect(said()?.state).toBe('ok');
+  });
+
+  it('measures between faces that mates hold parallel, at an odd angle', async () => {
+    const assemblyId = here().id;
+    const face = (name: string, f: string) => ({
+      ref: { kind: 'face', name: f, path: [b.id(name)] },
+    });
+    const turn = 0.6512;
+    const z: Vec3 = [0, Math.sin(turn), Math.cos(turn)];
+    const lean = 1.234;
+    const poses = {
+      [b.id('Cube 1')]: { origin: [3, 4, 5], z, x: [1, 0, 0] },
+      [b.id('Cube 2')]: {
+        origin: [40, 7, 60],
+        z: [Math.sin(lean), 0, Math.cos(lean)],
+        x: [Math.cos(lean), 0, -Math.sin(lean)],
+      },
+    };
+    const [one] = here().instances;
+    b.wb.apply({ kind: 'placeInstances', assemblyId, poses } as never);
+    b.wb.apply({
+      kind: 'updateInstances',
+      assemblyId,
+      instances: [{ ...one, fixed: true, placement: poses[b.id('Cube 1')] }],
+    } as never);
+    const planar = (id: string, f: string, g: string, by: string) => ({
+      kind: 'addMate',
+      assemblyId,
+      mate: {
+        id,
+        name: id,
+        type: 'planar',
+        a: face('Cube 2', f),
+        b: face('Cube 1', g),
+        offset: { distance: by },
+      },
+    });
+    expect(b.wb.apply(planar('M1', 'bottom', 'top', '12.5 mm') as never)).toBe(true);
+    expect(b.wb.apply(planar('M2', 'left', 'right', '3 mm') as never)).toBe(true);
+    await create();
+    expect(problems()).toEqual([]);
+    const annotation = {
+      id: 'GAP',
+      kind: 'linear',
+      origin: { kind: 'model' },
+      refs: [face('Cube 1', 'top').ref, face('Cube 2', 'bottom').ref],
+    };
+    const placement = {
+      id: 'GP',
+      annotationId: 'GAP',
+      viewId: front(),
+      layout: { kind: 'offset', distance: 10 },
+    };
+    const place = { drawingId: c.drawing()?.id, placement };
+    await edit(() =>
+      c.apply({ kind: 'addAnnotation', assemblyId, annotation, place } as never, 'x'),
+    );
+    expect(said()?.error).toBeUndefined();
+    expect(said()?.value).toBeCloseTo(12.5, 4);
+  });
+
+  it('a component that is deleted leaves it needing attention, one that is suppressed does not', async () => {
+    await measure();
+    const cube = here().instances.find((i) => i.name === 'Cube 2');
+    const instances = [{ ...cube, suppressed: true }];
+    const assemblyId = here().id;
+    await edit(() => b.wb.apply({ kind: 'updateInstances', assemblyId, instances } as never));
+    expect(said()).toMatchObject({ state: 'suppressed' });
+    await edit(() => b.wb.undo());
+    expect(said()?.value).toBe(20);
+    const instanceIds = [cube?.id as Id];
+    await edit(() => b.wb.apply({ kind: 'removeInstances', assemblyId, instanceIds }));
+    expect(said()).toMatchObject({ state: 'needsAttention' });
+    expect(said()?.value).toBeUndefined();
+    expect(attentionRows(sheet())[0]).toMatchObject({
+      message: expect.stringContaining('The component it was on is no longer there'),
+      reattachable: true,
+    });
+    // Put on another component by hand, it measures again.
+    startReattach(c, own().id);
+    await reattachPick(c, pick('Cube 1', 'e3'));
+    await reattachPick(c, pick('Cube 1', 'e1'));
+    await edit(() => {});
+    expect(own().refs.map((r) => r.path)).toEqual([[b.id('Cube 1')], [b.id('Cube 1')]]);
+    expect(said()).toMatchObject({ state: 'ok', value: 10 });
+  });
+
+  it('a reference the part no longer has is never put on another edge', async () => {
+    await measure();
+    const a = own();
+    const refs = [a.refs[0], { ...a.refs[1], name: 'gone' }];
+    await edit(() =>
+      c.apply(
+        {
+          kind: 'updateAnnotation',
+          ...sheet().owner,
+          annotationId: a.id,
+          annotation: { ...a, refs },
+        } as never,
+        'x',
+      ),
+    );
+    expect(said()).toMatchObject({ state: 'needsAttention', unresolved: [{ path: '/refs/1' }] });
+    expect(attentionRows(sheet())[0]?.message).toContain('Cube 2');
+  });
+
+  it('a view that takes the components apart does not show it, and refuses a new one', async () => {
+    await measure();
+    const id = explode('Cube 2', '25 mm');
+    await edit(() => setView({ explodedViewId: id }));
+    expect(said()).toMatchObject({ state: 'needsAttention' });
+    expect(problems().join()).toContain('takes the two components apart');
+    expect(await createDimension(c, [pick('Cube 1', 'e1'), pick('Cube 2', 'e3')])).toBe(false);
+    expect(toast()).toContain('not exploded');
+    // On one component it is what it is, where the view has the component.
+    expect(await createDimension(c, [pick('Cube 2', 'e3'), pick('Cube 2', 'e1')])).toBe(true);
+    await edit(() => {});
+    const second = here().annotations?.find((x) => x.id !== own().id) ?? own();
+    const both = [...(sheet().resolutionsIn(front())?.values() ?? [])];
+    expect(both.find((r) => r.state === 'ok')).toMatchObject({
+      value: 10,
+      anchors: [{ a: [30, 0, 25] }, { a: [40, 0, 25] }],
+    });
+    expect(second).toBeDefined();
+  });
+
+  it('is edited from the document, also while the sheet is still being built', async () => {
+    await measure();
+    const id = own().id;
+    updateAnnotation(c, { ...own(), tolerance: { kind: 'basic' } } as Annotation, 'x');
+    expect(sheet().kind === 'assembly' && sheet().assembly.annotations?.[0]).not.toHaveProperty(
+      'tolerance',
+    );
+    expect(ownAnnotations(c).find((x) => x.id === id)).toMatchObject({
+      tolerance: { kind: 'basic' },
+    });
+  });
+
+  it('deleting it takes it off the drawing', async () => {
+    await measure();
+    await edit(() => deleteAnnotation(c, own().id));
+    expect(here()).not.toHaveProperty('annotations');
+    expect(sheet().drawing.placements).toEqual([]);
+  });
+});
+
+describe('components that are not sectioned (59)', () => {
+  it('are handed to the kernel with a section, and drop out when they are gone', async () => {
+    const asked: unknown[] = [];
+    const project = vi.spyOn(kernel, 'project');
+    const d = await create();
+    const parent = d.views[0] as BaseView;
+    const cut = [
+      { kind: 'free', at: [5, -5] },
+      { kind: 'free', at: [5, 25] },
+    ];
+    const view = {
+      id: 'SEC',
+      sheetId: parent.sheetId,
+      kind: 'section',
+      parentId: parent.id,
+      cut,
+      look: 'right',
+      depth: 'full',
+      letter: 'A',
+      layout: { kind: 'free', position: [250, 150] },
+    };
+    await edit(() => c.apply({ kind: 'addView', drawingId: d.id, view } as never, 'section'));
+    expect(sheet().build.views.get('SEC')?.ok).toBe(true);
+    project.mockClear();
+    await edit(() => setWhole(c, [b.id('Cube 1')], true));
+    for (const [, r] of project.mock.calls) if (r.section) asked.push(r.section.uncut);
+    expect(asked[0]).toEqual([[b.id('Cube 1')]]);
+    expect(b.wb.store.history().past.at(-1)?.label).toBe('Do not section a component');
+    project.mockClear();
+    const instanceIds = [b.id('Cube 1')];
+    await edit(() => b.wb.apply({ kind: 'removeInstances', assemblyId: here().id, instanceIds }));
+    expect(project.mock.calls.some(([, r]) => r.section?.uncut)).toBe(false);
+    await edit(() => setWhole(c, [b.id('Lid 1')], true));
+    expect(c.drawing()?.uncut).toEqual([[b.id('Lid 1')]]);
+    await edit(() => setWhole(c, [b.id('Lid 1')], false));
+    expect(c.drawing()).not.toHaveProperty('uncut');
   });
 });

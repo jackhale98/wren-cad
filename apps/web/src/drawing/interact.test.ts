@@ -3,7 +3,8 @@ import { solveViews, type ViewSolution, viewToSheet } from '@wren-cad/drawing';
 import { describe, expect, it } from 'vitest';
 import type { DrawingController } from './controller';
 import { dragLayout, handlesOf } from './interact';
-import { nextDatumLabel, pickEdge, planAngle, planDimension } from './ops-annot';
+import { nextLetter } from './model';
+import { pickEdge, planAngle, planDimension } from './ops-annot';
 import type { Built } from './pipeline';
 import type { EdgePick } from './state';
 
@@ -201,10 +202,10 @@ describe('which dimension the picks mean', () => {
 
 describe('datum letters', () => {
   it('take the next free one and never I, O or Q', () => {
-    expect(nextDatumLabel([])).toBe('A');
-    expect(nextDatumLabel(['A', 'B'])).toBe('C');
-    expect(nextDatumLabel(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])).toBe('J');
-    expect(nextDatumLabel(['A', 'C'])).toBe('B');
+    expect(nextLetter([])).toBe('A');
+    expect(nextLetter(['A', 'B'])).toBe('C');
+    expect(nextLetter(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'])).toBe('J');
+    expect(nextLetter(['A', 'C'])).toBe('B');
   });
 });
 

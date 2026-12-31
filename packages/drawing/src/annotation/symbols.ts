@@ -240,26 +240,30 @@ function surface(kind: 'basic' | 'removal' | 'noRemoval'): SymbolGlyph {
   return { advance: legX(long) + legX(short), prims };
 }
 
-/** Projection-method symbol (ISO 5456-2): truncated cone, end view and side view. */
+/**
+ * Projection-method symbol (ISO 5456-2): a truncated cone from the side, and its end view.
+ *
+ * The end view shows both circles, so it is seen from the cone's small end: from the large end the
+ * small circle would be hidden. The cone has its small end at the left, so the end view is the view
+ * from the left. First angle puts a view from the left at the right of the side view, third angle at
+ * the left. The cone is therefore the same in both, and only the side the circles are on changes.
+ */
 function projection(method: 'first' | 'third'): SymbolGlyph {
   const R = 1;
   const r = 0.5;
   const len = 2;
   const gap = 0.6;
-  const circlesAt = method === 'first' ? R : len + gap + R;
-  const trapX0 = method === 'first' ? 2 * R + gap : 0;
-  // The same cone (large end left) in both: first angle puts the end view (seen from the right,
-  // small end) left of the side view, so the large end faces the circles; third angle puts it
-  // right, so the small end does.
-  const trap: Vec2[] = [
-    [trapX0, 0],
-    [trapX0 + len, R - r],
-    [trapX0 + len, R + r],
-    [trapX0, 2 * R],
+  const circlesAt = method === 'first' ? len + gap + R : R;
+  const coneX = method === 'first' ? 0 : 2 * R + gap;
+  const cone: Vec2[] = [
+    [coneX, R - r],
+    [coneX + len, 0],
+    [coneX + len, 2 * R],
+    [coneX, R + r],
   ];
   return {
     advance: 2 * R + gap + len,
-    prims: [circle([circlesAt, R], R), circle([circlesAt, R], r), poly(trap, true)],
+    prims: [circle([circlesAt, R], R), circle([circlesAt, R], r), poly(cone, true)],
   };
 }
 

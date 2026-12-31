@@ -200,7 +200,7 @@ export function planViewMove(d: Drawing, viewId: Id): ViewMovePlan {
     const parent = d.views.find((v) => v.id === view.parentId);
     return {
       ok: false,
-      message: `${viewName(view)} is aligned with ${parent ? viewName(parent) : 'its parent'}, so it stays on its sheet. Move ${parent ? viewName(parent) : 'the parent'} instead (its aligned views go with it), or make this view free first.`,
+      message: `${viewName(view)} is aligned with ${parent ? viewName(parent) : 'its parent'}, so it stays on its sheet. Move ${parent ? viewName(parent) : 'the parent'} instead (its aligned views go with it), or break its alignment first.`,
     };
   }
   const along = alignedDescendants(d.views, viewId);

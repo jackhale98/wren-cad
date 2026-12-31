@@ -477,15 +477,15 @@ function ViewInsp() {
             showLabel: true,
             section: {
               letter: 'A',
-              look: 'right',
+              looking: 'to the right',
               depth: 'full',
-              aligned: false,
               onLetter: () => {},
               onFlip: () => {},
               onDepth: () => {},
             },
             position: { x: 330, y: 200 },
             onPosition: () => {},
+            alignment: { aligned: false, parent: 'Front view', onChange: () => {} },
           }
         : s === 'detail' || s === 'detail-center'
           ? {
@@ -1043,8 +1043,7 @@ function Shell() {
         {...(tier === 'phone'
           ? {}
           : {
-              onUndo: () => {},
-              onRedo: () => {},
+              history: { canUndo: true, canRedo: false, undo: () => {}, redo: () => {} },
               sheetEdit: {
                 onAdd: () => {},
                 onRename: () => {},

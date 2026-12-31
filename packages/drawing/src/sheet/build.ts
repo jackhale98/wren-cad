@@ -37,6 +37,7 @@ import {
   type PlacedBalloon,
   placeBalloon,
 } from '../balloon/place';
+import { clearestPlace, inkOfSheet, leaderPlaces, radialPlaces } from '../placement/clear';
 import {
   type FeatureCalloutData,
   layoutPlacement,
@@ -46,7 +47,13 @@ import {
 } from '../placement/layout';
 import type { TitleBlockData } from '../template/title-block';
 import type { TemplateLayout } from '../template/types';
-import { type ExprEvaluator, type RefResolver, solveViews, type ViewSolution } from '../view/solve';
+import {
+  type ExprEvaluator,
+  type RefResolver,
+  solveViews,
+  type ViewSolution,
+  viewOutline,
+} from '../view/solve';
 import {
   type ComposedSheet,
   composeSheet,
@@ -54,7 +61,12 @@ import {
   type TableData,
   tableItems,
 } from './compose';
-import { constructionItems, constructionShapes, usedConstruction } from './construction';
+import {
+  type ConstructionCandidate,
+  constructionItems,
+  constructionShapes,
+  usedConstruction,
+} from './construction';
 import { primitiveBox } from './obstacles';
 
 /** What the views of one configuration are drawn from (audit 2.8). */
@@ -65,11 +77,16 @@ export interface ConfigurationModel {
   annotationIssues: (annotation: Annotation, standard: GpsStandard) => AnnotationIssue[];
   features?: FeatureCalloutData;
   isConstruction?: (name: string) => boolean;
+  /** Construction that is drawn with an annotation it does not itself refer to. */
+  alsoDrawn?: (
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ) => readonly ConstructionCandidate[];
 }
 
 export interface DrawingBuildInput {
   drawing: Drawing;
-  /** Subject part's annotations (none for an assembly); undefined = the subject is missing. */
+  /** Annotations of the part or the assembly; undefined = the subject is missing. */
   annotations: readonly Annotation[] | undefined;
   configurationIds: ReadonlySet<Id>;
   /** Part bounds (`ShapeForDrawing.bounds`). */
@@ -82,7 +99,11 @@ export interface DrawingBuildInput {
   evaluateAnnotation: (expr: Expr, kind: 'length' | 'angle') => number | undefined;
   resolveRef?: RefResolver;
   projections: ReadonlyMap<Id, ViewProjection>;
-  resolutions: (configurationId: Id | null) => ReadonlyMap<Id, AnnotationResolution> | undefined;
+  /** `view`: the one they are for; an exploded view has the components elsewhere. */
+  resolutions: (
+    configurationId: Id | null,
+    view: DrawingView,
+  ) => ReadonlyMap<Id, AnnotationResolution> | undefined;
   /**
    * The model of a configuration a view shows, when it is not the drawing's own: its values,
    * callout numbers and box. Absent (or undefined): what this input says for the drawing.
@@ -96,6 +117,8 @@ export interface DrawingBuildInput {
   features?: FeatureCalloutData;
   tables?: (table: DrawingTable) => TableData | undefined;
   centerMarkAnchors?: SheetInput['centerMarkAnchors'];
+  /** The cylinders and threads of what a view shows; without them neither is drawn. */
+  rounds?: SheetInput['rounds'];
   /**
    * Which ref names are construction geometry drawn when a placement uses them (ADR-095). Default
    * `defaultIsConstruction`: every construction name except a non-origin sketch point (the app
@@ -122,6 +145,23 @@ export interface DrawingBuild {
     placement: AnnotationPlacement,
     moved?: ReadonlyMap<Id, PlacedAnnotation>,
   ): PlacedAnnotation | undefined;
+  /**
+   * An annotation that is not in the drawing yet, laid out as it would be: what a tool shows while
+   * it is being placed. `resolution`: what is known of it (anchors and value).
+   */
+  layoutNew(
+    placement: AnnotationPlacement,
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ): PlacedAnnotation | undefined;
+  /**
+   * Where a radial dimension or a callout is clearest of what is on its sheet, near where it was
+   * asked for. Its own layout when it cannot be moved or when no place is any better.
+   */
+  clearLayout(
+    placement: AnnotationPlacement,
+    fresh?: { annotation: Annotation; resolution: AnnotationResolution },
+  ): AnnotationPlacement['layout'];
   /** As `relayout`, for a balloon. */
   relayoutBalloon(balloon: Balloon): PlacedBalloon | undefined;
   /** What the balloons of a view are placed from; `undefined` when the view is not drawn. */
@@ -154,9 +194,10 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
   for (const v of drawing.views) {
     const sol = views.get(v.id);
     if (!sol?.ok || !input.annotations) continue;
-    const res = input.resolutions(viewConfiguration(drawing, v)) ?? new Map();
+    const res = input.resolutions(viewConfiguration(drawing, v), v) ?? new Map();
     const model = modelOf(v);
     const annotations = byId(model.annotations);
+    const projection = input.projections.get(v.id);
     const ctx: Omit<PlacementContext, 'placed'> = {
       view: sol,
       style: drawing.style,
@@ -166,11 +207,12 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       resolutions: res,
       ...(input.fitDeviations ? { fitDeviations: input.fitDeviations } : {}),
       ...(model.features ? { features: model.features } : {}),
+      ...(projection ? { projection } : {}),
     };
     contexts.set(v.id, ctx);
     const own = drawing.placements.filter((p) => p.viewId === v.id);
     placed.push(...layoutView(own, ctx));
-    const used = usedConstruction(own, annotations, res, model.isConstruction);
+    const used = usedConstruction(own, annotations, res, model.isConstruction, model.alsoDrawn);
     if (used.length > 0)
       construction.set(v.id, constructionItems(sol, constructionShapes(sol, used)));
   }
@@ -226,6 +268,7 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       ...(input.projectFields ? { projectFields: input.projectFields } : {}),
       ...(input.tables ? { tables: input.tables } : {}),
       ...(input.centerMarkAnchors ? { centerMarkAnchors: input.centerMarkAnchors } : {}),
+      ...(input.rounds ? { rounds: input.rounds } : {}),
       construction,
       balloons,
       ...(assembly ? { hatchOf: variantOf } : {}),
@@ -278,9 +321,50 @@ export function buildDrawing(input: DrawingBuildInput): DrawingBuild {
       placed: moved && moved.size > 0 ? new Map([...base, ...moved]) : base,
     });
   };
+  const layoutNew = (
+    placement: AnnotationPlacement,
+    annotation: Annotation,
+    resolution: AnnotationResolution,
+  ): PlacedAnnotation | undefined => {
+    const ctx = contexts.get(placement.viewId);
+    if (!ctx) return undefined;
+    return layoutPlacement(placement, annotation, {
+      ...ctx,
+      annotations: new Map([...ctx.annotations, [annotation.id, annotation]]),
+      resolutions: new Map([...ctx.resolutions, [annotation.id, resolution]]),
+      placed: placedMap(),
+    });
+  };
+  const clearLayout: DrawingBuild['clearLayout'] = (placement, fresh) => {
+    const l = placement.layout;
+    const sheetId = drawing.views.find((v) => v.id === placement.viewId)?.sheetId;
+    const sheet = sheets.find((s) => s.sheetId === sheetId);
+    const h = drawing.style.text.dimension;
+    const places =
+      l.kind === 'radial'
+        ? radialPlaces(l, h)
+        : l.kind === 'leader' && l.attach.kind === 'ref'
+          ? [l, ...leaderPlaces(l, h)]
+          : [];
+    if (!sheet || places.length === 0) return l;
+    const ink = inkOfSheet(
+      sheet.list.items,
+      sheet.template,
+      drawing.views.flatMap((v) => {
+        const s = v.sheetId === sheetId ? views.get(v.id) : undefined;
+        return s?.ok ? [viewOutline(s)] : [];
+      }),
+      (item) => item.source?.kind === 'placement' && item.source.placementId === placement.id,
+    );
+    const lay = (p: AnnotationPlacement) =>
+      fresh ? layoutNew(p, fresh.annotation, fresh.resolution) : relayout(p);
+    return clearestPlace(placement, places, lay, ink)?.layout ?? l;
+  };
   return {
     views,
     placed,
+    layoutNew,
+    clearLayout,
     balloons,
     sheets,
     attention,

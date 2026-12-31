@@ -8,9 +8,9 @@ import type {
   ViewProjectionRequest,
 } from '@wren-cad/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { attentionRows, valueText } from './adapters';
+import { attentionRows, valueText, withLastValues } from './adapters';
 import { createDrawingKernel, drawingKernelOver } from './kernel';
-import type { Built } from './pipeline';
+import { type Built, partAccess } from './pipeline';
 
 const dim = (kind: Annotation['kind'], extra: object = {}) =>
   ({ id: 'A', kind, origin: { kind: 'model' }, refs: [], ...extra }) as Annotation;
@@ -41,9 +41,24 @@ describe('the value a resolution shows (trap T1)', () => {
 
 describe('needs attention rows', () => {
   it('merge the entries of one annotation into one row, the worst severity first, and flag reattach', () => {
+    const part = {
+      id: 'P',
+      name: 'Pillow block',
+      annotations: [dim('linear')],
+      configurations: [],
+      features: [{ id: 'F', name: 'Fillet 1' }],
+    };
+    const main = {
+      doc: { parts: [part] },
+      result: { features: [{ featureId: 'F', state: 'error' }] },
+      resolutions: new Map([['A', res({ state: 'needsAttention' })]]),
+    };
     const b = {
       kind: 'part',
-      part: { annotations: [dim('linear')], configurations: [], features: [] },
+      part,
+      main,
+      ...partAccess({ views: [] } as never, part as never, main as never, new Map()),
+      lastValues: new Map([['A', '120 mm']]),
       drawing: { sheets: [{ id: 'S', name: 'Sheet 1' }], views: [] },
       build: {
         attention: [
@@ -79,11 +94,35 @@ describe('needs attention rows', () => {
       severity: 'attention',
       zone: 'B2',
       reattachable: true,
-      title: 'linear dimension',
+      title: 'linear dimension, was 120 mm',
     });
-    expect(rows[0]?.message).toContain('its geometry could not be found');
-    expect(rows[0]?.message).toContain('a reference no longer resolves');
+    // The dimension's name is the title's, once; and why it is lost, from the part's features.
+    expect(rows[0]?.message).toBe(
+      'Its geometry could not be found. A reference no longer resolves. Fillet 1 in Pillow block failed',
+    );
     expect(rows[1]).not.toHaveProperty('reattachable');
+  });
+});
+
+describe('what a dimension last said', () => {
+  const built = (value?: number, id = 'D') =>
+    ({
+      kind: 'part',
+      drawing: { id },
+      part: { annotations: [dim('diameter')] },
+      resolutionsIn: () =>
+        new Map([['A', value === undefined ? res({ state: 'needsAttention' }) : res({ value })]]),
+      modelAt: () => undefined,
+    }) as unknown as Built;
+  const said = (b: Built) => (b.kind === 'part' ? b.lastValues?.get('A') : undefined);
+
+  it('is kept while the dimension has no value, in the same drawing only', () => {
+    const first = withLastValues(built(40), null);
+    expect(said(first)).toBe('Ø40 mm');
+    const lost = withLastValues(built(), first);
+    expect(said(lost)).toBe('Ø40 mm');
+    expect(said(withLastValues(built(42), lost))).toBe('Ø42 mm');
+    expect(said(withLastValues(built(undefined, 'other'), first))).toBeUndefined();
   });
 });
 

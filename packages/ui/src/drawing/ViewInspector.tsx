@@ -89,6 +89,16 @@ export interface ViewInspectorProps {
     /** Absent: it follows the view it is made from. */
     onChange?(value: Id | null | undefined): void;
   };
+  /** A section of an assembly: the components it does not cut, in every section of the drawing. */
+  whole?: {
+    /** The component that was clicked on the view. */
+    picked?: { name: string; whole: boolean; onChange(whole: boolean): void };
+    list: readonly { key: string; name: string }[];
+    /** Components of the assembly that are cut. */
+    options: readonly { key: string; name: string }[];
+    onAdd(key: string): void;
+    onRemove(key: string): void;
+  };
   /** A view of an assembly with balloons: lay them out again around it. */
   balloons?: { count: number; onArrange(): void };
   /**
@@ -109,19 +119,22 @@ export interface ViewInspectorProps {
   /** Aligned views: the centre distance from the parent (sheet mm). */
   distance?: number;
   onDistance?(mm: number): void;
+  /** Views that can stand in line with the view they come from. */
+  alignment?: { aligned: boolean; parent: string; onChange(aligned: boolean): void };
   /** A section's reading side and depth. */
   section?: {
     letter: string;
-    look: 'left' | 'right';
+    /** Where the arrows on the parent point: "to the right". */
+    looking?: string;
     depth: 'full' | 'slice';
     onLetter(l: string): void;
     onFlip(): void;
     onDepth(d: 'full' | 'slice'): void;
-    aligned: boolean;
     /** The cut line's vertices (parent view plane, mm): editable inline, the alternative to dragging. */
     cut?: {
       kind: 'full' | 'half' | 'offset' | 'stepped';
-      points: { x: number; y: number; editable: boolean }[];
+      /** `at`: null when what the vertex follows is gone. */
+      points: { at: readonly [number, number] | null; follows: boolean }[];
       /** One coordinate of one vertex (the other is read where the edit lands, never from here). */
       onMove(index: number, axis: 'x' | 'y', value: number): void;
       onAdd(): void;
@@ -261,12 +274,15 @@ export function ViewInspector(p: ViewInspectorProps) {
           <Button variant="secondary" size={sz} onClick={p.section.onFlip}>
             Flip viewing side
           </Button>
-          <p className="text-2xs text-fg-subtle">
-            Looking to the {p.section.look} of the cut line.{' '}
-            {p.section.aligned ? 'Aligned with its parent.' : 'Placed freely.'}
-          </p>
+          {p.section.looking ? (
+            <p className="text-2xs text-fg-subtle" data-testid="section-looking">
+              Looking {p.section.looking}, as the arrows show.
+            </p>
+          ) : null}
         </Section>
       ) : null}
+
+      {p.whole ? <WholeSection whole={p.whole} touch={touch} /> : null}
 
       {p.section?.cut ? (
         <CutLineSection cut={p.section.cut} evaluate={p.evaluate} size={sz} />
@@ -507,6 +523,24 @@ export function ViewInspector(p: ViewInspectorProps) {
         </Section>
       ) : null}
 
+      {p.alignment ? (
+        <Section title={p.alignment.aligned ? 'In line with its parent' : 'Placed freely'}>
+          <p className="text-2xs text-fg-subtle">
+            {p.alignment.aligned
+              ? `It moves with ${p.alignment.parent}.`
+              : `It does not move with ${p.alignment.parent}.`}
+          </p>
+          <Button
+            variant="secondary"
+            size={sz}
+            onClick={() => p.alignment?.onChange(!p.alignment.aligned)}
+            data-testid="view-align"
+          >
+            {p.alignment.aligned ? 'Break alignment' : `Align with ${p.alignment.parent}`}
+          </Button>
+        </Section>
+      ) : null}
+
       <Section title="View">
         <Button
           variant="secondary"
@@ -530,6 +564,68 @@ export function ViewInspector(p: ViewInspectorProps) {
 }
 
 /** The exploded view a view shows, or how it gets it. */
+function WholeSection({
+  whole: { picked, list, options, onAdd, onRemove },
+  touch,
+}: {
+  whole: NonNullable<ViewInspectorProps['whole']>;
+  touch: boolean;
+}) {
+  return (
+    <Section title="Not sectioned">
+      {picked ? (
+        <Switch
+          checked={picked.whole}
+          onChange={picked.onChange}
+          label={`Do not section ${picked.name}`}
+        />
+      ) : null}
+      {list.length > 0 ? (
+        <ul className="flex flex-col gap-1" data-testid="view-whole">
+          {list.map((x) => (
+            <li key={x.key} className="flex items-center justify-between gap-2 text-ui">
+              <span className="min-w-0 truncate" title={x.name}>
+                {x.name}
+              </span>
+              <Button
+                variant="ghost"
+                size={touch ? 'touch' : 'md'}
+                aria-label={`Section ${x.name} again`}
+                onClick={() => onRemove(x.key)}
+              >
+                Section
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-xs text-fg-muted">
+          Shafts, pins, screws and nuts are usually left whole. Click one on the view, or choose it
+          here.
+        </p>
+      )}
+      {options.length > 0 ? (
+        <select
+          aria-label="Component not to section"
+          value=""
+          onChange={(e) => onAdd(e.target.value)}
+          className={cn(
+            'rounded-control bg-surface-2 px-2 text-ui outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-accent)]',
+            touch ? 'h-11 text-sm' : 'h-8',
+          )}
+        >
+          <option value="">Leave a component whole…</option>
+          {options.map((o) => (
+            <option key={o.key} value={o.key}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </Section>
+  );
+}
+
 function ExplodedSection({
   exploded: { value, options, inherited, missing, onChange },
   touch,
@@ -627,26 +723,25 @@ function CutLineSection({
           // biome-ignore lint/suspicious/noArrayIndexKey: see above
           <li key={i} className="flex flex-col gap-1.5" data-testid="cut-vertex">
             <span className="text-xs font-medium text-fg-muted">Vertex {i + 1}</span>
-            {pt.editable ? (
-              <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              {(['x', 'y'] as const).map((axis, k) => (
                 <SheetValueField
-                  label={`Cut vertex ${i + 1} X (mm)`}
-                  value={pt.x}
+                  key={axis}
+                  label={`Cut vertex ${i + 1} ${axis.toUpperCase()} (mm)`}
+                  value={pt.at?.[k] ?? 0}
                   evaluate={evaluate}
-                  onCommit={(x) => cut.onMove(i, 'x', x)}
+                  onCommit={(v) => cut.onMove(i, axis, v)}
                   size={size}
                 />
-                <SheetValueField
-                  label={`Cut vertex ${i + 1} Y (mm)`}
-                  value={pt.y}
-                  evaluate={evaluate}
-                  onCommit={(y) => cut.onMove(i, 'y', y)}
-                  size={size}
-                />
-              </div>
-            ) : (
-              <p className="text-2xs text-fg-subtle">Follows a model edge.</p>
-            )}
+              ))}
+            </div>
+            {pt.follows ? (
+              <p className={cn('text-2xs', pt.at ? 'text-fg-subtle' : 'text-danger-text')}>
+                {pt.at
+                  ? 'Follows the centre of a hole or an arc.'
+                  : 'The hole or arc it followed is gone. Type where it goes.'}
+              </p>
+            ) : null}
             {cut.points.length > 2 ? (
               <Button
                 variant="ghost"

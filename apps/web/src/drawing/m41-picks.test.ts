@@ -9,6 +9,7 @@ import type {
   AnchorQuery,
   Annotation,
   AnnotationAnchor,
+  AnnotationPlacement,
   Command,
   Drawing,
   ProjectedCurve,
@@ -36,7 +37,7 @@ import {
   setAngleSector,
   setDiameterForm,
 } from './ops-forms';
-import type { Built, PartBuilt } from './pipeline';
+import { type Built, type PartBuilt, partAccess } from './pipeline';
 import { type DrawingUiState, type EdgePick, initialDrawingUi } from './state';
 
 interface Fake {
@@ -99,22 +100,25 @@ function fake(
   const proj = { viewId: 'V', quality: 'exact', curves } as unknown as ViewProjection;
   const list = { width: 420, height: 297, items: viewItems(view, proj, drawing) };
   const annotations = opts.annotations ?? [];
+  const main = {
+    resolutions: new Map(),
+    construction: opts.construction ?? [],
+    doc: { parts: [{ id: 'P', annotations }] },
+  };
   const built = {
     drawing,
     kind: 'part',
+    ...partAccess(drawing, { id: 'P', annotations } as never, main as never, new Map()),
     part: { id: 'P', annotations },
     build: {
       views,
       placed: [],
       attention: [],
+      clearLayout: (p: AnnotationPlacement) => p.layout,
       sheets: [{ sheetId: 'S', list }],
     },
     projections: new Map([['V', proj]]),
-    main: {
-      resolutions: new Map(),
-      construction: opts.construction ?? [],
-      doc: { parts: [{ id: 'P', annotations }] },
-    },
+    main,
     data: new Map(),
   } as unknown as Built;
   let state: DrawingUiState = { ...initialDrawingUi, tool: 'dimension', sheetId: 'S' };
@@ -143,6 +147,7 @@ function fake(
       return true;
     },
     wb: {
+      doc: main.doc,
       regen: { get: () => undefined },
       part: undefined,
       modeling: {

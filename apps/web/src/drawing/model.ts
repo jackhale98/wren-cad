@@ -10,6 +10,7 @@ import type {
   DrawingView,
   Id,
   IsoCorner,
+  Part,
   Projection,
   SheetFormat,
   Vec2,
@@ -56,6 +57,13 @@ export function scaleFromInput(text: string): string | null {
   return t === '' ? null : t;
 }
 
+/** A stored scale as it is typed and read, `1:2`; an expression with more in it stays as it is. */
+export function scaleText(expr: string): string {
+  const m = /^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(expr);
+  if (m) return `${m[1]}:${m[2]}`;
+  return /^\d+(?:\.\d+)?$/.test(expr) && Number(expr) > 0 ? scaleLabel(Number(expr)) : expr;
+}
+
 /** The scale shown for a ratio: `1:2`, `5:1`, `1:1`. */
 export function scaleLabel(r: number): string {
   if (r >= 1) return `${Math.round(r * 1000) / 1000}:1`;
@@ -77,6 +85,27 @@ export const overlaps = (a: Rect, b: Rect, gap = 0): boolean =>
   a.max[0] > b.min[0] - gap &&
   a.min[1] < b.max[1] + gap &&
   a.max[1] > b.min[1] - gap;
+
+export const within = (r: Rect, area: Rect): boolean =>
+  r.min[0] >= area.min[0] &&
+  r.max[0] <= area.max[0] &&
+  r.min[1] >= area.min[1] &&
+  r.max[1] <= area.max[1];
+
+/** The frame less a margin, and the title block in it. */
+export function frameRects(
+  format: SheetFormat,
+  template: Drawing['template'],
+): { area: Rect; titleBlock: Rect } {
+  const t = generateTemplate(format, template);
+  if (!t.ok) return { area: { min: [20, 20], max: [200, 150] }, titleBlock: rectOf([0, 0], 0, 0) };
+  const { frame, titleBlock } = t.layout;
+  const m = 5;
+  return {
+    area: { min: [frame.min[0] + m, frame.min[1] + m], max: [frame.max[0] - m, frame.max[1] - m] },
+    titleBlock: titleBlock.box,
+  };
+}
 
 /** The area views may use: the frame minus a margin and minus the title block's strip. */
 export function usableArea(format: SheetFormat, template: Drawing['template']): Rect {
@@ -156,7 +185,16 @@ export function newDrawing(input: NewDrawingInput): Drawing {
   };
 }
 
-/** Section and detail letters: A, B, C … without I, O, Q (ISO 128-3 avoids them). */
+/** `Shaft drawing`, and for the next one of it `Shaft drawing 2`. */
+export function drawingName(of: string, taken: readonly string[]): string {
+  const name = `${of} drawing`;
+  if (!taken.includes(name)) return name;
+  let n = 2;
+  while (taken.includes(`${name} ${n}`)) n++;
+  return `${name} ${n}`;
+}
+
+/** Section, detail and datum letters: A, B, C … without I, O, Q (ISO 128-3 avoids them). */
 export function nextLetter(used: readonly string[]): string {
   const letters = 'ABCDEFGHJKLMNPRSTUVWXYZ';
   for (const l of letters) if (!used.includes(l)) return l;
@@ -219,9 +257,30 @@ export function alignedDistance(
 }
 
 /**
- * The first free spot for a new view of size `w × h`, trying `prefer` first then a grid of
- * positions in `area` that do not overlap `taken`. Falls back to `prefer`.
+ * The first free spot for a new view of size `w × h`: `prefer` first, then a grid of positions in
+ * `area` that do not overlap `taken`; `null` when there is none.
  */
+export function findSpot(
+  taken: readonly Rect[],
+  w: number,
+  h: number,
+  area: Rect,
+  prefer: Vec2[] = [],
+  gap = 12,
+): Vec2 | null {
+  const fits = (c: Vec2) => {
+    const r = rectOf(c, w, h);
+    return within(r, area) && !taken.some((t) => overlaps(r, t, gap));
+  };
+  for (const c of prefer) if (fits(c)) return c;
+  const step = 10;
+  for (let y = area.max[1] - h / 2; y >= area.min[1] + h / 2; y -= step)
+    for (let x = area.min[0] + w / 2; x <= area.max[0] - w / 2; x += step)
+      if (fits([x, y])) return [x, y];
+  return null;
+}
+
+/** As `findSpot`; on a full sheet, `prefer` or the middle of the area. */
 export function freeSpot(
   taken: readonly Rect[],
   w: number,
@@ -230,23 +289,10 @@ export function freeSpot(
   prefer: Vec2[] = [],
   gap = 12,
 ): Vec2 {
-  const fits = (c: Vec2) => {
-    const r = rectOf(c, w, h);
-    return (
-      r.min[0] >= area.min[0] &&
-      r.max[0] <= area.max[0] &&
-      r.min[1] >= area.min[1] &&
-      r.max[1] <= area.max[1] &&
-      !taken.some((t) => overlaps(r, t, gap))
-    );
-  };
-  for (const c of prefer) if (fits(c)) return c;
-  const stepX = Math.max(10, w / 2);
-  const stepY = Math.max(10, h / 2);
-  for (let y = area.max[1] - h / 2; y >= area.min[1] + h / 2; y -= stepY)
-    for (let x = area.min[0] + w / 2; x <= area.max[0] - w / 2; x += stepX)
-      if (fits([x, y])) return [x, y];
-  return prefer[0] ?? [(area.min[0] + area.max[0]) / 2, (area.min[1] + area.max[1]) / 2];
+  return (
+    findSpot(taken, w, h, area, prefer, gap) ??
+    prefer[0] ?? [(area.min[0] + area.max[0]) / 2, (area.min[1] + area.max[1]) / 2]
+  );
 }
 
 /** A snapped detail scale: about `target` mm across on the sheet for a circle of `radius`. */
@@ -279,3 +325,19 @@ export function viewName(v: DrawingView): string {
 }
 
 export type { IsoCorner };
+
+/** Letters that sections and details of the drawing, and datums of what it shows, already have. */
+export function lettersInUse(b: {
+  drawing: Pick<Drawing, 'views'>;
+  part?: Pick<Part, 'annotations'>;
+  assembly?: Pick<Part, 'annotations'>;
+}): string[] {
+  return [
+    ...b.drawing.views.flatMap((v) =>
+      v.kind === 'section' || v.kind === 'detail' ? [v.letter] : [],
+    ),
+    ...((b.part ?? b.assembly)?.annotations ?? []).flatMap((a) =>
+      a.kind === 'datumFeature' ? [a.label] : [],
+    ),
+  ];
+}

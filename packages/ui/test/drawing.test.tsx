@@ -15,6 +15,7 @@ import {
   DrawingToolbar,
   ImportPanel,
   InlineCellEditor,
+  NoteInspector,
   PartsListInspector,
   SheetSettings,
   SheetTabs,
@@ -430,7 +431,7 @@ describe('DrawingToolbar by what is drawn', () => {
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label')?.replace(/ \(.*/, ''));
 
-  it('a part has dimensions, an assembly balloons and a parts list', async () => {
+  it('both have dimensions, an assembly balloons and a parts list too', async () => {
     const onTool = vi.fn();
     const { rerender } = renderUI(<DrawingToolbar active="select" onTool={onTool} />);
     expect(tools()).toContain('Dimension');
@@ -441,6 +442,13 @@ describe('DrawingToolbar by what is drawn', () => {
       'Add view',
       'Section view',
       'Detail view',
+      'Dimension',
+      'Angular dimension',
+      'Ordinate dimension',
+      'Datum',
+      'Tolerance frame',
+      'Surface finish',
+      'Note',
       'Balloon',
       'Balloon all items',
       'Parts list',
@@ -649,6 +657,27 @@ describe('ViewInspector', () => {
     />
   );
 
+  it('a section of an assembly: which components it does not cut (59)', async () => {
+    const [onAdd, onRemove, onChange] = [vi.fn(), vi.fn(), vi.fn()];
+    renderUI(
+      base({
+        whole: {
+          picked: { name: 'Shaft 1', whole: false, onChange },
+          list: [{ key: 'p', name: 'Pin 1' }],
+          options: [{ key: 's', name: 'Shaft 1' }],
+          onAdd,
+          onRemove,
+        },
+      }),
+    );
+    await userEvent.click(screen.getByRole('switch', { name: 'Do not section Shaft 1' }));
+    expect(onChange).toHaveBeenCalledWith(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Section Pin 1 again' }));
+    expect(onRemove).toHaveBeenCalledWith('p');
+    await userEvent.selectOptions(screen.getByLabelText('Component not to section'), 's');
+    expect(onAdd).toHaveBeenCalledWith('s');
+  });
+
   it('of an assembly: which exploded view it shows, or the view it follows', async () => {
     const onChange = vi.fn();
     const options = [{ id: 'e1', name: 'Apart' }];
@@ -684,8 +713,8 @@ describe('ViewInspector', () => {
     const cut = {
       kind: 'full' as const,
       points: [
-        { x: 0, y: 10, editable: true },
-        { x: 40, y: 10, editable: true },
+        { at: [0, 10] as const, follows: false },
+        { at: [40, 10] as const, follows: true },
       ],
       onMove: vi.fn(),
       onAdd: vi.fn(),
@@ -695,16 +724,17 @@ describe('ViewInspector', () => {
     };
     const section = {
       letter: 'A',
-      look: 'left' as const,
+      looking: 'to the right',
       depth: 'full' as const,
       onLetter: () => {},
       onFlip: () => {},
       onDepth: () => {},
-      aligned: false,
       cut,
     };
     const { rerender } = renderUI(base({ kind: 'section', section }));
     expect(screen.getByTestId('cut-kind')).toHaveTextContent('full section');
+    expect(screen.getByText('Looking to the right, as the arrows show.')).toBeVisible();
+    expect(screen.getAllByText('Follows the centre of a hole or an arc.')).toHaveLength(1);
     await userEvent.click(screen.getByRole('button', { name: 'Make a half section' }));
     expect(cut.onHalf).toHaveBeenCalledTimes(1);
     await userEvent.click(screen.getByRole('button', { name: 'Make an offset section' }));
@@ -727,15 +757,28 @@ describe('ViewInspector', () => {
           cut: {
             ...bent,
             kind: 'half',
-            points: [...cut.points, { x: 40, y: 30, editable: true }],
+            points: [...cut.points, { at: null, follows: true }],
           },
         },
       }),
     );
+    expect(screen.getByText(/The hole or arc it followed is gone/)).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Remove vertex 3' }));
     expect(cut.onRemove).toHaveBeenCalledWith(2);
     await userEvent.click(screen.getByRole('button', { name: 'Add a vertex' }));
     expect(cut.onAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('breaks the alignment with the parent view, and makes it again', async () => {
+    const onChange = vi.fn();
+    const at = (aligned: boolean) =>
+      base({ alignment: { aligned, parent: 'Front view', onChange } });
+    const { rerender } = renderUI(at(true));
+    await userEvent.click(screen.getByRole('button', { name: 'Break alignment' }));
+    expect(onChange).toHaveBeenLastCalledWith(false);
+    rerender(at(false));
+    await userEvent.click(screen.getByRole('button', { name: 'Align with Front view' }));
+    expect(onChange).toHaveBeenLastCalledWith(true);
   });
 
   it('shows an inherited scale as inherited, and an own scale with a way back', async () => {
@@ -1342,6 +1385,101 @@ describe('what a dimension shows', () => {
   });
 });
 
+describe('review of 2026-12-28', () => {
+  it('keeps undo and redo in place, greyed when there is nothing to do (25)', () => {
+    const undo = vi.fn();
+    renderUI(
+      <DrawingShell
+        title="Bracket"
+        onBack={() => {}}
+        sheets={[]}
+        sheetId=""
+        onSheet={() => {}}
+        panels={[]}
+        panel=""
+        onPanel={() => {}}
+        tier="desktop"
+        layout="full"
+        density="compact"
+        canvas={null}
+        history={{ canUndo: true, canRedo: false, undo, redo: () => {} }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('drawing-undo'));
+    expect(undo).toHaveBeenCalled();
+    expect(screen.getByTestId('drawing-redo')).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('keeps the line above Create when a projection is chosen (75)', async () => {
+    renderUI(<StandardChoice onConfirm={() => {}} />);
+    await userEvent.click(screen.getByRole('radio', { name: /^First angle/ }));
+    const line = screen.getByText('Pick one to continue.');
+    expect(line).toHaveClass('invisible');
+    expect(line).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('says why the drawing is not up to date instead of "Everything resolves" (10)', () => {
+    renderUI(
+      <AttentionPanel
+        rows={[]}
+        onSelect={() => {}}
+        onReattach={() => {}}
+        notBuilt="The part has no solid bodies to draw"
+      />,
+    );
+    expect(screen.getByText('The part has no solid bodies to draw')).toBeVisible();
+    expect(screen.queryByText('Everything resolves')).toBeNull();
+  });
+
+  it('an imported callout can go on another view that shows it (58)', async () => {
+    const onView = vi.fn();
+    renderUI(
+      <ImportPanel
+        rows={[
+          {
+            key: 'k',
+            kind: 'promote',
+            title: 'Ø40 H7',
+            detail: 'Bore sketch: diameter',
+            views: [
+              { id: 'front', name: 'Front view' },
+              { id: 'top', name: 'Top view' },
+            ],
+            viewId: 'front',
+          },
+        ]}
+        checked={new Set(['k'])}
+        onToggle={() => {}}
+        onAll={() => {}}
+        onView={onView}
+        alreadyPlaced={0}
+        notPromotable={[]}
+        onPlace={() => {}}
+        onCancel={() => {}}
+      />,
+    );
+    await userEvent.selectOptions(screen.getByLabelText('View for Ø40 H7'), 'Top view');
+    expect(onView).toHaveBeenCalledWith('k', 'top');
+  });
+
+  it('a note on the sheet is edited in place, never emptied, and deleted (7)', async () => {
+    const onText = vi.fn();
+    const onDelete = vi.fn();
+    const note = { id: 'n', sheetId: 's', position: [20, 40] as [number, number], text: 'NOTE' };
+    renderUI(<NoteInspector note={note} onText={onText} onDelete={onDelete} />);
+    const text = screen.getByRole('textbox', { name: 'Note text' });
+    await userEvent.clear(text);
+    await userEvent.type(text, '{Enter}');
+    expect(onText).not.toHaveBeenCalled();
+    expect(text).toHaveValue('NOTE');
+    await userEvent.clear(text);
+    await userEvent.type(text, 'Break edges{Enter}');
+    expect(onText).toHaveBeenCalledWith('Break edges');
+    await userEvent.click(screen.getByTestId('delete-note'));
+    expect(onDelete).toHaveBeenCalled();
+  });
+});
+
 describe('ImportPanel', () => {
   const rows = [
     {
@@ -1500,7 +1638,10 @@ describe('TitleBlockEditor', () => {
     renderUI(<TitleBlockEditor rows={rows} onEdit={onEdit} />);
     expect(screen.getByTestId('slot-badge-material')).toHaveTextContent('From the model');
     expect(screen.getByTestId('slot-badge-partNumber')).toHaveTextContent('Overrides the model');
-    expect(screen.getByText('The model says: Demo bracket')).toBeVisible();
+    // On the field's own line, so an override moves no field below it (60).
+    const back = screen.getByRole('button', { name: /^Use the model’s value/ });
+    expect(back).toHaveTextContent('Demo bracket');
+    expect(back.parentElement).toContainElement(screen.getByLabelText('Identification number'));
     await userEvent.click(
       screen.getByRole('button', { name: /Use the model’s value for Identification number/ }),
     );
@@ -1807,6 +1948,39 @@ describe('DrawingShell', () => {
     expect(onSheet).toHaveBeenCalledWith('s2');
     // Without editing (the phone reviews) there is nothing but switching.
     expect(tabs.queryByRole('button', { name: 'Add sheet' })).toBeNull();
+  });
+
+  it('a narrow desktop window shows the sheet first; the panels open beside it (30)', async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 800;
+    try {
+      renderUI(<DrawingShell {...props} tier="desktop" layout="full" density="compact" />);
+      const toggle = screen.getByTestId('drawing-side-toggle');
+      expect(screen.getByText('the sheet')).toBeVisible();
+      expect(screen.getByTestId('drawing-side')).toHaveAttribute('inert');
+      await userEvent.click(toggle);
+      expect(screen.getByTestId('drawing-side')).not.toHaveAttribute('inert');
+    } finally {
+      window.innerWidth = width;
+    }
+  });
+
+  it.each([
+    ['drawing-undo', 'Undo: Move view'],
+    ['drawing-redo', 'Redo: Add note'],
+  ])('names the step %s would take (54)', async (button, tip) => {
+    const history = { canUndo: true, canRedo: true, undo: () => {}, redo: () => {} };
+    renderUI(
+      <DrawingShell
+        {...props}
+        tier="desktop"
+        layout="full"
+        density="compact"
+        history={{ ...history, undoStep: 'Move view', redoStep: 'Add note' }}
+      />,
+    );
+    await userEvent.hover(screen.getByTestId(button));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(tip);
   });
 
   it('tablet and phone: a collapsible bottom panel with an expanded state', async () => {

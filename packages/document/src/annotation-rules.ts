@@ -139,7 +139,17 @@ export function datumLabelProblem(label: string): string | undefined {
 // annotationIssues
 // ---------------------------------------------------------------------------------------------
 
-function sourceExists(part: Part, a: Annotation): boolean {
+/** What the rules read of a part, or of an assembly: any of its parts can be the source there. */
+type Owner = Pick<Part, 'annotations' | 'features'>;
+
+function ownerIn(doc: WrenDoc, id: Id): Owner | undefined {
+  const part = doc.parts.find((p) => p.id === id);
+  if (part) return part;
+  const a = doc.assemblies.find((x) => x.id === id);
+  return a && { annotations: a.annotations ?? [], features: doc.parts.flatMap((p) => p.features) };
+}
+
+function sourceExists(part: Owner, a: Annotation): boolean {
   if (!('source' in a) || a.source === undefined) return true;
   const s = a.source;
   const f: Feature | undefined = part.features.find((x) => x.id === s.featureId);
@@ -214,11 +224,12 @@ export function inspectionRefusal(annotation: Annotation): string | undefined {
  */
 export function annotationIssues(
   doc: WrenDoc,
-  partId: Id,
+  /** The part or the assembly the annotation is of. */
+  ownerId: Id,
   annotation: Annotation,
   standard?: GpsStandard,
 ): AnnotationIssue[] {
-  const part = doc.parts.find((p) => p.id === partId);
+  const part = ownerIn(doc, ownerId);
   const issues: AnnotationIssue[] = [];
   const refs = annotationRefsProblem(annotation);
   if (refs !== undefined) issues.push({ kind: 'refsDoNotFit', message: refs });
@@ -269,7 +280,11 @@ export function annotationIssues(
       const featureId = annotation.source.featureId;
       const clash = (part.annotations ?? []).some(
         (o) =>
-          o.kind === 'holeCallout' && o.id !== annotation.id && o.source.featureId === featureId,
+          o.kind === 'holeCallout' &&
+          o.id !== annotation.id &&
+          o.source.featureId === featureId &&
+          // Two components of one part each have their own.
+          (o.refs[0]?.path ?? []).join() === (annotation.refs[0]?.path ?? []).join(),
       );
       if (clash) issues.push({ kind: 'duplicateCallout', featureId });
       break;
@@ -296,7 +311,7 @@ export function annotationIssues(
  * a linear dimension between two refs measured from themselves). Provisional (D9).
  */
 function appliesToProblem(
-  part: Part,
+  part: Owner,
   id: Id,
   what: 'frame' | 'datum',
   sizeOnly: boolean,
@@ -321,7 +336,7 @@ function appliesToProblem(
 }
 
 function frameIssues(
-  part: Part,
+  part: Owner,
   a: GeometricToleranceAnnotation,
   drawing: GpsStandard | undefined,
 ): AnnotationIssue[] {

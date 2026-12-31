@@ -7,10 +7,14 @@
 
 import type {
   Annotation,
+  AnnotationAnchor,
+  AnnotationOwner,
+  AnnotationResolution,
   Assembly,
   Drawing,
   DrawingTable,
   DrawingView,
+  EntityRef,
   EvalResult,
   Expr,
   HoleCalloutAnnotation,
@@ -26,12 +30,15 @@ import type {
 } from '@wren-cad/contracts';
 import type { PartsListRow } from '@wren-cad/document';
 import {
+  anchoredRefs,
+  anchorPoints,
   buildDrawing,
   type ConfigurationModel,
   constructionNames,
   type DrawingBuild,
   defaultIsConstruction,
   projectionRequest,
+  type RefResolver,
   solveViews,
   type TableData,
   type TitleBlockData,
@@ -41,9 +48,12 @@ import {
 import type { HoleCalloutData, HoleDepth } from '@wren-cad/drawing/annotation';
 import { drawingDocument } from '../doc/drawing-support';
 import { featureIn } from '../model/parts';
+import type { AnchorAsk } from './assembly-annotations';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
 import type { Composition, DrawingKernel } from './kernel';
+import { pitchNameOf } from './ops-marks';
+import { holeSizeOf } from './rounds';
 
 const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
   partNumber: 'PART NO.',
@@ -52,6 +62,12 @@ const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
   mass: 'MASS',
   configuration: 'CONFIGURATION',
 };
+
+export interface PartModel {
+  doc: WrenDoc;
+  part: Part;
+  faceNames(): readonly string[];
+}
 
 interface BuiltBase {
   drawing: Drawing;
@@ -65,6 +81,16 @@ interface BuiltBase {
   problems: { viewId: Id; message: string }[];
   /** 3D box of what a view shows, or would show were it added. */
   boundsOf(view: DrawingView): { min: Vec3; max: Vec3 };
+  /** Whose annotations the drawing places: the part or the assembly it shows. */
+  owner: AnnotationOwner;
+  /** Annotation expressions: lengths in mm, angles in rad. */
+  evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
+  /** What the annotations say in a view; without one, in the drawing's configuration. */
+  resolutionsIn(viewId?: Id): ReadonlyMap<Id, AnnotationResolution> | undefined;
+  /** The part a pick is on (`path`: which component), as the drawing's configuration has it. */
+  modelAt(path?: readonly Id[]): PartModel | undefined;
+  /** What each annotation said when it last had a value (this session). */
+  lastValues?: ReadonlyMap<Id, string>;
   /** Evaluates an expression as the drawing's configuration sees it. */
   evalLength(expr: Expr): number | undefined;
   /** Table rows as the sheet shows them (import keeps lanes clear of tables). */
@@ -77,8 +103,6 @@ export interface PartBuilt extends BuiltBase {
   /** The drawing's own configuration. */
   main: ConfigData;
   data: ReadonlyMap<string, ConfigData>;
-  /** Annotation expressions: lengths in mm, angles in rad. */
-  evaluateAnnotation(expr: Expr, kind: 'length' | 'angle'): number | undefined;
 }
 
 export interface AssemblyBuilt extends BuiltBase {
@@ -86,15 +110,55 @@ export interface AssemblyBuilt extends BuiltBase {
   assembly: Assembly;
   /** The parts list in the drawing's configuration, at its level. */
   rows: readonly PartsListRow[];
+  /** Why what an annotation refers to is not there. */
+  causes: ReadonlyMap<Id, string>;
+  /** Where refs are in a view: asks their parts when it is not known yet. */
+  anchorsIn(viewId: Id, asks: readonly AnchorAsk[]): Promise<(AnnotationAnchor | null)[] | null>;
+  /** Whether the view takes the components of these paths apart. */
+  apart(viewId: Id, paths: readonly (readonly Id[])[]): boolean;
   /** Why the drawing does not show all of the assembly: it is not exported then. */
   incomplete?: string;
 }
 
 export type Built = PartBuilt | AssemblyBuilt;
 
-/** The annotations of what a drawing shows; an assembly has none that a drawing uses. */
+/** The annotations of the part or the assembly. */
 export const annotationsOf = (b: Built): readonly Annotation[] =>
-  (b.kind === 'part' && b.part.annotations) || [];
+  (b.kind === 'part' ? b.part : b.assembly).annotations ?? [];
+
+function dataOfView(
+  b: Pick<PartBuilt, 'drawing' | 'main' | 'data'>,
+  viewId: Id,
+): ConfigData | undefined {
+  const v = b.drawing.views.find((x) => x.id === viewId);
+  const id = v ? viewConfiguration(b.drawing, v) : null;
+  return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
+}
+
+/** The model data a view of a part is drawn from: its own configuration's (audit 2.8). */
+export const viewData = (b: Built, viewId: Id): ConfigData | undefined =>
+  b.kind === 'part' ? dataOfView(b, viewId) : undefined;
+
+/** What a drawing of a part says of whose it is, what its annotations are, and its model. */
+export function partAccess(
+  drawing: Drawing,
+  part: Part,
+  main: ConfigData,
+  data: ReadonlyMap<string, ConfigData>,
+): Pick<PartBuilt, 'owner' | 'resolutionsIn' | 'modelAt'> {
+  return {
+    owner: { partId: part.id },
+    resolutionsIn: (viewId) => {
+      const of = viewId === undefined ? main : dataOfView({ drawing, main, data }, viewId);
+      return of?.resolutions;
+    },
+    modelAt: () => ({
+      doc: main.doc,
+      part: main.doc.parts.find((p) => p.id === part.id) ?? part,
+      faceNames: () => main.result.bodies.flatMap((x) => x.mesh.faceNames),
+    }),
+  };
+}
 
 /** The configurations of the part or the assembly. */
 export const configurationsOf = (b: Built): readonly { id: Id; name: string }[] =>
@@ -156,36 +220,15 @@ export function holeCalloutData(
     };
   if (f?.type !== 'hole') return undefined;
   const hole = f as HoleFeature;
-  let failed = false;
-  const stated = <K extends string>(key: K, e: Expr | undefined, kind: 'length' | 'angle') => {
-    if (e === undefined) return {};
-    const v = ev(e, kind);
-    if (v === undefined) failed = true;
-    return { [key]: v } as { [k in K]?: number };
-  };
-  const r = drawingDocument().resolveHoleSize({
-    standard: hole.standard,
-    kind: hole.kind,
-    size: hole.size,
-    fit: hole.fit,
-    ...stated('diameter', hole.diameter, 'length'),
-    counterbore: {
-      ...stated('diameter', hole.counterbore?.diameter, 'length'),
-      ...stated('depth', hole.counterbore?.depth, 'length'),
-    },
-    countersink: {
-      ...stated('diameter', hole.countersink?.diameter, 'length'),
-      ...stated('angle', hole.countersink?.angle, 'angle'),
-    },
-  });
-  if (failed || !r.ok) return undefined;
+  const size = holeSizeOf(doc, hole);
+  if (!size) return undefined;
   const depth: HoleDepth =
     hole.end.kind === 'blind'
       ? depthOf(hole.end.depth)
       : hole.end.kind === 'throughAll'
         ? 'thru'
         : 'unknown';
-  const { diameter, thread, counterbore, countersink } = r.value;
+  const { diameter, thread, counterbore, countersink } = size;
   return {
     count,
     kind: hole.kind,
@@ -205,14 +248,6 @@ export function holeCalloutData(
   };
 }
 
-/** The model data a view of a part is drawn from: its own configuration's (audit 2.8). */
-export function viewData(b: Built, viewId: Id): ConfigData | undefined {
-  if (b.kind !== 'part') return undefined;
-  const v = b.drawing.views.find((x) => x.id === viewId);
-  const id = v ? viewConfiguration(b.drawing, v) : null;
-  return !v || id === (b.drawing.configurationId ?? null) ? b.main : b.data.get(host.keyOf(id));
-}
-
 /**
  * One projection per view that has a frame. `shapeOf`: what to project, or why that is not there:
  * never another configuration's geometry in its place. `degraded`: the build is not exact.
@@ -222,6 +257,8 @@ export async function projectViews(
   shapeOf: (view: DrawingView) => { key: string; shape: ShapeForDrawing | Composition } | string,
   kernel: DrawingKernel,
   quality: 'draft' | 'exact',
+  /** Components that sections leave whole. */
+  uncut: readonly Id[][] = [],
 ): Promise<{
   projections: Map<Id, ViewProjection>;
   problems: BuiltBase['problems'];
@@ -241,7 +278,7 @@ export async function projectViews(
         return;
       }
       const { key, shape } = from;
-      const r = await kernel.project(shape, projectionRequest(s, key, quality));
+      const r = await kernel.project(shape, projectionRequest(s, key, quality, uncut));
       if (r.ok) {
         projections.set(viewId, r.value);
         return;
@@ -249,7 +286,7 @@ export async function projectViews(
       problems.push({ viewId, message: r.error.message });
       if (quality === 'exact') {
         // Show the draft rather than nothing; the build is then not exact (export refuses it).
-        const d = await kernel.project(shape, projectionRequest(s, key, 'draft'));
+        const d = await kernel.project(shape, projectionRequest(s, key, 'draft', uncut));
         if (d.ok) {
           projections.set(viewId, d.value);
           degraded = true;
@@ -299,10 +336,20 @@ export async function runPipeline(
     const c = viewConfiguration(drawing, v);
     wanted.set(host.keyOf(c), c);
   }
+  const followed = new Map<string, EntityRef[]>();
+  const follow = (view: DrawingView, refs: readonly EntityRef[]) => {
+    const k = host.keyOf(viewConfiguration(drawing, view));
+    followed.set(k, [...(followed.get(k) ?? []), ...refs]);
+  };
+  for (const { view, ref } of anchoredRefs(drawing.views)) follow(view, [ref]);
+  for (const m of drawing.centerMarks) {
+    const view = drawing.views.find((v) => v.id === m.viewId);
+    if (view) follow(view, m.refs);
+  }
   const lookups = new Map<string, ConfigLookup>();
   await Promise.all(
     [...wanted].map(async ([k, id]) => {
-      lookups.set(k, await source.get(id));
+      lookups.set(k, await source.get(id, followed.get(k)));
     }),
   );
   const mainLookup = lookups.get(host.keyOf(mainId));
@@ -330,7 +377,11 @@ export async function runPipeline(
   // Frames first (they decide what to project), then one projection per view.
   const dataFor = (v: DrawingView) => data.get(host.keyOf(viewConfiguration(drawing, v)));
   const boundsOf = (v: DrawingView) => dataFor(v)?.shape.bounds;
-  const solved = solveViews({ drawing, bounds, boundsOf, evaluate });
+  const resolveRef: RefResolver = (ref, point, view) => {
+    const anchor = dataFor(view)?.anchors.get(ref.name);
+    return anchor && anchorPoints(anchor, point)[0];
+  };
+  const solved = solveViews({ drawing, bounds, boundsOf, evaluate, resolveRef });
   const { projections, problems, degraded } = await projectViews(
     solved.values(),
     (v) => {
@@ -362,6 +413,13 @@ export async function runPipeline(
         chamfer: (a) => chamferCalloutData(d.doc, a),
       },
       isConstruction: (n) => defaultIsConstruction(n) || standalone.has(n),
+      alsoDrawn: (a, r) => {
+        const sized = a.kind === 'holeCallout' || a.kind === 'diameter' || a.kind === 'radius';
+        if (!sized) return [];
+        const names = [...a.refs, ...(r.instances ?? [])].map((x) => x.name);
+        const own = new Set(pitchNameOf({ main: d, part }, names));
+        return d.construction.filter((x) => own.has(x.name));
+      },
     };
   };
   const models = new Map([...data].map(([k, d]) => [k, modelOf(d)] as const));
@@ -371,7 +429,7 @@ export async function runPipeline(
       mainId === null ? undefined : part.configurations?.find((c) => c.id === mainId)?.name;
     const mass = main.mass;
     return {
-      title: wbDoc.meta.name,
+      title: part.name,
       partNumber: host.partNumberFor(wbDoc, part.id, mainId),
       ...(part.properties?.description ? { description: part.properties.description } : {}),
       ...(part.material?.name ? { material: part.material.name } : {}),
@@ -398,7 +456,14 @@ export async function runPipeline(
     configuration: (c) => models.get(host.keyOf(c)),
     configurationIds: new Set((part.configurations ?? []).map((c) => c.id)),
     evaluate,
+    resolveRef,
     projections,
+    rounds: (v) => dataFor(v)?.rounds,
+    centerMarkAnchors: (m) => {
+      const view = drawing.views.find((v) => v.id === m.viewId);
+      const anchors = view && dataFor(view)?.anchors;
+      return m.refs.map((r) => anchors?.get(r.name) ?? null);
+    },
     resolutions: resolutionsFor,
     titleBlock,
     ...(wbDoc.drawingDefaults?.fields ? { projectFields: wbDoc.drawingDefaults.fields } : {}),
@@ -422,6 +487,7 @@ export async function runPipeline(
       evalLength: (e) => ev(e, 'length'),
       tableData,
       evaluateAnnotation,
+      ...partAccess(drawing, part, main, data),
     },
   };
 }

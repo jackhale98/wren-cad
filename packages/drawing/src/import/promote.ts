@@ -110,6 +110,29 @@ function withCopies(
   };
 }
 
+/** The direction square to the first of these that is a line, in part coordinates. */
+function squareTo(f: SketchFeature, ids: readonly Id[], frame: SketchFrame): Vec3 | undefined {
+  const at = (id: Id): readonly [number, number] | undefined => {
+    const e = f.entities.find((x) => x.id === id);
+    return e?.kind === 'point' ? [e.x, e.y] : id === '@origin' ? [0, 0] : undefined;
+  };
+  for (const id of ids) {
+    const line = f.entities.find((e) => e.id === id);
+    if (line?.kind !== 'line') continue;
+    const [a, b] = [at(line.start), at(line.end)];
+    if (!a || !b) continue;
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (l < 1e-9) continue;
+    // Exactly along an axis where it is so to rounding, so that the dimension gets a lane.
+    const tidy = (v: number) =>
+      Math.abs(v) < 1e-6 ? 0 : Math.abs(v) > 1 - 1e-9 ? Math.sign(v) : v;
+    let [u, v] = [tidy(-(b[1] - a[1]) / l), tidy((b[0] - a[0]) / l)];
+    if (u < 0 || (u === 0 && v < 0)) [u, v] = [0 - u, 0 - v];
+    return frame.x.map((x, k) => x * u + (frame.y[k] as number) * v) as Vec3;
+  }
+  return undefined;
+}
+
 function promoteSketch(
   f: SketchFeature,
   c: DimensionConstraint,
@@ -150,13 +173,19 @@ function promoteSketch(
           path: `/constraints/${c.id}`,
           message: 'A diameter across a centre line is dimensioned on the drawing itself',
         };
-      const points = kindOf(c.a) === 'point' && kindOf(c.b) === 'point';
+      const refs = [sketchRef(f, c.a), sketchRef(f, c.b)];
+      if (kindOf(c.a) === 'point' && kindOf(c.b) === 'point')
+        return {
+          key,
+          draft: { kind: 'aligned', origin, refs, source },
+          hint: { kind: 'inPlane', normal },
+        };
+      // To a line it is measured square to that line, as the sketch does.
+      const direction = squareTo(f, [c.a, c.b], frame);
       return {
         key,
-        draft: points
-          ? { kind: 'aligned', origin, refs: [sketchRef(f, c.a), sketchRef(f, c.b)], source }
-          : { kind: 'linear', origin, refs: [sketchRef(f, c.a), sketchRef(f, c.b)], source },
-        hint: { kind: 'inPlane', normal },
+        draft: { kind: 'linear', origin, refs, ...(direction ? { direction } : {}), source },
+        hint: { kind: 'inPlane', normal, ...(direction ? { direction } : {}) },
       };
     }
     case 'length': {

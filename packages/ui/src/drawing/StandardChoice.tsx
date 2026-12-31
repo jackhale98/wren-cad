@@ -160,9 +160,13 @@ export function StandardChoice({
             );
           })}
         </div>
-        {projection === null ? (
-          <p className="text-xs text-fg-muted">Pick one to continue.</p>
-        ) : null}
+        {/* Keeps its line once a choice is made: the button below must not move under the pointer. */}
+        <p
+          className={cn('text-xs text-fg-muted', projection !== null && 'invisible')}
+          aria-hidden={projection !== null}
+        >
+          Pick one to continue.
+        </p>
       </fieldset>
 
       <div className="flex items-center justify-between gap-3">

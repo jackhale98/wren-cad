@@ -569,9 +569,6 @@ function FitFields({
             </p>
           ) : null,
         )}
-        <p className="text-2xs text-fg-subtle">
-          ISO 286 values are provisional (computed from the standard’s formulas).
-        </p>
       </div>
       <div className="flex flex-col gap-1">
         <span id={`${id}-show`} className="text-xs font-medium text-fg-muted">

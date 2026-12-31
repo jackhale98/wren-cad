@@ -25,13 +25,15 @@ import { TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
-import { titleRows } from './adapters';
+import { attentionCount, titleRows } from './adapters';
 import { CONSTRUCTION_TOOLS } from './construction';
 import { DrawingController } from './controller';
 import { beginInteraction, currentSheet, nudgeText, viewHit } from './interact';
+import { dropPlacing, followPointer } from './interact-place';
 import { SheetOverlay } from './Overlay';
 import { openImport } from './ops-annot';
 import { addPartsList, balloonAll, nudgeBalloon } from './ops-balloons';
+import { runHintAction } from './ops-holes';
 import {
   addSheet,
   deleteSheet,
@@ -49,6 +51,7 @@ import {
   BalloonPanelBody,
   ExportPanelBody,
   ImportPanelBody,
+  NotePanelBody,
   SheetPanelBody,
   setTitleField,
   TablePanelBody,
@@ -86,6 +89,7 @@ const TOOL_BY_ID: Partial<Record<DrawingToolId, DrawingTool>> = {
   gdt: 'gdt',
   finish: 'finish',
   note: 'note',
+  centerLine: 'centerLine',
   balloon: 'balloon',
 };
 
@@ -100,7 +104,8 @@ const PROMPTS: Partial<Record<DrawingTool, string>> = {
   datum: 'Pick the line of a surface, or a size dimension for its feature of size',
   gdt: 'Pick the line of a surface, or a size dimension for its feature of size',
   finish: 'Pick the edge the surface finish is on',
-  note: 'Pick the edge the note points at',
+  note: 'Click an edge for a note with a leader, or a free place on the sheet',
+  centerLine: 'Pick a circle or an arc, or two edges for a line midway between them',
   balloon: 'Pick a line of a component, or drag from it to where the balloon goes',
   reattach: 'Pick the geometry again',
 };
@@ -176,8 +181,12 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
     if (s.kind === 'note') return new Set([`note:${s.id}`]);
     if (s.kind === 'table') return new Set([`table:${s.id}`]);
     if (s.kind === 'balloon') return new Set([`balloon:${s.id}`]);
+    if (s.kind === 'mark') {
+      const on = b?.drawing.centerMarks.find((m) => m.id === s.id)?.viewId;
+      return new Set(on ? [`centerMark:${on}:${s.id}`] : []);
+    }
     return new Set([`titleBlock:${s.slot}`]);
-  }, [ui.selected]);
+  }, [ui.selected, b]);
 
   // ---- choose / missing -------------------------------------------------------------------
   if (ui.phase === 'choose') {
@@ -220,21 +229,42 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   }
 
   const readOnly = reviewOnly;
+  const steps = wb.store.history();
   const pendingNote = ui.pending ? (ui.progress ?? 'Updating from the model…') : null;
 
   // ---- panels ------------------------------------------------------------------------------
-  const attentionN = b ? b.build.attention.filter((e) => e.severity === 'attention').length : 0;
+  const attentionN = b ? attentionCount(b) : 0;
   const panelId: DrawingPanel = ui.panel;
   const selectedKey = ui.selected?.kind === 'placement' ? ui.selected.id : null;
   const inspector = b ? (
     ui.selected?.kind === 'view' ? (
       <ViewPanelBody c={c} b={b} size={size} />
-    ) : ui.selected?.kind === 'placement' && b.kind === 'part' ? (
+    ) : ui.selected?.kind === 'placement' ? (
       <AnnotationPanelBody c={c} b={b} size={size} />
+    ) : ui.selected?.kind === 'note' ? (
+      <NotePanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'table' ? (
       <TablePanelBody c={c} b={b} size={size} />
     ) : ui.selected?.kind === 'balloon' && b.kind === 'assembly' ? (
       <BalloonPanelBody c={c} b={b} size={size} />
+    ) : ui.selected?.kind === 'mark' ? (
+      <div className="flex flex-col gap-3 px-4 pb-4 text-xs text-fg-muted" data-testid="mark-panel">
+        <p>
+          {
+            {
+              centerMark: 'Centre mark: it follows its circle.',
+              centerLine: 'Centre line: it stays midway between its two edges.',
+              boltCircle: 'Bolt circle: it goes through the centres of its holes.',
+            }[
+              b.drawing.centerMarks.find((m) => m.id === (ui.selected as { id: string }).id)
+                ?.kind ?? 'centerLine'
+            ]
+          }
+        </p>
+        <Button variant="secondary" size={size} onClick={() => c.deleteSelected()}>
+          Delete
+        </Button>
+      </div>
     ) : ui.selected?.kind === 'cell' ? (
       <TitlePanelBody c={c} b={b} size={size} focusSlot={ui.selected.slot} />
     ) : (
@@ -242,7 +272,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
         className="flex flex-col gap-2 px-4 pb-4 text-xs text-fg-muted"
         data-testid="inspector-empty"
       >
-        <p>Select a view or {b.kind === 'part' ? 'an annotation' : 'a balloon'} to edit it.</p>
+        <p>Select a view or an annotation to edit it.</p>
         <p>
           Drag a view to move it. Select one and drag an arrow out of its edge to add a view that
           stays aligned.
@@ -326,6 +356,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
       'gdt',
       'finish',
       'note',
+      'centerLine',
       'balloon',
       'balloonAll',
     ] as const)
@@ -348,7 +379,9 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLElement>): boolean | undefined => {
     if (e.key === 'Escape') {
-      if (ui.tool !== 'select' || ui.hint) c.setTool('select');
+      if (dropPlacing(c)) {
+        // The tool stays: the next pick starts another.
+      } else if (ui.tool !== 'select' || ui.hint) c.setTool('select');
       else c.select(null);
       e.preventDefault();
       return true;
@@ -438,8 +471,18 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             },
             dropSheet: ui.dropSheet,
           })}
-      {...(wb.store.canUndo() && !readOnly ? { onUndo: () => wb.undo() } : {})}
-      {...(wb.store.canRedo() && !readOnly ? { onRedo: () => wb.redo() } : {})}
+      {...(readOnly
+        ? {}
+        : {
+            history: {
+              canUndo: wb.store.canUndo(),
+              canRedo: wb.store.canRedo(),
+              undo: () => void wb.undo(),
+              redo: () => void wb.redo(),
+              undoStep: steps.past.at(-1)?.label,
+              redoStep: steps.future[0]?.label,
+            },
+          })}
       actions={
         <div className="flex items-center gap-1.5 pl-1">
           {b?.drawing.configurationId !== undefined && b ? (
@@ -481,7 +524,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           fitKey={sheet?.id ?? 'none'}
           label={
             b && sheet
-              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${b.kind === 'part' ? `${b.drawing.placements.length} annotations` : `${b.drawing.balloons?.length ?? 0} balloons`}, ${attentionN} needing attention`
+              ? `${sheet.name} of ${b.drawing.name}: ${b.drawing.views.filter((v) => v.sheetId === sheet.id).length} views, ${`${b.drawing.placements.length} annotations`}${b.kind === 'assembly' ? `, ${b.drawing.balloons?.length ?? 0} balloons` : ''}, ${attentionN} needing attention`
               : 'Drawing sheet'
           }
           selected={selectedKeys}
@@ -492,6 +535,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
           onHover={(p) => {
             if (hoverRef.current) cancelAnimationFrame(hoverRef.current);
             hoverRef.current = requestAnimationFrame(() => {
+              if (followPointer(c, p)) return;
               if (!p || ui.tool === 'select' || readOnly) {
                 if (ui.hover !== null) c.patch({ hover: null });
                 return;
@@ -540,7 +584,16 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             <PromptChip
               size={size}
               count={ui.hint?.picks.length ?? 0}
-              onCancel={() => c.setTool('select')}
+              onCancel={() => {
+                if (!dropPlacing(c)) c.setTool('select');
+              }}
+              actions={(ui.hint?.actions ?? []).map((a) => ({
+                label: a.label,
+                onClick: () => {
+                  viewer.current?.focus();
+                  void runHintAction(c, a.id, touch ? 'touch' : 'mouse');
+                },
+              }))}
             >
               {hintText}
             </PromptChip>

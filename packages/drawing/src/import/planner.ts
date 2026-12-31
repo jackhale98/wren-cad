@@ -49,7 +49,7 @@ import type {
   Vec3,
   ViewProjection,
 } from '@wren-cad/contracts';
-import { cross3, dist2, dot2, dot3, len3, norm2, norm3, sub2 } from '../annotation/geom';
+import { type Box2, cross3, dist2, dot2, dot3, len3, norm2, norm3, sub2 } from '../annotation/geom';
 import { layoutDimensionLabel, type TextBlock } from '../annotation/label-layout';
 import { formatLength } from '../annotation/numbers';
 import { textWidth } from '../annotation/text';
@@ -62,8 +62,17 @@ import {
   projectedSegment,
   spanNormal,
 } from '../placement/anchors';
-import { layoutPlacement } from '../placement/layout';
+import {
+  addInk,
+  clearestPlace,
+  type Ink,
+  leaderPlaces,
+  radialPlaces,
+  sheetInk,
+} from '../placement/clear';
+import { layoutPlacement, type PlacedAnnotation, type PlacementContext } from '../placement/layout';
 import { datumTriangleSize, edgeFaceNames, outwardOffset } from '../placement/leader-forms';
+import { circleSeen, concentricSeen, faceProfile, profileToward } from '../placement/profile';
 import type { TableData } from '../sheet/compose';
 import { partToSheet, type SolvedView, type ViewSolution, viewOutline } from '../view/solve';
 import { anchorQueryKey, sketchAnchor } from './anchors';
@@ -110,6 +119,10 @@ export interface ImportInput {
    * reported as `layoutDoesNotFit`.
    */
   moveViews?: boolean;
+  /** What hole callouts say (as the build's `features`), to measure their text. */
+  features?: PlacementContext['features'];
+  /** Views the user chose, by candidate key; one that does not show the candidate is not used. */
+  viewFor?: ReadonlyMap<string, Id>;
   /** Mints ids (ULIDs) for promoted annotations and new placements, in call order. */
   newId: () => Id;
 }
@@ -118,6 +131,8 @@ export type CandidateReason =
   | 'needsAttention'
   | 'suppressed'
   | 'noSuitableView'
+  /** What it points at is hidden, or not seen the way it is dimensioned, in every view. */
+  | 'notVisible'
   | 'noGeometry'
   /** Measures what another candidate (or a placed annotation) measures: see `duplicateOf`. */
   | 'duplicate'
@@ -138,8 +153,12 @@ export interface ImportCandidate {
   /** The existing annotation, or the promoted one to create (with its id already minted). */
   annotation: Annotation;
   checked: boolean;
+  /** Every view it can go on, the one it is planned for among them. */
+  views?: Id[];
   viewId?: Id;
   placement?: AnnotationPlacement;
+  /** What it will say: mm or rad. Absent when there is no one number, or it is not known. */
+  value?: number;
   /** Why it cannot be placed (then `viewId` and `placement` are absent). */
   reason?: CandidateReason;
   /** `reason: 'duplicate'`: the key of the candidate kept, or `annotation:<id>` already placed. */
@@ -265,11 +284,12 @@ function visibleRefs(a: Annotation, proj: ViewProjection | undefined): number {
   return a.refs.filter((r) => visible.has(r.name)).length;
 }
 
-function chooseView(
+/** The views that show a candidate, the best first. */
+function viewsFor(
   a: Annotation,
   suit: (v: SolvedView) => number | null,
   input: ImportInput,
-): SolvedView | undefined {
+): SolvedView[] {
   const scores: ViewScore[] = [];
   for (const sol of input.views.values()) {
     if (!sol.ok) continue;
@@ -289,7 +309,42 @@ function chooseView(
       (KIND_ORDER[x.view.view.kind] ?? 9) - (KIND_ORDER[y.view.view.kind] ?? 9) ||
       (x.view.view.id < y.view.view.id ? -1 : x.view.view.id > y.view.view.id ? 1 : 0),
   );
-  return scores[0]?.view;
+  return scores.map((x) => x.view);
+}
+
+/** Whether a radius is that of a bend in the path of a sweep. */
+function ofSweepPath(part: Part, a: Annotation): boolean {
+  const s = 'source' in a ? a.source : undefined;
+  if (s?.kind !== 'sketchDimension') return false;
+  return part.features.some(
+    (f) => f.type === 'sweep' && !f.suppressed && f.path.some((r) => r.name.includes(s.featureId)),
+  );
+}
+
+/**
+ * Whether what a callout points at can be seen in a view, and how well: a chamfer in profile, a
+ * circle or arc face-on, a diameter also across its two sides in a section. Null: it cannot.
+ * Undefined: nothing to check (another kind of annotation, or a view that is not drawn yet).
+ */
+function seenIn(p: Pending, v: SolvedView, input: ImportInput): number | null | undefined {
+  const a = p.annotation;
+  const proj = input.projections?.get(v.view.id);
+  const anchor = p.layout?.[0];
+  if (!proj) return undefined;
+  if (a.kind === 'chamfer') {
+    const face = a.refs[0]?.name;
+    const lines = face ? faceProfile(v, proj, face, anchor) : [];
+    return lines.length > 0 ? Math.max(...lines.map(([s, e]) => dist2(s, e))) : null;
+  }
+  if (a.kind !== 'radius' && a.kind !== 'diameter' && a.kind !== 'holeCallout') return undefined;
+  if (anchor?.kind !== 'circle') return undefined;
+  const seen = circleSeen(v, proj, anchor);
+  if (seen === 'faceOn') return 2 * anchor.radius;
+  // The bend of a pipe or channel is given at its middle, which is no edge: its two sides show it.
+  if (a.kind === 'radius' && ofSweepPath(input.part, a) && concentricSeen(v, proj, anchor))
+    return 2 * anchor.radius;
+  // Second to any view that shows it as a circle.
+  return seen === 'sideOn' && a.kind === 'diameter' && v.view.kind === 'section' ? 1e-3 : null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -342,6 +397,23 @@ function laneSideAndSpan(
       span: pts.length ? spanOf(pts, 1) : [o.min[1], o.max[1]],
     };
   return null;
+}
+
+/** Where a diameter seen from the side is dimensioned: across its two sides, beside the view. */
+function diameterSideAndSpan(
+  anchor: AnnotationAnchor | null | undefined,
+  v: SolvedView,
+): { side: LaneSide; span: [number, number] } | null {
+  if (anchor?.kind !== 'circle') return null;
+  const pc = projectCircle(v, anchor);
+  if (pc.kind !== 'sideOn') return null;
+  const o = viewOutline(v);
+  const k = Math.abs(pc.across[1]) <= TOL ? 0 : Math.abs(pc.across[0]) <= TOL ? 1 : null;
+  if (k === null) return null;
+  const span: [number, number] = [pc.center[k] - pc.radius, pc.center[k] + pc.radius];
+  const j = k === 0 ? 1 : 0;
+  const low = pc.center[j] < (o.min[j] + o.max[j]) / 2;
+  return { side: k === 0 ? (low ? 'bottom' : 'top') : low ? 'left' : 'right', span };
 }
 
 function spanOf(pts: Vec2[], axis: 0 | 1): [number, number] {
@@ -400,7 +472,7 @@ function defaultLayout(
 
 /** The label a lane dimension will show, for its size (the layout makes the real one). */
 function laneLabel(
-  a: Extract<Annotation, { kind: 'linear' | 'aligned' | 'ordinate' }>,
+  a: Extract<Annotation, { kind: 'linear' | 'aligned' | 'ordinate' | 'diameter' }>,
   value: number,
   input: ImportInput,
 ): TextBlock {
@@ -411,6 +483,7 @@ function laneLabel(
   const label = dimensionLabel({
     value,
     quantity: 'length',
+    ...(a.kind === 'diameter' ? { size: 'diameter' as const } : {}),
     ...(tol ? { tolerance: tol } : {}),
     ...(a.text ? { text: a.text } : {}),
     numbers: style.numbers,
@@ -463,7 +536,7 @@ function chooseRefs(
 }
 
 /** The driving expression a promoted annotation shows (its source's value). */
-function sourceExpr(part: Part, a: Annotation): Expr | undefined {
+export function sourceExpr(part: Part, a: Annotation): Expr | undefined {
   const s = 'source' in a ? a.source : undefined;
   if (!s) return undefined;
   const f = part.features.find((x) => x.id === s.featureId);
@@ -502,6 +575,17 @@ function promotedMismatch(
   return Math.abs(Math.abs(v) - m) > 1e-6 * Math.max(1, Math.abs(v))
     ? 'differsFromModel'
     : undefined;
+}
+
+function candidateValue(p: Pending, input: ImportInput): number | undefined {
+  const a = p.annotation;
+  if (p.kind === 'existing') {
+    const r = input.resolutions.get(a.id);
+    return r?.state === 'ok' ? r.value : undefined;
+  }
+  const expr = sourceExpr(input.part, a);
+  const v = expr && input.evaluate?.(expr, a.kind === 'angle' ? 'angle' : 'length');
+  return typeof v === 'number' && Number.isFinite(v) ? Math.abs(v) : undefined;
 }
 
 /** Removes `text.count` (and an emptied `text`) from a promoted dimension. */
@@ -637,7 +721,16 @@ function sameMeasure(key: string, a: Where, b: Where): boolean {
 
 /** Marks every candidate that measures what another (or a placed annotation) measures. */
 /** How well a view shows a candidate: a promotion's sketch frame or feature direction decides, its anchors give the length. */
-function suitOf(p: Pending): (v: SolvedView) => number | null {
+function suitOf(p: Pending, input: ImportInput): (v: SolvedView) => number | null {
+  return (v) => {
+    const seen = seenIn(p, v, input);
+    if (seen !== undefined) return seen;
+    return turnedTo(p)(v);
+  };
+}
+
+/** The same from directions alone, whether or not it can be seen there. */
+function turnedTo(p: Pending): (v: SolvedView) => number | null {
   return (v) => {
     if (p.hint && p.hint.kind !== 'anchors') {
       if (hintSuit(p.hint, v) === null) return null;
@@ -839,11 +932,18 @@ function leaderRequest(
             [-2 * dx, -2 * dy],
           ];
     const lines = a.kind === 'holeCallout' ? 3 : 1;
+    const face = a.kind === 'chamfer' ? a.refs[0]?.name : undefined;
+    const profile = face ? faceProfile(v, input.projections?.get(v.view.id), face, an) : [];
+    const from = (to: Vec2): Vec2 => {
+      const s = profileToward(profile, to);
+      return s ? [(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2] : attachPoint(v, an);
+    };
     return {
       request: {
         key,
         viewId: v.view.id,
-        from: attachPoint(v, an),
+        from: from(options[0] as Vec2),
+        ...(profile.length > 0 ? { froms: options.map(from) } : {}),
         options,
         width: leaderWidth(a, undefined, style),
         height: (lines === 1 ? 2 : 1.6 * lines) * h,
@@ -852,6 +952,116 @@ function leaderRequest(
     };
   }
   return null;
+}
+
+const sizeOf = (v: SolvedView): Vec2 => {
+  const o = viewOutline(v);
+  return [o.max[0] - o.min[0], o.max[1] - o.min[1]];
+};
+
+/**
+ * The second look at radial dimensions and callouts, with everything else in its place: each stands
+ * where its text and leader are clearest of the views' lines, the other annotations and the sheet.
+ */
+function standClear(
+  input: ImportInput,
+  chosen: readonly { c: ImportCandidate; view: SolvedView; p: Pending }[],
+  views: ReadonlyMap<Id, ViewSolution>,
+  tight: ReadonlySet<string>,
+  noRoom: (c: ImportCandidate) => void,
+): void {
+  const { drawing } = input;
+  const resolutions = new Map(input.resolutions);
+  const annotations = new Map((input.part.annotations ?? []).map((a) => [a.id, a]));
+  for (const { c, p } of chosen) {
+    annotations.set(c.annotation.id, c.annotation);
+    if (resolutions.has(c.annotation.id)) continue;
+    const circle = p.layout?.[0]?.kind === 'circle' ? p.layout[0].radius : undefined;
+    const size = circle && (c.annotation.kind === 'diameter' ? 2 : 1) * circle;
+    const value = c.value ?? size;
+    resolutions.set(c.annotation.id, {
+      annotationId: c.annotation.id,
+      state: 'ok',
+      anchors: p.layout ?? [],
+      ...(value !== undefined ? { value } : {}),
+    });
+  }
+  const lay = (p: AnnotationPlacement): PlacedAnnotation | undefined => {
+    const v = views.get(p.viewId);
+    const a = annotations.get(p.annotationId);
+    const projection = input.projections?.get(p.viewId);
+    if (!v?.ok || !a) return undefined;
+    return layoutPlacement(p, a, {
+      view: v,
+      style: drawing.style,
+      standard: drawing.standard.gps,
+      evaluate: input.evaluate ?? (() => undefined),
+      annotations,
+      resolutions,
+      placed: new Map(),
+      ...(input.features ? { features: input.features } : {}),
+      ...(projection ? { projection } : {}),
+    });
+  };
+  const inks = new Map<Id, Ink>();
+  const inkOf = (sheetId: Id): Ink => {
+    let ink = inks.get(sheetId);
+    if (!ink) {
+      ink = sheetInk({
+        drawing,
+        sheetId,
+        views,
+        ...(input.projections ? { projections: input.projections } : {}),
+        ...(input.tables ? { tables: input.tables } : {}),
+      });
+      for (const p of drawing.placements) {
+        const v = views.get(p.viewId);
+        if (v?.ok && v.view.sheetId === sheetId) addInk(ink, lay(p)?.items ?? []);
+      }
+      inks.set(sheetId, ink);
+    }
+    return ink;
+  };
+  const movable = (c: ImportCandidate) => {
+    const l = c.placement?.layout;
+    if (l?.kind === 'radial') return true;
+    const free: Annotation['kind'][] = ['chamfer', 'holeCallout', 'note'];
+    return l?.kind === 'leader' && l.attach.kind === 'ref' && free.includes(c.annotation.kind);
+  };
+  for (const { c, view } of chosen)
+    if (c.placement && !movable(c) && !tight.has(c.key))
+      addInk(inkOf(view.view.sheetId), lay(c.placement)?.items ?? []);
+  const h = drawing.style.text.dimension;
+  for (const { c, view } of chosen) {
+    if (!c.placement) continue;
+    if (!movable(c)) {
+      if (tight.has(c.key)) noRoom(c);
+      continue;
+    }
+    const l = c.placement.layout;
+    const places =
+      l.kind === 'radial'
+        ? radialPlaces(l, h)
+        : l.kind === 'leader'
+          ? [l, ...leaderPlaces(l, h)]
+          : [];
+    // Without anchors it is not laid out here; the build says what is missing.
+    if (!lay(c.placement)?.textBox.length) continue;
+    const ink = inkOf(view.view.sheetId);
+    // Room towards the frame for the view to grow with the model, and to move as its parent does.
+    const grow = (input.headroom ?? 0.1) * Math.max(...sizeOf(view));
+    const { min, max } = ink.frame;
+    const frame: Box2 = {
+      min: [min[0] + grow, min[1] + grow],
+      max: [max[0] - grow, max[1] - grow],
+    };
+    const best = clearestPlace(c.placement, places, lay, { ...ink, frame });
+    if (!best) noRoom(c);
+    else {
+      c.placement.layout = best.layout;
+      addInk(ink, best.placed.items);
+    }
+  }
 }
 
 /** Builds the import plan (deterministic for a given `newId` sequence). */
@@ -926,7 +1136,7 @@ export function planImport(input: ImportInput): ImportPlan {
     });
   }
   markDuplicates(pending, annotations, input, (p) => {
-    const v = chooseView(p.annotation, suitOf(p), input);
+    const [v] = viewsFor(p.annotation, suitOf(p, input), input);
     if (!v) return 1e9;
     return (
       (KIND_ORDER[v.view.kind] ?? 9) * 1e4 + drawing.views.findIndex((x) => x.id === v.view.id)
@@ -952,6 +1162,8 @@ export function planImport(input: ImportInput): ImportPlan {
       annotation: p.annotation,
       checked: p.checked,
     };
+    const value = candidateValue(p, input);
+    if (value !== undefined) c.value = value;
     byIndex[slot.get(p) ?? 0] = c;
     if (p.reason) {
       c.reason = p.reason;
@@ -959,17 +1171,21 @@ export function planImport(input: ImportInput): ImportPlan {
       c.checked = false;
       continue;
     }
-    const suit = suitOf(p);
+    const suit = suitOf(p, input);
     const a = p.annotation;
     const boundTo = a.kind === 'geometricTolerance' && a.appliesTo ? a.appliesTo : fos.get(a.id);
     const preferId = boundTo ? viewOf.get(boundTo) : undefined;
     const preferred = preferId ? input.views.get(preferId) : undefined;
-    const view = preferred?.ok && suit(preferred) !== null ? preferred : chooseView(a, suit, input);
+    const views = viewsFor(a, suit, input);
+    const asked = views.find((v) => v.view.id === input.viewFor?.get(p.key));
+    const view = asked ?? (preferred?.ok && suit(preferred) !== null ? preferred : views[0]);
     if (!view) {
-      c.reason = 'noSuitableView';
+      const turned = viewsFor(a, turnedTo(p), input).length > 0;
+      c.reason = turned || a.kind === 'chamfer' ? 'notVisible' : 'noSuitableView';
       c.checked = false;
       continue;
     }
+    c.views = views.map((v) => v.view.id);
     c.viewId = view.view.id;
     viewOf.set(a.id, view.view.id);
     chosen.push({ c, view, p });
@@ -986,8 +1202,12 @@ export function planImport(input: ImportInput): ImportPlan {
     const a = c.annotation;
     const placementId = input.newId();
     const lanes = a.kind === 'linear' || a.kind === 'aligned' || a.kind === 'ordinate';
-    const ls = lanes ? laneSideAndSpan(a, p.layout, p.hint, view) : null;
-    if (lanes && ls) {
+    const ls = lanes
+      ? laneSideAndSpan(a, p.layout, p.hint, view)
+      : a.kind === 'diameter'
+        ? diameterSideAndSpan(p.layout?.[0], view)
+        : null;
+    if ((lanes || a.kind === 'diameter') && ls) {
       const placement: AnnotationPlacement = {
         id: placementId,
         viewId: view.view.id,
@@ -1034,29 +1254,30 @@ export function planImport(input: ImportInput): ImportPlan {
     ...(input.moveViews ? { moveViews: true } : {}),
     leaders,
   });
+  const noRoom = (c: ImportCandidate) => {
+    delete c.placement;
+    delete c.viewId;
+    c.reason = 'layoutDoesNotFit';
+    c.checked = false;
+  };
+  const tight = new Set<string>();
   for (const c of candidates) {
     const option = lanePlan.leaders.get(c.key);
     if (option !== undefined) {
-      if (option === null) {
-        delete c.placement;
-        delete c.viewId;
-        c.reason = 'layoutDoesNotFit';
-        c.checked = false;
-      } else leaderApply.get(c.key)?.(option);
+      if (option === null) tight.add(c.key);
+      else leaderApply.get(c.key)?.(option);
       continue;
     }
     const placement = lanePlacement.get(c.key);
     const r = lanePlan.results.get(c.key);
     if (!placement || !r) continue;
     if ('fail' in r) {
-      delete c.placement;
-      delete c.viewId;
-      c.reason = 'layoutDoesNotFit';
-      c.checked = false;
+      noRoom(c);
       continue;
     }
     placement.layout = { kind: 'lane', side: r.side, lane: r.lane };
   }
+  standClear(input, chosen, lanePlan.views, tight, noRoom);
   // A frame bound to a size dimension placed in the same view sits under that dimension's text.
   const placementOf = new Map(chosen.map(({ c }) => [c.annotation.id, c.placement]));
   for (const { c } of chosen) {

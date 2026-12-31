@@ -15,6 +15,7 @@ import {
   newDrawing,
   openDemo,
   panelTab,
+  placeHere,
   sameShapes,
   sheetStill,
   sheetToPage,
@@ -527,7 +528,10 @@ test.describe('annotations', () => {
     await expect(page.locator('[data-severity="attention"]').first()).toContainText(
       'Needs attention',
     );
-    await expect(page.getByTestId('attention-panel')).not.toContainText('Ø6');
+    // The list may tell the old value, but only as what it was.
+    const list = (await page.getByTestId('attention-panel').innerText()).replaceAll(', was Ø6', '');
+    expect(list).not.toContain('Ø6');
+    await expect(page.getByTestId('attention-panel')).toContainText(', was Ø6');
     // Selecting one: the inspector shows no number either (T1 holds in the tolerance field too).
     const flagged = (await drawing(page).placements()).find((x) => x.attention && x.text);
     if (flagged?.text) {
@@ -769,7 +773,7 @@ test('the title block is edited inline: bound values show, overrides are badged 
   await panelTab(page, 'Title block').click();
   await expect(page.getByTestId('slot-badge-partNumber')).toHaveText('Overrides the model');
   await expect(row.getByRole('textbox')).toHaveValue('BR-100');
-  await expect(row).toContainText('The model says: Demo bracket');
+  await expect(row).toContainText('Demo bracket');
   expect((await drawing(page).state()).texts).toContain('BR-100');
   await a11y(page);
 
@@ -1590,6 +1594,7 @@ test.describe('ordinate and chamfer dimensions (P1)', () => {
     await expect
       .poll(async () => (await drawing(page).state()).resolutions.find((r) => r.id === a.id)?.state)
       .toBe('ok');
+    await placeHere(page);
     expect((await app(page).history()).past.at(-1)?.label).toBe('Add chamfer callout');
     // The numbers are the feature's: distance and angle, never a placeholder.
     await expect
@@ -1599,7 +1604,7 @@ test.describe('ordinate and chamfer dimensions (P1)', () => {
       .toBe(true);
     // A second callout for the same chamfer is not made.
     await click(page, pick.at);
-    await expect(page.getByTestId('drawing-toast')).toContainText('already has a callout');
+    await expect(page.getByTestId('drawing-toast')).toContainText('callout is already on');
     expect(await annotations(page)).toHaveLength(1);
     await a11y(page);
   });

@@ -67,7 +67,13 @@ export type ProjectedCircle =
   | { kind: 'sideOn'; center: Vec2; radius: number; across: Vec2 }
   | { kind: 'oblique' };
 
-/** How a circle anchor appears in a view (tolerance 1e-6 on the normal). */
+/**
+ * Cosine to the view's direction up to which a face or an axis is seen edge-on. A component of an
+ * assembly is where its mates put it, and those hold within 1e-6 rad.
+ */
+export const EDGE_ON = 2e-6;
+
+/** How a circle anchor appears in a view (tolerance `EDGE_ON` on the normal). */
 export function projectCircle(
   v: SolvedView,
   a: Extract<AnnotationAnchor, { kind: 'circle' }>,
@@ -77,7 +83,7 @@ export function projectCircle(
   const center = partToSheet(v, a.center);
   const radius = a.radius * v.scale;
   if (Math.abs(Math.abs(c) - 1) < 1e-6) return { kind: 'faceOn', center, radius };
-  if (Math.abs(c) < 1e-6) {
+  if (Math.abs(c) < EDGE_ON) {
     const axis = norm2([dot3(n, v.frame.x), dot3(n, v.frame.y)]);
     return { kind: 'sideOn', center, radius, across: [-axis[1], axis[0]] };
   }
@@ -93,7 +99,7 @@ export function projectedSegment(v: SolvedView, a: AnnotationAnchor): [Vec2, Vec
   }
   if (a.kind === 'plane') {
     // Edge-on: the normal lies in the view plane.
-    if (Math.abs(dot3(norm3(a.normal), v.frame.n)) > 1e-6) return null;
+    if (Math.abs(dot3(norm3(a.normal), v.frame.n)) > EDGE_ON) return null;
     return extremePair(a.outline.map((p) => partToSheet(v, p)));
   }
   return null;
@@ -225,7 +231,7 @@ export function torusMeridian(
   angle: number,
 ): { center: Vec2; radius: number } | null {
   const axis = norm3(a.axis);
-  if (Math.abs(dot3(axis, v.frame.n)) > 1e-6) return null;
+  if (Math.abs(dot3(axis, v.frame.n)) > EDGE_ON) return null;
   const across = norm3(cross3(axis, v.frame.n));
   const c = partToSheet(v, a.center);
   const plus = partToSheet(v, add3(a.center, scale3(across, a.major)));

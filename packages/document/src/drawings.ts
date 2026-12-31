@@ -24,7 +24,7 @@ import type {
 } from '@wren-cad/contracts';
 import { GPS_STANDARDS, gpsFamily, REF_POINTS, SURFACE_FINISH_STANDARDS } from './annotations';
 import { Checker, isObj, isSortedById, type Obj, sortedById } from './check';
-import { subjectPart } from './command-support';
+import { subjectOf } from './command-support';
 
 // ---------------------------------------------------------------------------------------------
 // Enumerations
@@ -488,6 +488,18 @@ export function checkDrawing(c: Checker, d: unknown, at: string): void {
   if (d.partsList !== undefined && c.obj(d.partsList, `${at}.partsList`)) {
     c.oneOf(d.partsList.level, `${at}.partsList.level`, ['top', 'parts'] as const);
   }
+  if (d.uncut !== undefined && c.arr(d.uncut, `${at}.uncut`)) {
+    if (d.uncut.length === 0) c.err(`${at}.uncut must be absent when it is empty`);
+    if (isObj(d.subject) && d.subject.kind !== 'assembly')
+      c.err(`${at}.uncut is only in a drawing of an assembly`);
+    d.uncut.forEach((p, i) => {
+      if (!c.arr(p, `${at}.uncut[${i}]`)) return;
+      if (p.length === 0) c.err(`${at}.uncut[${i}] needs at least one component`);
+      p.forEach((id, k) => {
+        c.nonEmpty(id, `${at}.uncut[${i}][${k}]`);
+      });
+    });
+  }
   each('markup', checkMarkup, true);
 }
 
@@ -670,6 +682,12 @@ export interface DrawingNote {
   message: string;
 }
 
+/** Component paths as a set: sorted, each once. */
+export function sortedPaths(paths: readonly Id[][]): Id[][] {
+  const byKey = new Map(paths.map((p) => [p.join('\u0000'), p]));
+  return [...byKey].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, p]) => p);
+}
+
 /** A component has one balloon in a view. */
 export const balloonKey = (b: Pick<Balloon, 'viewId' | 'path'>): string =>
   [b.viewId, ...b.path].join('\u0000');
@@ -690,7 +708,8 @@ export const balloonKey = (b: Pick<Balloon, 'viewId' | 'path'>): string =>
  */
 export function normalizeDrawing(
   d: Drawing,
-  part: Part | undefined,
+  /** What it shows: its placements are of these annotations. */
+  subject: Pick<Part, 'annotations'> | undefined,
   notes: DrawingNote[] = [],
 ): Drawing {
   const note = (kind: DrawingNote['kind'], message: string): void => {
@@ -707,7 +726,7 @@ export function normalizeDrawing(
 
   const views = sortedById(d.views.map((v) => sheetOf(v, 'viewMovedToFirstSheet', 'a view')));
   const viewIds = new Set(views.map((v) => v.id));
-  const annotationIds = part ? new Set((part.annotations ?? []).map((a) => a.id)) : undefined;
+  const annotationIds = subject ? new Set((subject.annotations ?? []).map((a) => a.id)) : undefined;
 
   let placements = sortedById(d.placements);
   if (annotationIds) {
@@ -750,6 +769,10 @@ export function normalizeDrawing(
   const notesList = sortedById(d.notes.map((n) => sheetOf(n, 'itemMovedToFirstSheet', 'a note')));
 
   const out: Drawing = { ...d, views, placements, centerMarks, tables, notes: notesList };
+  if (d.uncut) {
+    if (d.uncut.length === 0) delete out.uncut;
+    else out.uncut = sortedPaths(d.uncut);
+  }
   if (d.balloons) {
     const taken = new Set<string>();
     out.balloons = sortedById(d.balloons).filter((b) => {
@@ -802,8 +825,7 @@ export function normalizeDrawings(doc: WrenDoc): { doc: WrenDoc; notes: DrawingN
   const notes: DrawingNote[] = [];
   let changed = false;
   const drawings = doc.drawings.map((d) => {
-    const part = subjectPart(doc, d);
-    const n = normalizeDrawing(d, part, notes);
+    const n = normalizeDrawing(d, subjectOf(doc, d.subject), notes);
     if (n !== d) changed = true;
     return n;
   });

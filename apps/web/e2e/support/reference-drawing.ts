@@ -858,6 +858,10 @@ export async function dimensionTool(
       spots.set(outline, spots.get(outline) as V2[]);
     }
   }
+  /** The plain size of a hole's circle: the prompt offers it beside the hole's callout. */
+  const plain = page
+    .getByTestId('prompt-chip')
+    .getByRole('button', { name: /^Ø[\d.,]+( tap drill)?$/ });
   let created = false;
   const toasts: string[] = [];
   for (let attempt = 0; attempt < 3 && !created; attempt++) {
@@ -875,6 +879,10 @@ export async function dimensionTool(
           );
         // The pick did not register (the view was rebuilding under the click): start again.
         if (!waiting) break;
+        if (d.kind === 'diameter' && (await plain.isVisible())) {
+          await plain.click();
+          break;
+        }
       }
     }
     const said = await page
@@ -900,6 +908,8 @@ export async function dimensionTool(
       note: `the ${toolName} tool made nothing from ${seq.map((s) => s.e.construction || s.e.name || s.e.cut || `outline of ${s.e.face}`).join(' + ')}${toast || toasts.length ? ` (${[...new Set([...toasts, toast].filter(Boolean))].join('; ')})` : ''}`,
     };
   }
+  // It is on the pointer: another tool leaves it where it was put by itself.
+  await page.locator('[data-tool="select"]').click();
   const made = (await annotations(page)).find((a) => !before.has(a.id));
   // A linear dimension across a round part: the tool made its diameter, which is still selected.
   if (d.kind === 'linear' && made?.kind === 'diameter') await formLinearAcross(page, d, made.id);
@@ -999,7 +1009,7 @@ async function chamferTool(
         .getByTestId('drawing-toast')
         .innerText({ timeout: 500 })
         .catch(() => '');
-  await page.keyboard.press('Escape');
+  await page.locator('[data-tool="select"]').click();
   if (!created)
     return { note: `the Chamfer tool made nothing from ${near.name}${toast ? ` (${toast})` : ''}` };
   return { id: ((await annotations(page)).find((a) => !before.has(a.id)) as Annotation).id };

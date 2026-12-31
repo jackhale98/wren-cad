@@ -19,13 +19,17 @@ import { type Observable, observable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
 import { ensureDrawingSupport } from '../doc/drawing-support';
 import type { Bounds } from '../model/faces';
+import { withLastValues } from './adapters';
 import type { AssemblySource } from './assembly-source';
 import { ConfigDataSource, modelKey } from './config-data';
 import { host } from './host';
+import { endPlacing, placingKey } from './interact-place';
 import { createDrawingKernel, type DrawingKernel } from './kernel';
-import { newDrawing, ratioExpr, suggestScale, usableArea } from './model';
+import { drawingName, newDrawing, ratioExpr, suggestScale, usableArea } from './model';
 import { removePlacement } from './ops-annot';
 import { removeBalloon } from './ops-balloons';
+import { removeMark } from './ops-marks';
+import { removeSheetNote } from './ops-notes';
 import { recallSheet } from './ops-sheets';
 import { removeTable } from './ops-tables';
 import { removeView } from './ops-views';
@@ -266,6 +270,8 @@ export class DrawingController {
     else if (sel?.kind === 'placement') removePlacement(this, sel.id);
     else if (sel?.kind === 'table') removeTable(this, sel.id);
     else if (sel?.kind === 'balloon') removeBalloon(this, sel.id);
+    else if (sel?.kind === 'mark') removeMark(this, sel.id);
+    else if (sel?.kind === 'note') removeSheetNote(this, sel.id);
   }
 
   /**
@@ -297,7 +303,10 @@ export class DrawingController {
     const draft = newDrawing({
       id,
       sheetId: host.ulid(),
-      name: `${shown.name} drawing`,
+      name: drawingName(
+        shown.name,
+        doc.drawings.map((d) => d.name),
+      ),
       subject: shown.subject,
       defaults: chosen,
       scale: 1,
@@ -480,7 +489,7 @@ export class DrawingController {
         this.builds++;
         this.ui.set((s) => ({
           ...s,
-          built: r.built,
+          built: withLastValues(r.built, s.built),
           pending: false,
           error: null,
           phase: 'drawing',
@@ -527,7 +536,12 @@ export class DrawingController {
 
   /** Applies a document command as one undo step (or coalesced with `key`). */
   apply(command: Command, label: string, key?: string): boolean {
-    return this.wb.apply(command, label, key);
+    // Another edit (the inspector's, say) leaves a dimension that is on the pointer where it is.
+    const { placing } = this.ui.get();
+    const joins = placing !== null && key === placingKey(placing);
+    if (placing && !joins) endPlacing(this);
+    // Placing a new dimension is part of making it: the step keeps its name.
+    return this.wb.apply(command, joins ? undefined : label, key);
   }
 
   /** Reverts an uncommitted drag group: the state from before the drag, nothing in history. */
@@ -548,6 +562,7 @@ export class DrawingController {
   }
 
   setTool(tool: DrawingTool): void {
+    if (this.ui.get().placing) endPlacing(this);
     this.ui.set((s) => ({
       ...s,
       tool,

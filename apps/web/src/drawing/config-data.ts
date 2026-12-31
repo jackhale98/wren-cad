@@ -10,7 +10,9 @@
 
 import type {
   AnchorAnswer,
+  AnnotationAnchor,
   AnnotationResolution,
+  EntityRef,
   Id,
   RegenResult,
   RegenSlot,
@@ -22,9 +24,11 @@ import {
   type ConstructionCandidate,
   constructionCandidates,
   constructionQueries,
+  type RoundFaces,
 } from '@wren-cad/drawing';
 import type { Workbench } from '../app/workbench';
 import { host } from './host';
+import { roundsOf, threadsOf } from './rounds';
 
 export interface ConfigData {
   configId: Id | null;
@@ -41,6 +45,10 @@ export interface ConfigData {
    * when the worker cannot answer (nothing is offered then, never a guess).
    */
   construction: readonly ConstructionCandidate[];
+  /** Its cylinders and threads, for centre lines and cosmetic threads. */
+  rounds: RoundFaces;
+  /** Where the entities are that the drawing's own points follow (a cut line, a detail's centre). */
+  anchors: ReadonlyMap<string, AnnotationAnchor>;
 }
 
 export type ConfigLookup =
@@ -58,6 +66,7 @@ export type ShapeFor = (partId: Id, slot: RegenSlot) => Promise<Result<ShapeForD
 export class ConfigDataSource {
   private readonly byResult = new WeakMap<RegenResult, Promise<ConfigData>>();
   private readonly others = new Map<string, ConfigData>();
+  private readonly known = new WeakMap<RegenResult, Map<string, AnnotationAnchor | null>>();
 
   constructor(
     private readonly wb: Workbench,
@@ -69,7 +78,8 @@ export class ConfigDataSource {
     this.others.clear();
   }
 
-  async get(configId: Id | null): Promise<ConfigLookup> {
+  /** `refs`: what else the drawing needs to know the place of. */
+  async get(configId: Id | null, refs: readonly EntityRef[] = []): Promise<ConfigLookup> {
     const { wb } = this;
     const doc = wb.doc;
     const part = wb.partIn(doc); // the drawing's: opening a drawing opens its part
@@ -91,7 +101,8 @@ export class ConfigDataSource {
         const data = await pending;
         // Mass arrives later than geometry: refresh the figure without rebuilding the shape.
         const mass = massOf(view.result, view.doc);
-        return { ok: true, data: mass === data.mass ? data : { ...data, ...withMass(mass) } };
+        const anchors = await this.anchorsOf(part.id, 'main', view.result, refs);
+        return { ok: true, data: { ...data, anchors, ...withMass(mass) } };
       } catch (e) {
         this.byResult.delete(view.result);
         return { ok: false, reason: 'error', message: messageOf(e) };
@@ -99,7 +110,9 @@ export class ConfigDataSource {
     }
 
     const resolved = host.resolveConfiguration(doc, part.id, configId).doc;
-    const key = `${part.id}|${host.keyOf(configId)}|${modelKey(resolved)}`;
+    // Its slot closes after the regen, so the refs are asked for there and are part of the key.
+    const asked = [...new Set(refs.map((r) => r.name))].sort().join('|');
+    const key = `${part.id}|${host.keyOf(configId)}|${modelKey(resolved)}|${asked}`;
     const hit = this.others.get(key);
     if (hit) return { ok: true, data: hit };
     const modeling = wb.modeling;
@@ -122,6 +135,7 @@ export class ConfigDataSource {
       let data: ConfigData;
       try {
         data = await this.make(part.id, slot, configId, resolved, result);
+        data.anchors = await this.anchorsOf(part.id, slot, result, refs);
       } finally {
         void modeling.port.closePart(part.id, slot).catch(() => {});
       }
@@ -145,6 +159,9 @@ export class ConfigDataSource {
     if (!shape.ok) throw new Error(shape.error.message);
     // Asked here, while the slot is still open (the other configurations' slots close after).
     const construction = await this.constructionOf(partId, slot, doc);
+    const meshes = result.bodies.map((b) => b.mesh);
+    const port = this.wb.modeling?.port;
+    const threads = port ? await threadsOf(port, doc, partId, slot, meshes) : [];
     return {
       configId,
       doc,
@@ -152,8 +169,38 @@ export class ConfigDataSource {
       resolutions: new Map((result.annotations ?? []).map((r) => [r.annotationId, r])),
       shape: shape.value,
       construction,
+      rounds: roundsOf(meshes, threads),
+      anchors: new Map(),
       ...withMass(massOf(result, doc)),
     };
+  }
+
+  /** Where `refs` are in a regen, by name; one that does not resolve is left out. */
+  private async anchorsOf(
+    partId: Id,
+    slot: RegenSlot,
+    result: RegenResult,
+    refs: readonly EntityRef[],
+  ): Promise<ReadonlyMap<string, AnnotationAnchor>> {
+    const known = this.known.get(result) ?? new Map<string, AnnotationAnchor | null>();
+    this.known.set(result, known);
+    const missing = refs.filter((r) => !known.has(r.name));
+    const port = this.wb.modeling?.port;
+    if (missing.length > 0 && port?.annotationAnchors) {
+      const r = await port.annotationAnchors(
+        partId,
+        missing.map((ref) => ({ ref })),
+        slot,
+      );
+      if (r.ok)
+        for (const [i, ref] of missing.entries()) known.set(ref.name, r.value[i]?.anchor ?? null);
+    }
+    const out = new Map<string, AnnotationAnchor>();
+    for (const { name } of refs) {
+      const a = known.get(name);
+      if (a) out.set(name, a);
+    }
+    return out;
   }
 
   /** One `annotationAnchors` call for the part's construction refs in `slot`. */

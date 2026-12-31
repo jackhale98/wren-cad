@@ -70,7 +70,7 @@ function Row({
   return (
     <div className="flex flex-col gap-1" data-slot={r.slot} data-source={r.source}>
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-xs font-medium text-fg-muted">
+        <label htmlFor={id} className="shrink-0 text-xs font-medium text-fg-muted">
           {r.caption}
         </label>
         {BADGE[r.source] ? (
@@ -102,21 +102,23 @@ function Row({
             size === 'touch' ? 'h-11 text-sm' : 'h-8',
           )}
         />
+        {/* The model's value is on the field's line: an override moves no field below it. */}
         {r.source === 'override' ? (
           <button
             type="button"
-            aria-label={`Use the model’s value for ${r.caption}`}
-            title={`Model: ${r.bound ?? ''}`}
+            aria-label={`Use the model’s value for ${r.caption}: ${r.bound || 'nothing'}`}
+            title={`Model: ${r.bound || 'nothing'}`}
             onClick={() => onEdit(r.slot, null)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-control text-fg-muted hover:bg-surface-2"
+            className={cn(
+              'flex max-w-[45%] shrink-0 items-center gap-1 rounded-control px-2 text-xs text-fg-muted hover:bg-surface-2',
+              size === 'touch' ? 'h-11' : 'h-8',
+            )}
           >
-            <RotateCcw className="size-4" />
+            <RotateCcw className="size-4 shrink-0" />
+            <span className="truncate">{r.bound || 'nothing'}</span>
           </button>
         ) : null}
       </div>
-      {r.source === 'override' ? (
-        <p className="text-2xs text-fg-subtle">The model says: {r.bound || 'nothing'}</p>
-      ) : null}
       {r.warnings?.map((w) => (
         <p key={w} className="flex items-center gap-1 text-2xs text-warning-text">
           <TriangleAlert className="size-3 shrink-0" aria-hidden /> {w}

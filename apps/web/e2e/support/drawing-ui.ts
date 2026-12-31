@@ -34,6 +34,7 @@ export interface DrawingState {
     scale: number | null;
     outline: { min: [number, number]; max: [number, number] } | null;
     curves: number;
+    cut?: ([number, number] | null)[];
     problems: string[];
     clip: { center: [number, number]; radius: number } | null;
   }[];
@@ -58,6 +59,8 @@ export interface Edge {
   face?: string;
   /** M4.1: a section cut edge's model face. */
   cut?: string;
+  /** In a view of an assembly: the component. */
+  path?: string[];
   /** M4.1: a construction candidate's exact ref name (`edges(id, { construction: true })`). */
   construction?: string;
   /** M4.1: `visible`, `tangent`, `hidden` (as drawn) or `construction`. */
@@ -343,6 +346,16 @@ export async function drag(
       from.y + ((to.y - from.y) * i) / steps,
     );
   await page.mouse.up({ button });
+}
+
+/** Puts down the dimension that is on the pointer, where the pointer is. */
+export async function placeHere(page: Page): Promise<void> {
+  const chip = page.getByTestId('prompt-chip');
+  await expect(chip).toContainText('Click where the dimension goes');
+  await built(page);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(chip).not.toContainText('Click where the dimension goes');
 }
 
 export const panelTab = (page: Page, name: string) => page.getByRole('tab', { name });

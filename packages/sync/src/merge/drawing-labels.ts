@@ -15,6 +15,7 @@
 import type {
   Annotation,
   AnnotationPlacement,
+  Assembly,
   Balloon,
   CenterMark,
   DiffSubject,
@@ -248,6 +249,12 @@ const drawingIn = (d: WrenDoc | undefined, did: string): Drawing | undefined =>
   d?.drawings.find((x) => x.id === did);
 const partIn = (d: WrenDoc | undefined, pid: string | undefined): Part | undefined =>
   pid === undefined ? undefined : d?.parts.find((x) => x.id === pid);
+/** The part or the assembly of this id: both have annotations. */
+export const ownerIn = (
+  d: WrenDoc | undefined,
+  id: string | undefined,
+): Part | Assembly | undefined =>
+  partIn(d, id) ?? (id === undefined ? undefined : d?.assemblies.find((x) => x.id === id));
 
 /** An annotation's label read in the first version that has it, or `fallback`. */
 export function annotationLabelIn(
@@ -257,9 +264,8 @@ export function annotationLabelIn(
   fallback = 'a removed annotation',
 ): string {
   for (const d of docs) {
-    const part = partIn(d, pid);
-    const a = part?.annotations?.find((x) => x.id === aid);
-    if (a) return annotationLabel(a, part, d);
+    const a = ownerIn(d, pid)?.annotations?.find((x) => x.id === aid);
+    if (a) return annotationLabel(a, partIn(d, pid), d);
   }
   return fallback;
 }
@@ -268,13 +274,17 @@ export function annotationLabelIn(
 export const subjectPartId = (d: Drawing | undefined): string | undefined =>
   d?.subject?.kind === 'part' ? d.subject.partId : undefined;
 
+/** The part or the assembly a drawing shows: whose annotations it places. */
+export const subjectId = (d: Drawing | undefined): string | undefined =>
+  d?.subject?.kind === 'assembly' ? d.subject.assemblyId : subjectPartId(d);
+
 /** "Dimension Ø6 in View Front", read in `doc` (names that are gone there come from `docs`). */
 export function placementLabel(
   p: { annotationId: string; viewId: string },
   drawing: Drawing,
   docs: Docs,
 ): string {
-  const pid = subjectPartId(drawing);
+  const pid = subjectId(drawing);
   const annotation = annotationLabelIn(docs, pid, p.annotationId);
   let view: string | undefined;
   for (const d of docs) {

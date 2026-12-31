@@ -212,6 +212,20 @@ export function SheetOverlay({
         strokeDasharray={`${10 * mm} ${3 * mm} ${2 * mm} ${3 * mm}`}
       />,
     );
+  if (g?.kind === 'line')
+    for (const [i, m] of (g.marks ?? []).entries())
+      out.push(
+        <circle
+          key={`gm${i}`}
+          data-testid="cut-snap"
+          cx={m[0]}
+          cy={m[1]}
+          r={6 * mm}
+          fill="none"
+          stroke={ACCENT}
+          strokeWidth={1.5 * mm}
+        />,
+      );
   if (g?.kind === 'circle')
     out.push(
       <circle

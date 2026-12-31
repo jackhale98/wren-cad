@@ -6,15 +6,17 @@ import { EmptyState } from './EmptyState';
 export interface AttentionRow {
   key: string;
   severity: 'attention' | 'warning' | 'info';
-  /** Plain language: what is wrong and what it means. Never a stale value. */
+  /** Plain language: what is wrong, why, and what it means. */
   message: string;
   /** The grid zone on the sheet (`C4`). */
   zone?: string;
   sheet?: string;
-  /** The annotation or view it is about, for the title. */
+  /** The annotation or view it is about, with the value it had: `linear dimension, was 120 mm`. */
   title?: string;
   /** Whether "Reattach…" applies. */
   reattachable?: boolean;
+  /** What puts it right, to choose from here (a dimension without a direction). */
+  choices?: readonly { id: string; label: string }[];
 }
 
 export interface AttentionPanelProps {
@@ -22,8 +24,11 @@ export interface AttentionPanelProps {
   /** Selects the thing on the sheet. */
   onSelect(key: string): void;
   onReattach(key: string): void;
+  onChoose?(key: string, id: string): void;
   selectedKey?: string | null;
   size?: 'md' | 'touch';
+  /** Why the drawing could not be built from the model as it is: then the rows would be old. */
+  notBuilt?: string;
 }
 
 const ICON = {
@@ -43,13 +48,15 @@ const SEVERITY = { attention: 'Needs attention', warning: 'Check', info: 'Note' 
 /**
  * The drawing's needs-attention list: every dimension, frame or view that no longer resolves,
  * with where it is on the sheet and why. Search filters it; "Reattach…" lets the user pick the
- * geometry again (never a guess). An attention item never shows a value.
+ * geometry again (never a guess). A value that is lost is only ever told as past ("was 120 mm").
  */
 export function AttentionPanel({
   rows,
   onSelect,
   onReattach,
+  onChoose,
   selectedKey,
+  notBuilt,
   size = 'md',
 }: AttentionPanelProps) {
   const [q, setQ] = useState('');
@@ -63,6 +70,15 @@ export function AttentionPanel({
   }, [rows, q]);
   const touch = size === 'touch';
   const n = rows.filter((r) => r.severity === 'attention').length;
+  if (notBuilt) {
+    return (
+      <div data-testid="attention-panel">
+        <EmptyState icon={TriangleAlert} title="The drawing could not be brought up to date">
+          {notBuilt}
+        </EmptyState>
+      </div>
+    );
+  }
   if (rows.length === 0) {
     return (
       <div data-testid="attention-panel">
@@ -136,6 +152,20 @@ export function AttentionPanel({
                   ) : null}
                 </span>
               </button>
+              {r.choices && onChoose ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {r.choices.map((o) => (
+                    <Button
+                      key={o.id}
+                      variant="secondary"
+                      size={touch ? 'touch' : 'md'}
+                      onClick={() => onChoose(r.key, o.id)}
+                    >
+                      {o.label}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
               {r.reattachable ? (
                 <Button
                   variant="secondary"

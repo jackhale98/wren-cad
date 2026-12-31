@@ -80,6 +80,8 @@ export interface AnnotationInspectorProps {
   onChange(next: Annotation): void;
   onPlacement(next: AnnotationPlacement): void;
   onRemoveFromView(): void;
+  /** Whose annotation it is, for the words of Delete. */
+  owner?: 'part' | 'assembly';
   onDelete(): void;
   /** Needs attention: pick the geometry again. */
   onReattach?(): void;
@@ -90,6 +92,12 @@ export interface AnnotationInspectorProps {
    * (`Ø6 diameter`, `80 width`), and what it makes the datum (`median plane`, `axis`).
    */
   appliesTo?: { dimension: string; feature?: string; missing?: boolean };
+  /** What a linear dimension measures along; `value` null: not chosen yet. */
+  direction?: {
+    value: string | null;
+    options: readonly { id: string; label: string }[];
+    onChange(id: string): void;
+  };
   /**
    * M4.1 (ADR-095): a diameter of a circle, or that circle's size in linear form (refs [c, c] at
    * ['min', 'max'] along the view's x or y). The app rewrites the annotation and its placement in
@@ -503,6 +511,18 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
         </Section>
       ) : null}
 
+      {p.direction ? (
+        <Section title="Direction">
+          <Segmented
+            label="Direction it measures along"
+            size={sz}
+            value={p.direction.value ?? ''}
+            onChange={p.direction.onChange}
+            options={p.direction.options.map((o) => ({ value: o.id, label: o.label }))}
+          />
+        </Section>
+      ) : null}
+
       {isDimension(a) ? (
         <Section title="Value and tolerance">
           {a.source === undefined ? (
@@ -709,7 +729,7 @@ export function AnnotationInspector(p: AnnotationInspectorProps) {
           onClick={p.onDelete}
           data-testid="delete-annotation"
         >
-          Delete annotation from the part
+          Delete annotation from the {p.owner ?? 'part'}
         </Button>
       </Section>
     </div>
@@ -904,7 +924,7 @@ function FinishFields({ a, p, set, sz, input }: FieldProps<SurfaceFinishAnnotati
             label="Roughness limit"
             value={req?.value ?? ''}
             evaluate={p.evaluate}
-            unitHint="um"
+            unitHint="µm"
             onCommit={(t) =>
               set({ ...a, requirements: [{ parameter: 'Ra', ...(req ?? {}), value: t }] })
             }

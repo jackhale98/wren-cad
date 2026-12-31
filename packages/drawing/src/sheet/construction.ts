@@ -366,6 +366,8 @@ export function usedConstruction(
   annotations: ReadonlyMap<Id, Annotation>,
   resolutions: ReadonlyMap<Id, AnnotationResolution>,
   isConstruction: (name: string) => boolean = defaultIsConstruction,
+  /** Construction a placement brings with it: the pitch circle of the holes it dimensions. */
+  also?: (a: Annotation, r: AnnotationResolution) => readonly ConstructionCandidate[],
 ): ConstructionCandidate[] {
   const out: ConstructionCandidate[] = [];
   const seen = new Set<string>();
@@ -379,6 +381,11 @@ export function usedConstruction(
       seen.add(ref.name);
       out.push({ name: ref.name, anchor });
     });
+    for (const x of also?.(a, res) ?? []) {
+      if (seen.has(x.name)) continue;
+      seen.add(x.name);
+      out.push(x);
+    }
   }
   return out;
 }
