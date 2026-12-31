@@ -42,7 +42,8 @@ import {
 import { hitTest, type SheetPointer } from '@wren-cad/ui/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
-import { nextDatumLabel, refAnchors, refOf } from './ops-annot';
+import { lettersInUse, nextLetter } from './model';
+import { refAnchors, refOf } from './ops-annot';
 import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
 
@@ -175,14 +176,11 @@ export function notASize(a: Annotation): string | undefined {
 // ---------------------------------------------------------------------------------------------
 
 function datumBase(b: PartBuilt): Omit<DatumFeatureAnnotation, 'refs' | 'at'> {
-  const used = (b.part.annotations ?? []).flatMap((a) =>
-    a.kind === 'datumFeature' ? [a.label] : [],
-  );
   return {
     id: host.ulid(),
     kind: 'datumFeature',
     origin: { kind: 'drawing', drawingId: b.drawing.id },
-    label: nextDatumLabel(used),
+    label: nextLetter(lettersInUse(b)),
     standard: b.drawing.standard.gps,
   };
 }

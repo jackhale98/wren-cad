@@ -25,13 +25,14 @@ import { TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useObservable } from '../app/observable';
 import type { Workbench } from '../app/workbench';
-import { titleRows } from './adapters';
+import { attentionCount, titleRows } from './adapters';
 import { CONSTRUCTION_TOOLS } from './construction';
 import { DrawingController } from './controller';
 import { beginInteraction, currentSheet, nudgeText, viewHit } from './interact';
 import { SheetOverlay } from './Overlay';
 import { openImport } from './ops-annot';
 import { addPartsList, balloonAll, nudgeBalloon } from './ops-balloons';
+import { runHintAction } from './ops-holes';
 import {
   addSheet,
   deleteSheet,
@@ -223,7 +224,7 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
   const pendingNote = ui.pending ? (ui.progress ?? 'Updating from the model…') : null;
 
   // ---- panels ------------------------------------------------------------------------------
-  const attentionN = b ? b.build.attention.filter((e) => e.severity === 'attention').length : 0;
+  const attentionN = b ? attentionCount(b) : 0;
   const panelId: DrawingPanel = ui.panel;
   const selectedKey = ui.selected?.kind === 'placement' ? ui.selected.id : null;
   const inspector = b ? (
@@ -438,8 +439,16 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
             },
             dropSheet: ui.dropSheet,
           })}
-      {...(wb.store.canUndo() && !readOnly ? { onUndo: () => wb.undo() } : {})}
-      {...(wb.store.canRedo() && !readOnly ? { onRedo: () => wb.redo() } : {})}
+      {...(readOnly
+        ? {}
+        : {
+            history: {
+              canUndo: wb.store.canUndo(),
+              canRedo: wb.store.canRedo(),
+              undo: () => void wb.undo(),
+              redo: () => void wb.redo(),
+            },
+          })}
       actions={
         <div className="flex items-center gap-1.5 pl-1">
           {b?.drawing.configurationId !== undefined && b ? (
@@ -541,6 +550,10 @@ export default function DrawingRoute({ wb, id, tier, caps, onClose }: DrawingRou
               size={size}
               count={ui.hint?.picks.length ?? 0}
               onCancel={() => c.setTool('select')}
+              actions={(ui.hint?.actions ?? []).map((a) => ({
+                label: a.label,
+                onClick: () => void runHintAction(c, a.id),
+              }))}
             >
               {hintText}
             </PromptChip>

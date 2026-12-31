@@ -14,7 +14,7 @@ import type {
   SheetFormat,
 } from '@wren-cad/contracts';
 import { partsListRowOf, resolveInstancePath } from '@wren-cad/document';
-import { type AttentionEntry, LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
+import { type AttentionEntry, derivedViewLabel, LATEST_TEMPLATE_VERSION } from '@wren-cad/drawing';
 import { missingCharacters } from '@wren-cad/drawing/annotation';
 import { Button } from '@wren-cad/ui';
 import {
@@ -35,6 +35,7 @@ import {
 import { Ruler } from 'lucide-react';
 import { drawingDocument } from '../doc/drawing-support';
 import {
+  attentionCount,
   attentionRows,
   characteristicChoices,
   datumChoices,
@@ -50,6 +51,7 @@ import {
   viewRows,
 } from './adapters';
 import type { DrawingController } from './controller';
+import { lookWords } from './cut-snap';
 import {
   addVertex,
   cutKind,
@@ -61,7 +63,7 @@ import {
 import { exportDrawing } from './exports';
 import { host } from './host';
 import { drawnLeaderLayout, inspectorLeaderEdit } from './interact-leader';
-import { ratioExpr, scaleFromInput, scaleLabel, viewName } from './model';
+import { ratioExpr, scaleFromInput, scaleLabel, scaleText, viewName } from './model';
 import {
   commitImport,
   deleteAnnotation,
@@ -80,11 +82,14 @@ import {
 import {
   angleSectorOf,
   type DiameterForm,
+  type DirectionId,
   diameterFormOf,
+  directionChoice,
   fromNormalOf,
   setAngleFromNormal,
   setAngleSector,
   setDiameterForm,
+  setDirection,
 } from './ops-forms';
 import { addSheet, deleteSheet, moveViewToSheet, planViewMove, sheetContents } from './ops-sheets';
 import { removeTable, updateTable } from './ops-tables';
@@ -92,8 +97,12 @@ import {
   addBaseView,
   addIsoView,
   addStandardViews,
+  canAlign,
   childrenOf,
+  cutPositionsOf,
+  flipSection,
   removeView,
+  setAligned,
   updateView,
 } from './ops-views';
 import {
@@ -119,14 +128,6 @@ export function evalRatio(b: Built, text: string): EvalResult {
 }
 
 const evalLen = (c: DrawingController, e: Expr): EvalResult => c.wb.evaluate(e, 'length');
-
-function derivedLabel(v: DrawingView, scale: number | undefined, asme: boolean): string {
-  if (v.kind === 'section')
-    return asme ? `SECTION ${v.letter}-${v.letter}` : `${v.letter}–${v.letter}`;
-  if (v.kind === 'detail')
-    return asme ? `DETAIL ${v.letter}` : `${v.letter}${scale ? ` (${scaleLabel(scale)})` : ''}`;
-  return '';
-}
 
 /** Which exploded view of the assembly a view shows, and what it could show. */
 function explodedChoice(
@@ -179,9 +180,10 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
   const missing = typeof own === 'string' && !configs.some((k) => k.id === own);
   const sectionView = view.kind === 'section' ? (view as SectionView) : null;
   const children = childrenOf(b, view.id).length;
-  const half = sectionView ? toHalfSection(sectionView.cut, sectionView.look) : null;
+  const cutAt = sectionView ? cutPositionsOf(b, sectionView) : [];
+  const half = sectionView ? toHalfSection(sectionView.cut, sectionView.look, cutAt) : null;
   const move = planViewMove(b.drawing, view.id);
-  const offset = sectionView ? toOffsetSection(sectionView.cut, sectionView.look) : null;
+  const offset = sectionView ? toOffsetSection(sectionView.cut, sectionView.look, cutAt) : null;
   return (
     <ViewInspector
       kind={view.kind}
@@ -193,7 +195,7 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
         onChange: (id: Id) => void moveViewToSheet(c, view.id, id),
         ...(move.ok ? (move.note ? { note: move.note } : {}) : { blocked: move.message }),
       }}
-      scale={view.scale ?? ''}
+      scale={scaleText(view.scale ?? '')}
       inheritedScale={sv?.ok ? scaleLabel(sv.scale) : '1:1'}
       evaluateScale={(t) => evalRatio(b, t)}
       onScale={(t) => {
@@ -203,7 +205,7 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
         put(next as DrawingView, 'Change view scale');
       }}
       label={view.label ?? ''}
-      derivedLabel={derivedLabel(view, sv?.ok ? sv.scale : undefined, asme)}
+      derivedLabel={sv?.ok ? derivedViewLabel(sv, b.drawing) : ''}
       showLabel={
         view.showLabel !== false &&
         (view.showLabel === true || view.kind === 'section' || view.kind === 'detail')
@@ -255,42 +257,50 @@ export function ViewPanelBody({ c, b, size }: { c: DrawingController; b: Built; 
             onDistance: (distance: number) =>
               put({ ...view, layout: { kind: 'aligned', distance } } as DrawingView, 'Move view'),
           })}
+      {...(canAlign(view)
+        ? {
+            alignment: {
+              aligned: view.layout.kind === 'aligned',
+              parent: parent ? viewName(parent) : 'its parent',
+              onChange: (on: boolean) => void setAligned(c, view.id, on),
+            },
+          }
+        : {})}
       {...(sectionView
         ? {
             section: {
               letter: sectionView.letter,
-              look: sectionView.look,
+              ...(sv?.ok && sv.side ? { looking: lookWords([-sv.side[0], -sv.side[1]]) } : {}),
               depth: sectionView.depth ?? 'full',
-              aligned: sectionView.layout.kind === 'aligned',
               onLetter: (letter: string) =>
                 put({ ...sectionView, letter }, 'Change section letter'),
-              onFlip: () =>
-                put(
-                  { ...sectionView, look: sectionView.look === 'left' ? 'right' : 'left' },
-                  'Flip section',
-                ),
+              onFlip: () => void flipSection(c, sectionView.id),
               onDepth: (depth: 'full' | 'slice') =>
                 put({ ...sectionView, depth }, 'Change section depth'),
               cut: {
-                kind: cutKind(sectionView.cut),
-                points: sectionView.cut.map((p) =>
-                  p.kind === 'free'
-                    ? { x: p.at[0], y: p.at[1], editable: true }
-                    : { x: 0, y: 0, editable: false },
-                ),
+                kind: cutKind(sectionView.cut, cutAt),
+                points: sectionView.cut.map((p, i) => ({
+                  at: cutAt[i] ?? null,
+                  follows: p.kind === 'ref',
+                })),
                 // Edits read the cut where they land: two fields committed in a row must not
                 // overwrite each other with a build that has not caught up yet.
                 onMove: (i: number, axis: 'x' | 'y', value: number) => {
                   const cur = c.view(sectionView.id);
-                  const at = cur?.kind === 'section' ? cur.cut[i] : undefined;
-                  if (cur?.kind !== 'section' || at?.kind !== 'free') return;
-                  const to: [number, number] = axis === 'x' ? [value, at.at[1]] : [at.at[0], value];
-                  put({ ...cur, cut: moveVertex(cur.cut, i, to) }, 'Edit cut line');
+                  if (cur?.kind !== 'section') return;
+                  const p = cur.cut[i];
+                  const now = p?.kind === 'free' ? p.at : (cutPositionsOf(b, cur)[i] ?? null);
+                  const from = now ?? [0, 0];
+                  const to: [number, number] = axis === 'x' ? [value, from[1]] : [from[0], value];
+                  put({ ...cur, cut: moveVertex(cur.cut, i, to, now) }, 'Edit cut line');
                 },
                 onAdd: () => {
                   const cur = c.view(sectionView.id);
                   if (cur?.kind === 'section')
-                    put({ ...cur, cut: addVertex(cur.cut) }, 'Add cut vertex');
+                    put(
+                      { ...cur, cut: addVertex(cur.cut, cutPositionsOf(b, cur)) },
+                      'Add cut vertex',
+                    );
                 },
                 onRemove: (i: number) => {
                   const cur = c.view(sectionView.id);
@@ -395,6 +405,7 @@ export function AnnotationPanelBody({
   const applies = appliesToInfo(b, a, placement.viewId);
   // M4.1: a diameter's linear form, and an angle from its second face's normal.
   const form = 'source' in a && a.source ? undefined : diameterFormOf(b, a, placement);
+  const direction = directionChoice(b, a, placement);
   const fromNormal = fromNormalOf(a);
   const sector = angleSectorOf(a, res);
   return (
@@ -404,6 +415,14 @@ export function AnnotationPanelBody({
             diameterForm: {
               value: form,
               onChange: (f: DiameterForm) => setDiameterForm(c, placement.id, f),
+            },
+          }
+        : {})}
+      {...(direction
+        ? {
+            direction: {
+              ...direction,
+              onChange: (id: string) => void setDirection(c, a.id, placement.id, id as DirectionId),
             },
           }
         : {})}
@@ -620,8 +639,7 @@ export function ImportPanelBody({
     return (
       <div className="flex flex-col gap-3 px-4 pb-4">
         <p className="text-xs text-fg-muted">
-          Place the model’s dimensions and annotations on the views that show them true-length, in
-          one step.
+          Place the model’s dimensions and annotations on the views that show them, in one step.
         </p>
         <Button
           variant="primary"
@@ -655,6 +673,7 @@ export function ImportPanelBody({
           ),
         }))
       }
+      onView={(key, viewId) => void openImport(c, new Map(ui.importViews).set(key, viewId))}
       alreadyPlaced={plan.alreadyPlaced.length}
       notPromotable={notPromotable(plan)}
       onPlace={() => commitImport(c)}
@@ -710,6 +729,11 @@ export function AttentionPanelBody({
       onReattach={(key) => {
         const e = entries.find((x) => x.key === key);
         if (e?.subject.kind === 'annotation') startReattach(c, e.subject.annotationId);
+      }}
+      onChoose={(key, id) => {
+        const of = entries.find((x) => x.key === key)?.subject;
+        if (of?.kind === 'annotation' && of.placementId)
+          setDirection(c, of.annotationId, of.placementId, id as DirectionId);
       }}
     />
   );
@@ -798,7 +822,12 @@ export function SheetPanelBody({ c, b, size }: { c: DrawingController; b: Built;
           'Change projection method',
         )
       }
-      sheet={{ id: sheet.id, name: sheet.name, format: sheet.format, scale: sheet.scale }}
+      sheet={{
+        id: sheet.id,
+        name: sheet.name,
+        format: sheet.format,
+        scale: scaleText(sheet.scale),
+      }}
       sheets={d.sheets.map((s) => ({ id: s.id, name: s.name }))}
       onFormat={(format: SheetFormat) =>
         c.apply(
@@ -863,7 +892,7 @@ export function ExportPanelBody({
       {...(ui.pending
         ? { unavailable: 'The model is updating. Export is available in a moment.' }
         : {})}
-      attentionCount={b.build.attention.filter((e) => e.severity === 'attention').length}
+      attentionCount={attentionCount(b)}
       missingCharacters={b.build.sheets.flatMap((s) => {
         const characters = missingCharacters(
           s.list.items.flatMap((i) => (i.kind === 'text' ? [i.text] : [])),

@@ -16,6 +16,7 @@ import { flattenPrimitive } from '@wren-cad/drawing/annotation';
 import { constructionOf } from './construction';
 import type { DrawingController } from './controller';
 import { edgeAt, viewHit } from './interact-pick';
+import { cutPositionsOf } from './ops-views';
 
 export interface DrawingHooks {
   settled(): Promise<void>;
@@ -183,6 +184,8 @@ export interface DrawingHooks {
       problems: string[];
       /** A detail view's circle: centre (parent view plane, part mm) and radius. */
       clip: { center: [number, number]; radius: number } | null;
+      /** A section's vertices where they are now (parent view plane, part mm). */
+      cut?: ([number, number] | null)[];
     }[];
     placements: number;
     attention: { key: string; severity: string; message: string }[];
@@ -520,6 +523,7 @@ export function installDrawingHooks(c: DrawingController): void {
             outline: s?.ok ? viewOutline(s) : null,
             curves: b?.projections.get(v.id)?.curves.length ?? 0,
             problems: s && !s.ok ? s.problems.map((p) => p.kind) : [],
+            ...(b && v.kind === 'section' ? { cut: cutPositionsOf(b, v) } : {}),
             clip: s?.ok && s.clip ? { center: s.clip.center, radius: s.clip.radius } : null,
           };
         }),

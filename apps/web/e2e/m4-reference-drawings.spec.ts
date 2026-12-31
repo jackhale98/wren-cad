@@ -237,9 +237,10 @@ for (const part of PARTS) {
         // for stepped and L-shaped cuts, which are typed.)
         if (want.length > 2)
           want.forEach((pt, i) => {
-            const at = d.cut[i];
+            // One on a hole's centre line follows the hole: where it is now counts.
+            const at = s?.cut?.[i];
             const q = viewPlane(v.spec, pt as [number, number]);
-            expect(at?.kind === 'free' ? at.at : null, `cut point ${i}`).toEqual([
+            expect(at, `cut point ${i}`).toEqual([
               expect.closeTo(q[0], 2),
               expect.closeTo(q[1], 2),
             ]);

@@ -28,7 +28,7 @@ import {
   type PartGeometry,
   resolveConfiguration,
 } from '@wren-cad/document';
-import type { DrawnComponent } from '@wren-cad/drawing';
+import type { CosmeticThread, DrawnComponent, RoundFaces } from '@wren-cad/drawing';
 import { slotOf, summarizeMass } from '../app/config-model';
 import type { Workbench } from '../app/workbench';
 import { placedBounds } from '../assembly/geometry';
@@ -37,6 +37,7 @@ import { hash64 } from '../doc/content-key';
 import { recordOf } from '../doc/part-record';
 import { type Bounds, unionBounds } from '../model/faces';
 import type { Composition } from './kernel';
+import { roundsOf, threadsOf } from './rounds';
 
 /** One part in one configuration, ready to be drawn. */
 export interface DrawnPart {
@@ -45,6 +46,8 @@ export interface DrawnPart {
   geometry: PartGeometry;
   /** Points of its mesh, for the box of a part that is turned. */
   points: readonly Float32Array[];
+  /** Its cylinders and threads, in its own frame. */
+  rounds?: RoundFaces;
   /** kg; undefined without a material, or when it is not known. */
   mass?: number;
   problem?: { kind: 'failed' | 'mesh' | 'gone'; message: string };
@@ -58,6 +61,7 @@ export interface Pose {
   composition: Composition | null;
   bounds: Bounds;
   components: DrawnComponent[];
+  rounds: RoundFaces;
 }
 
 export type AssemblyLookup =
@@ -186,10 +190,13 @@ export class AssemblySource {
       const shape = await port.shapeForDrawing(partId, slot);
       if (!shape.ok) return failed(shape.error.message);
       const mass = summarizeMass(result.bodies)?.mass;
+      const meshes = result.bodies.map((b) => b.mesh);
+      const threads = await threadsOf(port, shown, partId, slot, meshes);
       return {
         shape: shape.value,
         geometry,
-        points: result.bodies.map((b) => b.mesh.positions),
+        points: meshes.map((m) => m.positions),
+        rounds: roundsOf(meshes, threads),
         ...(mass === undefined ? {} : { mass }),
       };
     } catch (e) {
@@ -257,6 +264,8 @@ export class AssemblyData {
     const placed: ComposedShape['parts'] = [];
     const shapes = new Map<string, ShapeForDrawing>();
     const components: DrawnComponent[] = [];
+    const threads: CosmeticThread[] = [];
+    const round = new Map<string, RoundFaces>();
     for (const leaf of this.leaves(configurationId)) {
       const part = this.partOf(leaf);
       if (!part?.shape) continue;
@@ -266,6 +275,14 @@ export class AssemblyData {
       shapes.set(part.shape.key, part.shape);
       placed.push({ shapeKey: part.shape.key, path: leaf.path, placement });
       components.push({ path: leaf.path, bounds: boxAt(part, placement) });
+      if (!part.rounds) continue;
+      round.set(leaf.path.join('/'), part.rounds);
+      for (const t of part.rounds.threads) {
+        const start = framePoint(placement, t.start);
+        const tip = framePoint(placement, t.start.map((v, k) => v + (t.into[k] as number)) as Vec3);
+        const into = tip.map((v, k) => v - (start[k] as number)) as Vec3;
+        threads.push({ ...t, path: leaf.path, start, into });
+      }
     }
     const bounds = unionBounds(components.map((c) => c.bounds)) ?? NOTHING;
     const shape = { key: `assembly:${hash64(JSON.stringify(placed))}`, parts: placed, bounds };
@@ -273,6 +290,10 @@ export class AssemblyData {
       composition: placed.length > 0 ? { shape, parts: [...shapes.values()] } : null,
       bounds,
       components,
+      rounds: {
+        isCylinder: (face, path) => round.get(path?.join('/') ?? '')?.isCylinder(face) ?? false,
+        threads,
+      },
     };
     this.poses.set(key, pose);
     return pose;

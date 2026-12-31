@@ -34,6 +34,7 @@ export interface DrawingState {
     scale: number | null;
     outline: { min: [number, number]; max: [number, number] } | null;
     curves: number;
+    cut?: ([number, number] | null)[];
     problems: string[];
     clip: { center: [number, number]; radius: number } | null;
   }[];

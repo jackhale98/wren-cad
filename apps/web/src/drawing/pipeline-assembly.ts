@@ -194,7 +194,7 @@ export async function runAssemblyPipeline(
   const titleBlock = (sheet: Sheet, index: number, count: number): TitleBlockData => {
     const scale = ev(sheet.scale, 'scalar');
     return {
-      title: doc.meta.name,
+      title: assembly.name,
       partNumber: details.partNumber,
       ...(details.description ? { description: details.description } : {}),
       ...(mass === undefined ? {} : { mass: mass * 1000, massUnit: mass < 1 ? 'g' : 'kg' }),
@@ -221,6 +221,7 @@ export async function runAssemblyPipeline(
     evaluateAnnotation: () => undefined,
     annotationIssues: () => [],
     projections,
+    rounds: (v) => poseOf(v)?.rounds,
     resolutions: () => undefined,
     titleBlock,
     ...(doc.drawingDefaults?.fields ? { projectFields: doc.drawingDefaults.fields } : {}),

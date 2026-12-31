@@ -12,6 +12,12 @@ import type {
   Part,
 } from '@wren-cad/contracts';
 import type { AttentionEntry, ImportPlan, TitleBlockCell } from '@wren-cad/drawing';
+import {
+  chamferText,
+  dimensionLabel,
+  evaluateTolerance,
+  labelText,
+} from '@wren-cad/drawing/annotation';
 import type {
   AttentionRow,
   CharacteristicChoice,
@@ -23,7 +29,15 @@ import type {
 import { drawingDocument } from '../doc/drawing-support';
 import { host } from './host';
 import { scaleLabel, viewName } from './model';
-import { annotationsOf, type Built, configurationsOf, type PartBuilt } from './pipeline';
+import { directionChoice } from './ops-forms';
+import { calloutText } from './ops-holes';
+import {
+  annotationsOf,
+  type Built,
+  chamferCalloutData,
+  configurationsOf,
+  type PartBuilt,
+} from './pipeline';
 
 const nameOfConfig = (b: Built, id: Id | null): string =>
   id === null
@@ -77,6 +91,15 @@ export function annotationTitle(a: Annotation | undefined): string {
   return a ? host.describeAnnotation(a) : 'annotation';
 }
 
+/** What a dimension without a direction can measure along. */
+function directionsFor(b: Built, e: AttentionEntry): AttentionRow['choices'] {
+  if (b.kind !== 'part' || e.subject.kind !== 'annotation') return undefined;
+  const { annotationId, placementId } = e.subject;
+  const a = annotationsOf(b).find((x) => x.id === annotationId);
+  const pl = b.drawing.placements.find((p) => p.id === placementId);
+  return a && pl ? directionChoice(b, a, pl)?.options : undefined;
+}
+
 /** One row per annotation or view: its entries (several can describe one problem) merge. */
 export function attentionRows(b: Built): AttentionRow[] {
   const annotations = new Map(annotationsOf(b).map((a) => [a.id, a]));
@@ -91,11 +114,13 @@ export function attentionRows(b: Built): AttentionRow[] {
           ? `v:${e.subject.viewId}`
           : e.key;
     const have = rows.get(subject);
+    const choices = e.issue?.kind === 'directionMissing' ? directionsFor(b, e) : undefined;
     const reattach = e.subject.kind === 'annotation' && (e.unresolved?.length ?? 0) > 0;
     if (have) {
       if (!have.message.includes(e.message)) have.message = `${have.message}. ${e.message}`;
       if (order[e.severity] < order[have.severity]) have.severity = e.severity;
       have.reattach ||= reattach;
+      if (choices) have.choices = choices;
       continue;
     }
     const a = e.subject.kind === 'annotation' ? annotations.get(e.subject.annotationId) : undefined;
@@ -107,6 +132,7 @@ export function attentionRows(b: Built): AttentionRow[] {
       key: e.key,
       severity: e.severity,
       message: e.message,
+      ...(choices ? { choices } : {}),
       ...(e.zone ? { zone: e.zone } : {}),
       ...(e.sheetId && b.drawing.sheets.length > 1 ? { sheet: sheets.get(e.sheetId) ?? '' } : {}),
       title: a
@@ -128,10 +154,15 @@ export function attentionRows(b: Built): AttentionRow[] {
   );
 }
 
+/** What the badge, the list's heading and the export's warning say: the list's own rows. */
+export const attentionCount = (b: Built): number =>
+  attentionRows(b).filter((r) => r.severity === 'attention').length;
+
 const REASON: Record<string, string> = {
   needsAttention: 'Needs attention in the model first',
   suppressed: 'Not in this configuration',
-  noSuitableView: 'No view shows it true-length',
+  noSuitableView: 'No view shows it true-length: add a view that does',
+  notVisible: 'Hidden or not in profile in every view: add a section or a view that shows it',
   noGeometry: 'No geometry to place it on',
   duplicate: 'Measures the same as another annotation',
   layoutDoesNotFit: 'No room for it on a view, even after moving views apart',
@@ -139,42 +170,105 @@ const REASON: Record<string, string> = {
   differsFromModel: 'The model no longer has this value (a later feature changed it)',
 };
 
+/** A driving value in words: what kind of dimension it is, of what. */
+const WORDS: Record<string, string> = {
+  hDistance: 'horizontal distance',
+  vDistance: 'vertical distance',
+  distance: 'distance',
+  length: 'length',
+  radius: 'radius',
+  diameter: 'diameter',
+  angle: 'angle',
+  offset: 'offset',
+  '/end/depth': 'depth',
+  '/radius': 'radius',
+  '/angle': 'angle',
+};
+
 function sourceName(part: Part, a: Annotation): string {
   const s = 'source' in a ? a.source : undefined;
   if (!s) return 'Annotation of the part';
   const f = part.features.find((x) => x.id === s.featureId);
-  if (s.kind === 'sketchDimension' && f?.type === 'sketch') {
-    const c = f.constraints.find((k) => k.id === s.constraintId);
-    return `${f.name}: ${c && 'name' in c && c.name ? c.name : (c?.kind ?? 'dimension')}`;
+  if (!f) return 'The model';
+  if (s.kind === 'feature') return f.name;
+  if (s.kind === 'featureField') return `${f.name}: ${WORDS[s.path] ?? 'size'}`;
+  const c = f.type === 'sketch' ? f.constraints.find((k) => k.id === s.constraintId) : undefined;
+  const named = c && 'name' in c && c.name;
+  return `${f.name}: ${named ? c.name : (WORDS[c?.kind ?? ''] ?? 'dimension')}`;
+}
+
+/** What a candidate will say on the sheet, `Ø40 H7`; undefined when that is not known. */
+function importText(b: PartBuilt, c: ImportPlan['candidates'][number]): string | undefined {
+  const a = c.annotation;
+  const { numbers } = b.drawing.style;
+  if (a.kind === 'note') return a.text.split('\n')[0];
+  if (a.kind === 'holeCallout') {
+    const f = b.main.doc.parts
+      .find((p) => p.id === b.part.id)
+      ?.features.find((x) => x.id === a.source.featureId);
+    return f?.type === 'hole' ? calloutText(b, f) : undefined;
   }
-  return f
-    ? `${f.name}${s.kind === 'featureField' ? `: ${s.path.split('/').filter(Boolean).join(' ')}` : ''}`
-    : 'The model';
+  if (a.kind === 'chamfer') {
+    const data = chamferCalloutData(b.main.doc, a);
+    return data?.distance === undefined ? undefined : chamferText(a.form, data, numbers);
+  }
+  if (c.value === undefined || !('tolerance' in a || host.ANNOTATION_DEFS[a.kind].valueForm))
+    return undefined;
+  const quantity = a.kind === 'angle' ? 'angle' : 'length';
+  const tolerance =
+    'tolerance' in a && a.tolerance
+      ? evaluateTolerance(a.tolerance, (e) => b.evaluateAnnotation(e, quantity))
+      : null;
+  const count = 'text' in a && typeof a.text === 'object' ? a.text : undefined;
+  return labelText(
+    dimensionLabel({
+      value: c.value,
+      quantity,
+      ...(a.kind === 'diameter' || a.kind === 'radius' ? { size: a.kind } : {}),
+      ...(tolerance ? { tolerance } : {}),
+      ...(count ? { text: count } : {}),
+      numbers,
+      fitDeviations: drawingDocument().fitToleranceDeviations,
+    }),
+  );
 }
 
 /** Why a candidate is not placed; a duplicate names what it repeats. */
 function reasonText(plan: ImportPlan, b: PartBuilt, c: ImportPlan['candidates'][number]): string {
   if (c.reason !== 'duplicate') return REASON[c.reason ?? ''] ?? c.reason ?? '';
   const of = c.duplicateOf;
+  const other = plan.candidates.find((x) => x.key === of);
   const repeated = of?.startsWith('annotation:')
     ? annotationsOf(b).find((a) => a.id === of.slice('annotation:'.length))
-    : plan.candidates.find((x) => x.key === of)?.annotation;
+    : other?.annotation;
+  if (other)
+    return `Measures the same as ${importText(b, other) ?? annotationTitle(repeated)}, ${sourceName(b.part, other.annotation)}`;
   const placed = of?.startsWith('annotation:') ? ' (already on the drawing)' : '';
   return repeated
     ? `Measures the same as ${annotationTitle(repeated)}${placed}`
     : 'Measures the same as another annotation';
 }
 
+const sentence = (t: string) => `${t.charAt(0).toUpperCase()}${t.slice(1)}`;
+
 export function importRows(plan: ImportPlan, b: PartBuilt): ImportRow[] {
   return plan.candidates.map((c) => {
     const view = c.viewId ? b.drawing.views.find((v) => v.id === c.viewId) : undefined;
     return {
       key: c.key,
-      title: annotationTitle(c.annotation),
-      detail: c.kind === 'promote' ? sourceName(b.part, c.annotation) : 'Annotation of the part',
+      title: importText(b, c) ?? sentence(annotationTitle(c.annotation)),
+      detail: sourceName(b.part, c.annotation),
       kind: c.kind,
       ...(c.reason ? { reason: reasonText(plan, b, c) } : {}),
       ...(view ? { viewName: viewName(view) } : {}),
+      ...(view && (c.views?.length ?? 0) > 1
+        ? {
+            viewId: view.id,
+            views: b.drawing.views
+              .filter((v) => c.views?.includes(v.id))
+              .map((v) => ({ id: v.id, name: viewName(v) })),
+          }
+        : {}),
     };
   });
 }

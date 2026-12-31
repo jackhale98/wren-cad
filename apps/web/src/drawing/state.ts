@@ -72,11 +72,19 @@ export interface ToolHint {
   text: string;
   /** Picks so far, drawn as accents. */
   picks: EdgePick[];
+  /** What can be made of the pick right away, as buttons; the first is what is suggested. */
+  actions?: HintAction[];
+}
+
+export interface HintAction {
+  id: 'callout' | 'plain';
+  label: string;
 }
 
 /** A tool's rubber band while it is dragged, in sheet mm. */
 export type Ghost =
-  | { kind: 'line'; a: Vec2; b: Vec2 }
+  /** `marks`: the centres it goes through. */
+  | { kind: 'line'; a: Vec2; b: Vec2; marks?: Vec2[] }
   | { kind: 'circle'; at: Vec2; r: number }
   | { kind: 'rect'; min: Vec2; max: Vec2 }
   | null;
@@ -107,6 +115,8 @@ export interface DrawingUiState {
   hover: string | null;
   importPlan: ImportPlan | null;
   importChecked: ReadonlySet<string>;
+  /** Views the user chose in the import list, by candidate key. */
+  importViews: ReadonlyMap<string, Id>;
   reattach: ReattachState | null;
   /** Placement ids to flash after an import. */
   fresh: readonly Id[];
@@ -136,6 +146,7 @@ export const initialDrawingUi: DrawingUiState = {
   hover: null,
   importPlan: null,
   importChecked: new Set(),
+  importViews: new Map(),
   reattach: null,
   fresh: [],
   toast: null,

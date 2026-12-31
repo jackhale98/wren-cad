@@ -34,6 +34,7 @@ import {
 import { flattenPrimitive } from '@wren-cad/drawing/annotation';
 import type { DrawingController } from './controller';
 import { host } from './host';
+import { placeOwn } from './ops-holes';
 import type { PartBuilt } from './pipeline';
 import type { EdgePick } from './state';
 
@@ -724,16 +725,9 @@ export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<
     );
     return false;
   }
-  const taken = (b.part.annotations ?? []).find(
-    (a) =>
-      a.kind === 'chamfer' && a.source?.kind === 'feature' && a.source.featureId === feature.id,
-  );
-  if (taken) {
-    const placed = b.drawing.placements.find((p) => p.annotationId === taken.id);
-    if (placed) c.select({ kind: 'placement', id: placed.id });
-    c.toast('This chamfer already has a callout.');
-    return false;
-  }
+  const same = (a: Annotation) =>
+    a.kind === 'chamfer' && a.source?.kind === 'feature' && a.source.featureId === feature.id;
+  if (placeOwn(c, same, pick.viewId, 'This chamfer’s callout')) return true;
   const mode = feature.type === 'chamfer' ? feature.mode.kind : 'distance';
   const annotation: Annotation = {
     id: host.ulid(),
@@ -762,13 +756,7 @@ export async function addChamfer(c: DrawingController, pick: EdgePick): Promise<
   return ok;
 }
 
-/** The next free datum letter (never I, O or Q). */
-export function nextDatumLabel(existing: readonly string[]): string {
-  for (const l of 'ABCDEFGHJKLMNPRSTUVWXYZ') if (!existing.includes(l)) return l;
-  return 'AA';
-}
-
-const LEADER: PlacementLayout = {
+export const LEADER: PlacementLayout = {
   kind: 'leader',
   attach: { kind: 'ref', index: 0 },
   text: [10, 8],
@@ -959,7 +947,11 @@ export async function reattachPick(c: DrawingController, pick: EdgePick): Promis
  * the promoted refs (fillets, chamfers, revolves) come from one query to the modelling worker, in
  * the drawing configuration's slot.
  */
-export async function openImport(c: DrawingController): Promise<void> {
+export async function openImport(
+  c: DrawingController,
+  /** Views chosen in the list that is open already: it is planned again with them. */
+  chosen?: ReadonlyMap<string, Id>,
+): Promise<void> {
   const b = c.partBuilt();
   if (!b) return;
   const frames = new Map(b.main.result.sketches.map((s) => [s.featureId, s.frame] as const));
@@ -991,13 +983,17 @@ export async function openImport(c: DrawingController): Promise<void> {
     moveViews: true,
     tables: now.tableData,
     evaluate: now.evaluateAnnotation,
+    ...(chosen ? { viewFor: chosen } : {}),
     newId: () => host.ulid(),
   });
   c.ui.set((s) => ({
     ...s,
     importPlan: plan,
+    importViews: chosen ?? new Map(),
     importChecked: new Set(
-      plan.candidates.filter((x) => x.checked && x.placement).map((x) => x.key),
+      plan.candidates
+        .filter((x) => x.placement && (chosen ? s.importChecked.has(x.key) : x.checked))
+        .map((x) => x.key),
     ),
     panel: 'import',
   }));

@@ -36,6 +36,7 @@ import {
   addFrameOnSurface,
   dimensionAt,
 } from './ops-gdt';
+import { addHoleCallout, holeActions, holeOfPick } from './ops-holes';
 import type { DrawingTool, EdgePick } from './state';
 
 /** How far from a component's line a press still means it, screen px. */
@@ -44,6 +45,9 @@ const BALLOON_REACH = 14;
 /** After a first circle: what the Dimension tool waits for. */
 export const CIRCLE_WAIT =
   'Pick a second edge or circle, or the same circle again for its diameter (Alt: radius)';
+
+/** The same for a hole of the Hole feature. */
+export const HOLE_WAIT = 'Pick a second edge or circle, or the same circle again for its callout';
 
 /**
  * What a picking tool picks at `p`: model geometry only (edges, outlines, cut edges), and with
@@ -118,6 +122,8 @@ const sameEntity = (a: EdgePick, b: EdgePick) =>
 /** The face a picked outline belongs to (an outline, or a seam on a silhouette), if any. */
 const outlineFace = (p: EdgePick) => p.face ?? (p.ref === 'face' && !p.cut ? p.name : undefined);
 
+const outlineFaceOrCut = (p: EdgePick) => (p.cut ? p.name : outlineFace(p));
+
 /** Two picks of one round thing: the same circle, or pieces (arc or spline) of one face's outline. */
 const sameRound = (a: EdgePick, b: EdgePick) => {
   const round = (p: EdgePick) => p.shape === 'circle' || p.shape === 'other';
@@ -142,20 +148,38 @@ export async function onPick(
           c.toast('That edge is curved: pick a straight edge or a circle.', 'error');
           return;
         }
+        const own = c.partBuilt();
+        const hole = own && pick.shape !== 'point' ? holeOfPick(own, pick) : null;
         c.patch({
           hint: {
+            ...(own && hole ? { actions: holeActions(own, pick, hole) } : {}),
             text:
-              pick.shape === 'circle' || pick.shape === 'other'
-                ? CIRCLE_WAIT
-                : pick.shape === 'point'
-                  ? 'Pick a second edge, circle or point'
-                  : 'Pick a second edge, or the same edge again for its length',
+              hole && pick.shape === 'circle'
+                ? HOLE_WAIT
+                : pick.shape === 'circle' || pick.shape === 'other'
+                  ? CIRCLE_WAIT
+                  : pick.shape === 'point'
+                    ? 'Pick a second edge, circle or point'
+                    : 'Pick a second edge, or the same edge again for its length',
             picks: [pick],
           },
         });
         return;
       }
       c.patch({ hint: null });
+      // A hole of the Hole feature: its callout first (Alt or the prompt's button: plain).
+      const own = c.partBuilt();
+      const hole = own ? holeOfPick(own, first) : null;
+      const sides =
+        first.shape === 'line' &&
+        pick.shape === 'line' &&
+        first.viewId === pick.viewId &&
+        outlineFaceOrCut(first) !== undefined &&
+        outlineFaceOrCut(first) === outlineFaceOrCut(pick);
+      if (hole && !mods.alt && !mods.shift && (sides || sameRound(first, pick))) {
+        await addHoleCallout(c, hole, first);
+        return;
+      }
       // The same circle again: its diameter (Alt: radius; Shift: across it, in linear form). A
       // piece of the same face's outline counts as the same circle.
       if (sameRound(first, pick)) {

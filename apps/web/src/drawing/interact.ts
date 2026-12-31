@@ -18,7 +18,6 @@ import {
   detailWithCircle,
   labelItems,
   partToSheet,
-  SIDE_VECTORS,
   type SolvedView,
   sheetToView,
   snapToAxis,
@@ -41,11 +40,12 @@ import { moveVertex } from './cutline';
 import { arcDrag, detailRadius, textDrag } from './drag-math';
 import { drawnLeaderLayout, handleNodes, leaderHandleDrag } from './interact-leader';
 import { balloonTool, pickTool, viewHit } from './interact-pick';
+import { sectionTool, snapVertex, targetsOf } from './interact-section';
 import { dominantAxis, sideForDirection } from './model';
 import { updatePlacement } from './ops-annot';
 import { moveBalloon } from './ops-balloons';
 import { updateTable } from './ops-tables';
-import { addDetail, addProjectedView, addSection, updateView } from './ops-views';
+import { addDetail, addProjectedView, cutPositionsOf, updateView } from './ops-views';
 import {
   cutLineNodes,
   detailGripNodes,
@@ -175,8 +175,8 @@ export function cutHandlesOf(b: Built, viewId: Id): { index: number; at: Vec2 }[
   if (view?.kind !== 'section') return [];
   const parent = b.build.views.get(view.parentId);
   if (!parent?.ok) return [];
-  return view.cut.flatMap((p, index) =>
-    p.kind === 'free' ? [{ index, at: viewToSheet(parent, p.at) }] : [],
+  return cutPositionsOf(b, view).flatMap((p, index) =>
+    p ? [{ index, at: viewToSheet(parent, p) }] : [],
   );
 }
 
@@ -209,26 +209,32 @@ function dragCutVertex(c: DrawingController, viewId: Id, index: number, start: V
   const view = c.view(viewId);
   if (!b || view?.kind !== 'section') return {};
   const parent = b.build.views.get(view.parentId);
-  const from = view.cut[index];
+  const positions = cutPositionsOf(b, view);
+  const origin = positions[index];
   const sv = solvedView(c, viewId);
-  if (!parent?.ok || from?.kind !== 'free' || !sv?.section) return {};
+  if (!parent?.ok || !origin || !sv?.section) return {};
   const key = `drag:cut:${viewId}:${index}`;
-  const origin = from.at;
   const section = sv.section;
+  const targets = targetsOf(b, parent);
+  const neighbours = [positions[index - 1], positions[index + 1]].flatMap((q) => (q ? [q] : []));
   return previewDrag(
     c,
     { hide: [{ source: `view:${viewId}`, host: view.parentId }, `overlay:cut:${viewId}`] },
     (p) => {
       const d = sub(p.at, start);
-      const to: Vec2 = [origin[0] + d[0] / parent.scale, origin[1] + d[1] / parent.scale];
-      const cut = moveVertex(view.cut, index, to);
+      const drawn: Vec2 = [origin[0] + d[0] / parent.scale, origin[1] + d[1] / parent.scale];
+      const to = p.alt
+        ? drawn
+        : snapVertex(drawn, neighbours, targets, (gripReach(p) * 0.6) / parent.scale);
+      const at = positions.flatMap((q, i) => (i === index ? [to] : q ? [q] : []));
       // The cutting plane as it would be drawn with the vertex there (the look stays as stored).
-      const cut3 = cut.flatMap((q) => (q.kind === 'free' ? [viewToPart(parent.frame, q.at)] : []));
-      const items =
-        cut3.length === cut.length
-          ? cuttingPlaneItems({ ...sv, section: { ...section, cut: cut3 } }, parent, b.drawing)
-          : [];
-      const pts = cut.flatMap((q) => (q.kind === 'free' ? [viewToSheet(parent, q.at)] : []));
+      const cut3 = at.map((q) => viewToPart(parent.frame, q));
+      const items = cuttingPlaneItems(
+        { ...sv, section: { ...section, cut: cut3 } },
+        parent,
+        b.drawing,
+      );
+      const pts = at.map((q) => viewToSheet(parent, q));
       return {
         frame: {
           nodes: [PREVIEW_NODE(svgItems(items, b.drawing.style))],
@@ -237,7 +243,12 @@ function dragCutVertex(c: DrawingController, viewId: Id, index: number, start: V
         commit: () => {
           const cur = c.view(viewId);
           if (cur?.kind === 'section')
-            updateView(c, { ...cur, cut: moveVertex(cur.cut, index, to) }, 'Edit cut line', key);
+            updateView(
+              c,
+              { ...cur, cut: moveVertex(cur.cut, index, to, origin) },
+              'Edit cut line',
+              key,
+            );
         },
       };
     },
@@ -285,8 +296,8 @@ function moveView(c: DrawingController, id: Id, start: Vec2): SheetDrag {
   const hosts = [id, ...dependentsOf(b, id)];
   return previewDrag(c, { move: { hosts } }, (p) => {
     const d = sub(p.at, start);
-    if (view.layout.kind === 'aligned' && 'from' in view && parent) {
-      const dir = alignedDirection(SIDE_VECTORS[view.from], b.drawing.projection);
+    if (view.layout.kind === 'aligned' && parent && sv.side) {
+      const dir = alignedDirection(sv.side, b.drawing.projection);
       const distance = Math.max(5, dist0 + dot(d, dir));
       const k = distance - dist0;
       return {
@@ -791,30 +802,6 @@ function viewUnder(c: DrawingController, p: SheetPointer): SolvedView | undefine
   const hit = pickAt(c, p);
   const id = viewOf(hit);
   return id ? solvedView(c, id) : undefined;
-}
-
-function sectionTool(c: DrawingController, p: SheetPointer): SheetDrag | null {
-  const parent = viewUnder(c, p);
-  if (!parent || parent.view.kind === 'detail') return null;
-  const a = p.at;
-  return {
-    move(q) {
-      c.patch({ ghost: { kind: 'line', a, b: q.at } });
-    },
-    up(q) {
-      c.patch({ ghost: null });
-      if (len(sub(q.at, a)) < 6) {
-        c.patch({ hint: { text: 'Drag across the view to draw the cut line', picks: [] } });
-        return;
-      }
-      const cut: Vec2[] = [sheetToView(parent, a), sheetToView(parent, q.at)];
-      c.setTool('select');
-      addSection(c, parent.view.id, cut, 'left');
-    },
-    cancel() {
-      c.patch({ ghost: null });
-    },
-  };
 }
 
 function detailTool(c: DrawingController, p: SheetPointer): SheetDrag | null {

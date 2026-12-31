@@ -23,7 +23,7 @@ import type { AssemblySource } from './assembly-source';
 import { ConfigDataSource, modelKey } from './config-data';
 import { host } from './host';
 import { createDrawingKernel, type DrawingKernel } from './kernel';
-import { newDrawing, ratioExpr, suggestScale, usableArea } from './model';
+import { drawingName, newDrawing, ratioExpr, suggestScale, usableArea } from './model';
 import { removePlacement } from './ops-annot';
 import { removeBalloon } from './ops-balloons';
 import { recallSheet } from './ops-sheets';
@@ -297,7 +297,10 @@ export class DrawingController {
     const draft = newDrawing({
       id,
       sheetId: host.ulid(),
-      name: `${shown.name} drawing`,
+      name: drawingName(
+        shown.name,
+        doc.drawings.map((d) => d.name),
+      ),
       subject: shown.subject,
       defaults: chosen,
       scale: 1,

@@ -262,3 +262,86 @@ export async function addRadiusOnFace(
   }
   return ok;
 }
+
+// ---------------------------------------------------------------------------------------------
+// The direction a linear dimension measures along
+// ---------------------------------------------------------------------------------------------
+
+export type DirectionId = 'x' | 'y' | 'line';
+
+export interface DirectionChoice {
+  /** Null: it has none yet, or one that is none of these. */
+  value: DirectionId | null;
+  options: { id: DirectionId; label: string; direction: Vec3 }[];
+}
+
+/** What a linear dimension can measure along on its view; undefined when it has no such choice. */
+export function directionChoice(
+  b: PartBuilt,
+  a: Annotation,
+  placement: AnnotationPlacement,
+): DirectionChoice | undefined {
+  const sv = viewOf(b, placement);
+  if (a.kind !== 'linear' || a.refs.length !== 2 || !sv || diameterFormOf(b, a, placement))
+    return undefined;
+  const { x, y } = sv.frame;
+  const options: DirectionChoice['options'] = [
+    { id: 'x', label: 'Horizontal', direction: x },
+    { id: 'y', label: 'Vertical', direction: y },
+  ];
+  const anchors = viewData(b, placement.viewId)?.resolutions.get(a.id)?.anchors ?? [];
+  // Of a line, square to it as it lies on the view; between two points, from one to the other.
+  const inView = (d: Vec3, square: boolean): Vec3 | undefined => {
+    const u = d[0] * x[0] + d[1] * x[1] + d[2] * x[2];
+    const v = d[0] * y[0] + d[1] * y[1] + d[2] * y[2];
+    const l = Math.hypot(u, v);
+    // Along the view's axes it is one of the two above.
+    if (l < 1e-6 || Math.min(Math.abs(u), Math.abs(v)) < 1e-6 * l) return undefined;
+    const [p, q] = square ? [(0 - v) / l, u / l] : [u / l, v / l];
+    return x.map((e, k) => e * p + (y[k] as number) * q) as Vec3;
+  };
+  const line = anchors.find((k) => k?.kind === 'line');
+  const points = anchors.map((k) =>
+    k?.kind === 'point' ? k.at : k?.kind === 'circle' ? k.center : undefined,
+  );
+  const [p, q] = points;
+  const between = (from: Vec3, to: Vec3) => to.map((v, k) => v - (from[k] as number)) as Vec3;
+  const direction =
+    line?.kind === 'line'
+      ? inView(between(line.a, line.b), true)
+      : p && q
+        ? inView(between(p, q), false)
+        : undefined;
+  if (direction)
+    options.push({ id: 'line', label: line ? 'Square to the line' : 'Along the line', direction });
+  const own = a.direction;
+  const value = own ? (options.find((o) => parallel(o.direction, own))?.id ?? null) : null;
+  return { value, options };
+}
+
+export function setDirection(
+  c: DrawingController,
+  annotationId: Id,
+  placementId: Id,
+  id: DirectionId,
+): boolean {
+  const b = c.partBuilt();
+  const a = b?.part.annotations?.find((x) => x.id === annotationId);
+  const pl = b?.drawing.placements.find((p) => p.id === placementId);
+  const to = b && a && pl && directionChoice(b, a, pl)?.options.find((o) => o.id === id);
+  const sv = b && pl && viewOf(b, pl);
+  if (!b || a?.kind !== 'linear' || !pl || !to || !sv) return false;
+  const label = 'Choose a direction';
+  const key = `direction:${a.id}:${host.ulid()}`;
+  const layout: PlacementLayout =
+    id === 'line'
+      ? { kind: 'offset', distance: 10 }
+      : pl.layout.kind === 'lane' && sideAxis(pl) === id
+        ? pl.layout
+        : laneBeside(b, sv, [{ at: sv.position }], id);
+  const ok =
+    updateAnnotation(c, { ...a, direction: to.direction }, label, key) &&
+    updatePlacement(c, { ...pl, layout }, label, key);
+  c.commit();
+  return ok;
+}

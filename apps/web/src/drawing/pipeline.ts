@@ -11,6 +11,7 @@ import type {
   Drawing,
   DrawingTable,
   DrawingView,
+  EntityRef,
   EvalResult,
   Expr,
   HoleCalloutAnnotation,
@@ -26,12 +27,15 @@ import type {
 } from '@wren-cad/contracts';
 import type { PartsListRow } from '@wren-cad/document';
 import {
+  anchoredRefs,
+  anchorPoints,
   buildDrawing,
   type ConfigurationModel,
   constructionNames,
   type DrawingBuild,
   defaultIsConstruction,
   projectionRequest,
+  type RefResolver,
   solveViews,
   type TableData,
   type TitleBlockData,
@@ -44,6 +48,7 @@ import { featureIn } from '../model/parts';
 import type { ConfigData, ConfigDataSource, ConfigLookup } from './config-data';
 import { host } from './host';
 import type { Composition, DrawingKernel } from './kernel';
+import { holeSizeOf } from './rounds';
 
 const COLUMN_TITLES: Record<PartPropertiesTable['columns'][number], string> = {
   partNumber: 'PART NO.',
@@ -156,36 +161,15 @@ export function holeCalloutData(
     };
   if (f?.type !== 'hole') return undefined;
   const hole = f as HoleFeature;
-  let failed = false;
-  const stated = <K extends string>(key: K, e: Expr | undefined, kind: 'length' | 'angle') => {
-    if (e === undefined) return {};
-    const v = ev(e, kind);
-    if (v === undefined) failed = true;
-    return { [key]: v } as { [k in K]?: number };
-  };
-  const r = drawingDocument().resolveHoleSize({
-    standard: hole.standard,
-    kind: hole.kind,
-    size: hole.size,
-    fit: hole.fit,
-    ...stated('diameter', hole.diameter, 'length'),
-    counterbore: {
-      ...stated('diameter', hole.counterbore?.diameter, 'length'),
-      ...stated('depth', hole.counterbore?.depth, 'length'),
-    },
-    countersink: {
-      ...stated('diameter', hole.countersink?.diameter, 'length'),
-      ...stated('angle', hole.countersink?.angle, 'angle'),
-    },
-  });
-  if (failed || !r.ok) return undefined;
+  const size = holeSizeOf(doc, hole);
+  if (!size) return undefined;
   const depth: HoleDepth =
     hole.end.kind === 'blind'
       ? depthOf(hole.end.depth)
       : hole.end.kind === 'throughAll'
         ? 'thru'
         : 'unknown';
-  const { diameter, thread, counterbore, countersink } = r.value;
+  const { diameter, thread, counterbore, countersink } = size;
   return {
     count,
     kind: hole.kind,
@@ -299,10 +283,15 @@ export async function runPipeline(
     const c = viewConfiguration(drawing, v);
     wanted.set(host.keyOf(c), c);
   }
+  const followed = new Map<string, EntityRef[]>();
+  for (const { view, ref } of anchoredRefs(drawing.views)) {
+    const k = host.keyOf(viewConfiguration(drawing, view));
+    followed.set(k, [...(followed.get(k) ?? []), ref]);
+  }
   const lookups = new Map<string, ConfigLookup>();
   await Promise.all(
     [...wanted].map(async ([k, id]) => {
-      lookups.set(k, await source.get(id));
+      lookups.set(k, await source.get(id, followed.get(k)));
     }),
   );
   const mainLookup = lookups.get(host.keyOf(mainId));
@@ -330,7 +319,11 @@ export async function runPipeline(
   // Frames first (they decide what to project), then one projection per view.
   const dataFor = (v: DrawingView) => data.get(host.keyOf(viewConfiguration(drawing, v)));
   const boundsOf = (v: DrawingView) => dataFor(v)?.shape.bounds;
-  const solved = solveViews({ drawing, bounds, boundsOf, evaluate });
+  const resolveRef: RefResolver = (ref, point, view) => {
+    const anchor = dataFor(view)?.anchors.get(ref.name);
+    return anchor && anchorPoints(anchor, point)[0];
+  };
+  const solved = solveViews({ drawing, bounds, boundsOf, evaluate, resolveRef });
   const { projections, problems, degraded } = await projectViews(
     solved.values(),
     (v) => {
@@ -371,7 +364,7 @@ export async function runPipeline(
       mainId === null ? undefined : part.configurations?.find((c) => c.id === mainId)?.name;
     const mass = main.mass;
     return {
-      title: wbDoc.meta.name,
+      title: part.name,
       partNumber: host.partNumberFor(wbDoc, part.id, mainId),
       ...(part.properties?.description ? { description: part.properties.description } : {}),
       ...(part.material?.name ? { material: part.material.name } : {}),
@@ -398,7 +391,9 @@ export async function runPipeline(
     configuration: (c) => models.get(host.keyOf(c)),
     configurationIds: new Set((part.configurations ?? []).map((c) => c.id)),
     evaluate,
+    resolveRef,
     projections,
+    rounds: (v) => dataFor(v)?.rounds,
     resolutions: resolutionsFor,
     titleBlock,
     ...(wbDoc.drawingDefaults?.fields ? { projectFields: wbDoc.drawingDefaults.fields } : {}),
