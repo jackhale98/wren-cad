@@ -21,7 +21,7 @@ import { partToSheet, projectCircle, type SolvedView } from '@wren-cad/drawing';
 import type { DrawingController } from './controller';
 import { host } from './host';
 import { laneBeside, refAnchors, refOf, updateAnnotation, updatePlacement } from './ops-annot';
-import { type Built } from './pipeline';
+import type { Built } from './pipeline';
 import { type EdgePick, sameOwner } from './state';
 
 /**
