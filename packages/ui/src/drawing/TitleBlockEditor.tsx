@@ -73,15 +73,6 @@ function Row({
         <label htmlFor={id} className="shrink-0 text-xs font-medium text-fg-muted">
           {r.caption}
         </label>
-        {/* On this line, so that an override does not push the fields below it down. */}
-        {r.source === 'override' ? (
-          <span
-            className="min-w-0 flex-1 truncate text-right text-2xs text-fg-subtle"
-            title={r.bound}
-          >
-            Model: {r.bound || 'nothing'}
-          </span>
-        ) : null}
         {BADGE[r.source] ? (
           <span
             data-testid={`slot-badge-${r.slot}`}
@@ -111,15 +102,20 @@ function Row({
             size === 'touch' ? 'h-11 text-sm' : 'h-8',
           )}
         />
+        {/* The model's value is on the field's line: an override moves no field below it. */}
         {r.source === 'override' ? (
           <button
             type="button"
-            aria-label={`Use the model’s value for ${r.caption}`}
-            title={`Model: ${r.bound ?? ''}`}
+            aria-label={`Use the model’s value for ${r.caption}: ${r.bound || 'nothing'}`}
+            title={`Model: ${r.bound || 'nothing'}`}
             onClick={() => onEdit(r.slot, null)}
-            className="flex size-8 shrink-0 items-center justify-center rounded-control text-fg-muted hover:bg-surface-2"
+            className={cn(
+              'flex max-w-[45%] shrink-0 items-center gap-1 rounded-control px-2 text-xs text-fg-muted hover:bg-surface-2',
+              size === 'touch' ? 'h-11' : 'h-8',
+            )}
           >
-            <RotateCcw className="size-4" />
+            <RotateCcw className="size-4 shrink-0" />
+            <span className="truncate">{r.bound || 'nothing'}</span>
           </button>
         ) : null}
       </div>

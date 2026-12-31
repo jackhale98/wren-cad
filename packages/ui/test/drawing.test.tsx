@@ -1611,10 +1611,10 @@ describe('TitleBlockEditor', () => {
     renderUI(<TitleBlockEditor rows={rows} onEdit={onEdit} />);
     expect(screen.getByTestId('slot-badge-material')).toHaveTextContent('From the model');
     expect(screen.getByTestId('slot-badge-partNumber')).toHaveTextContent('Overrides the model');
-    // On the caption's own line, so an override moves no field below it (60).
-    const says = screen.getByText('Model: Demo bracket');
-    expect(says).toBeVisible();
-    expect(says.parentElement).toContainElement(screen.getByText('Identification number'));
+    // On the field's own line, so an override moves no field below it (60).
+    const back = screen.getByRole('button', { name: /^Use the model’s value/ });
+    expect(back).toHaveTextContent('Demo bracket');
+    expect(back.parentElement).toContainElement(screen.getByLabelText('Identification number'));
     await userEvent.click(
       screen.getByRole('button', { name: /Use the model’s value for Identification number/ }),
     );
