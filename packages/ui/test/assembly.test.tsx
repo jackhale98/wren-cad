@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -13,6 +13,7 @@ import {
   InstancesInspector,
   MateInspector,
   type MateInspectorProps,
+  RepeatPanel,
 } from '../src/assembly';
 import { makeEvaluator, renderUI } from './helpers';
 
@@ -43,6 +44,9 @@ function tree(over: Partial<AssemblyTreeProps> = {}) {
     onFixed: vi.fn(),
     onHidden: vi.fn(),
     onSuppressed: vi.fn(),
+    onDuplicate: vi.fn(),
+    canRepeat: vi.fn((id: string) => id === 'i2'),
+    onRepeat: vi.fn(),
     onDelete: vi.fn(),
     onRenameMate: vi.fn(),
     onFlipMate: vi.fn(),
@@ -213,11 +217,15 @@ describe('the mass of an assembly', () => {
   it('is there with its centre, and says what it is without', () => {
     const { rerender } = renderUI(overview(weight));
     expect(screen.getByTestId('mass-readout')).toHaveTextContent('250 g');
-    expect(screen.getByTestId('mass-readout')).toHaveTextContent('X 1 mm Y 2 mm Z 3 mm');
+    expect(screen.getByTestId('mass-readout')).toHaveTextContent('X 1 mmY 2 mmZ 3 mm');
     expect(screen.queryByTestId('mass-missing')).toBeNull();
     rerender(overview({ ...weight, noMaterial: ['Lid'], unknown: ['A', 'B', 'C'] }));
     expect(screen.getByTestId('mass-missing')).toHaveTextContent(
       'Not in the mass: Lid has no material; A, B and 1 more could not be weighed.',
+    );
+    rerender(overview({ ...weight, noMaterial: ['Lid'], broken: ['Base'] }));
+    expect(screen.getByTestId('mass-missing')).toHaveTextContent(
+      'Incomplete: Base has errors. Not in the mass: Lid has no material.',
     );
     const { mass: _none, ...volume } = total;
     rerender(overview({ ...weight, total: volume, noMaterial: ['Lid', 'Base'] }));
@@ -244,6 +252,56 @@ describe('the mass of an assembly', () => {
     const { mass: _none, ...volume } = total;
     rerender(<InstancesInspector count={2} allFixed={false} mass={{ ...weight, total: volume }} />);
     expect(screen.getByTestId('instance-mass')).toHaveTextContent('2 cm³, no material');
+  });
+});
+
+describe('a mate that was just made', () => {
+  it('is kept with Done or taken back, instead of suppressed or deleted', async () => {
+    const making = { onDone: vi.fn(), onCancel: vi.fn() };
+    const edit = {} as NonNullable<MateInspectorProps['edit']>;
+    renderUI(
+      <MateInspector
+        {...{ name: 'Fasten 1', type: 'fasten', state: 'ok', suppressed: false, flip: true }}
+        {...{ a: 'A', b: 'B', unit: 'mm', picking: null, evaluate, edit, making }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Flip' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete mate' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(making.onDone).toHaveBeenCalledOnce();
+    expect(making.onCancel).toHaveBeenCalledOnce();
+  });
+});
+
+describe('why something needs attention', () => {
+  const cause = {
+    before: '‘Block 1’ no longer has the edge it uses: ',
+    cause: { featureId: 'f1', name: 'Fillet 1', selectable: true },
+    after: ' in Block failed',
+    text: '‘Block 1’ no longer has the edge it uses: Fillet 1 in Block failed',
+  };
+  it('names the feature as a link that opens it', async () => {
+    const onOpenFeature = vi.fn();
+    const more = { state: 'attention', message: cause.text, cause, onOpenFeature } as const;
+    const { rerender } = renderUI(
+      <MateInspector
+        {...{ name: 'Fasten 1', type: 'fasten', suppressed: false, a: 'A', b: 'B', unit: 'mm' }}
+        {...{ picking: null, evaluate, ...more }}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(cause.text);
+    await userEvent.click(screen.getByRole('button', { name: 'Open Fillet 1' }));
+    expect(onOpenFeature).toHaveBeenCalledWith('f1');
+    rerender(
+      <InstanceInspector
+        {...{ name: 'Block 1', kind: 'part', source: 'Block', unit: 'mm', fixed: false }}
+        {...{ position: ['0', '0', '0'], mates: [], evaluate, ...more }}
+        onOpen={vi.fn()}
+        onSelectMate={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Open Fillet 1' })).toBeInTheDocument();
   });
 });
 
@@ -274,6 +332,7 @@ function instance(over: Partial<InstanceInspectorProps> = {}, held?: string) {
     onMove: vi.fn(),
     onTurn: vi.fn(),
     onConfiguration: vi.fn(),
+    onDuplicate: vi.fn(),
     onDelete: vi.fn(),
     ...(held ? { held } : {}),
   };
@@ -353,14 +412,76 @@ describe('InstanceInspector', () => {
 });
 
 it('several components are fixed, hidden and deleted together', async () => {
-  const edit = { onFixed: vi.fn(), onHide: vi.fn(), onDelete: vi.fn() };
+  const edit = { onFixed: vi.fn(), onDuplicate: vi.fn(), onHide: vi.fn(), onDelete: vi.fn() };
   const user = userEvent.setup();
   renderUI(<InstancesInspector count={3} allFixed={false} edit={edit} />);
   await user.click(screen.getByRole('switch', { name: 'Fixed in place' }));
   expect(edit.onFixed).toHaveBeenCalledWith(true);
-  await user.click(screen.getByRole('button', { name: 'Hide' }));
-  await user.click(screen.getByRole('button', { name: 'Delete' }));
-  expect([edit.onHide, edit.onDelete].map((f) => f.mock.calls.length)).toEqual([1, 1]);
+  for (const name of ['Duplicate', 'Hide', 'Delete'])
+    await user.click(screen.getByRole('button', { name }));
+  const calls = [edit.onDuplicate, edit.onHide, edit.onDelete].map((f) => f.mock.calls.length);
+  expect(calls).toEqual([1, 1, 1]);
+});
+
+describe('copies of a component', () => {
+  it('from the menu: the whole selection is duplicated, one component is repeated', async () => {
+    const { edit, user } = tree({ selected: ['i1', 'i2'] });
+    let menu = await menuOf(user, 'Pin 1');
+    expect(menu.queryByText('Repeat on other holes')).toBeNull();
+    await user.click(menu.getByText('Duplicate 2 components'));
+    expect(edit.onDuplicate).toHaveBeenLastCalledWith(['i1', 'i2']);
+    cleanup();
+    const one = tree();
+    menu = await menuOf(one.user, 'Hinge');
+    expect(menu.queryByText('Repeat on other holes')).toBeNull(); // it is on no hole
+    await one.user.keyboard('{Escape}');
+    menu = await menuOf(one.user, 'Pin 1');
+    await one.user.click(menu.getByText('Repeat on other holes'));
+    expect(one.edit.onRepeat).toHaveBeenCalledExactlyOnceWith('i2');
+  });
+
+  it('the inspector offers to repeat it only where there are other holes', async () => {
+    const { edit, user } = instance();
+    await user.click(screen.getByRole('button', { name: 'Duplicate' }));
+    expect(edit.onDuplicate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('instance-repeat')).toBeNull();
+    cleanup();
+    const onRepeat = vi.fn();
+    instance({ edit: { ...edit, onRepeat } });
+    await user.click(screen.getByTestId('instance-repeat'));
+    expect(onRepeat).toHaveBeenCalledTimes(1);
+  });
+
+  it('the holes are ticked in a list, and the button says how many copies there will be', async () => {
+    const on = { onToggle: vi.fn(), onAll: vi.fn(), onPlace: vi.fn(), onCancel: vi.fn() };
+    const user = userEvent.setup();
+    const hole = (id: string, near: boolean, ticked: boolean) => ({
+      id,
+      label: `Hole ${id}`,
+      near,
+      on: ticked,
+    });
+    const props = { name: 'Screw 1', target: 'Cap 1', ...on };
+    const { rerender } = renderUI(
+      <RepeatPanel
+        {...props}
+        holes={[hole('1', true, true), hole('2', true, true), hole('3', false, false)]}
+      />,
+    );
+    expect(screen.getByText('On the same face')).toBeInTheDocument();
+    expect(screen.getByText('On other faces')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Hole 1' })).toBeChecked();
+    await user.click(screen.getByRole('checkbox', { name: 'Hole 3' }));
+    expect(on.onToggle).toHaveBeenCalledExactlyOnceWith('3');
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    expect(on.onAll).toHaveBeenLastCalledWith(true);
+    await user.click(screen.getByRole('button', { name: 'Place 2 copies' }));
+    expect(on.onPlace).toHaveBeenCalledTimes(1);
+    rerender(<RepeatPanel {...props} holes={[hole('1', false, false)]} />);
+    expect(screen.getByText('Holes')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Select/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Place copies' })).toBeDisabled();
+  });
 });
 
 type Over<T> = { [K in keyof T]?: T[K] | undefined };

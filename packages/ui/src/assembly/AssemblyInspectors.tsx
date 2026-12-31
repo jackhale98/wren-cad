@@ -1,6 +1,8 @@
 import type { MateType } from '@wren-cad/contracts';
 import {
   Anchor,
+  Copy,
+  CopyPlus,
   Expand,
   FlipVertical2,
   Link2,
@@ -19,6 +21,8 @@ import { MassReadout, PropertyInput } from '../inspector/PartInspector';
 import { mateLook } from './mateLook';
 import {
   type AssemblyMassProps,
+  Attention,
+  type AttentionProps,
   type Evaluate,
   Header,
   massLine,
@@ -44,7 +48,13 @@ function AssemblyMass({ mass }: { mass: AssemblyMassProps }) {
         />
       ) : null}
       {missing ? (
-        <p className="text-2xs leading-4 text-fg-muted" data-testid="mass-missing">
+        <p
+          className={cn(
+            'text-2xs leading-4',
+            mass.broken?.length ? 'text-warning-text' : 'text-fg-muted',
+          )}
+          data-testid="mass-missing"
+        >
           {missing}
         </p>
       ) : null}
@@ -254,12 +264,11 @@ export interface MateLink {
   attention?: boolean;
 }
 
-export interface InstanceInspectorProps {
+export interface InstanceInspectorProps extends AttentionProps {
   name: string;
   kind: 'part' | 'assembly';
   source: string;
   state: 'ok' | 'building' | 'attention';
-  message?: string;
   /** Where its origin is, as numbers in `unit` (what a bare number means in this document). */
   position: readonly [string, string, string];
   unit: string;
@@ -279,6 +288,9 @@ export interface InstanceInspectorProps {
     /** By this angle, about an axis through its origin. */
     onTurn(axis: Axis, expr: string): void;
     onConfiguration(id: string | null): void;
+    onDuplicate(): void;
+    /** Absent when it is not fastened to a hole that has others like it. */
+    onRepeat?(): void;
     onDelete(): void;
     /** Why it cannot move ("Bracket 1 is fixed in place"); absent when it can. */
     held?: string;
@@ -299,11 +311,11 @@ export function InstanceInspector(props: InstanceInspectorProps) {
         <MassLine mass={props.mass} />
       </Header>
       {props.state === 'attention' && props.message ? (
-        <Note tone="warning">{props.message}</Note>
+        <Attention of={props} />
       ) : props.state === 'building' ? (
         <Note tone="muted">Building {props.source}…</Note>
       ) : null}
-      <div className="px-4 pb-3">
+      <div className="flex flex-wrap gap-2 px-4 pb-3">
         <Button
           variant="secondary"
           size={size}
@@ -312,6 +324,27 @@ export function InstanceInspector(props: InstanceInspectorProps) {
         >
           Open {noun}
         </Button>
+        {edit ? (
+          <Button
+            variant="secondary"
+            size={size}
+            icon={<Copy className="size-4" />}
+            onClick={edit.onDuplicate}
+          >
+            Duplicate
+          </Button>
+        ) : null}
+        {edit?.onRepeat ? (
+          <Button
+            variant="secondary"
+            size={size}
+            icon={<CopyPlus className="size-4" />}
+            onClick={edit.onRepeat}
+            data-testid="instance-repeat"
+          >
+            Repeat on other holes
+          </Button>
+        ) : null}
       </div>
       {configurations && edit ? (
         <Section title="Configuration">
@@ -484,7 +517,7 @@ export function InstancesInspector({
   allFixed: boolean;
   /** Of all of them together. */
   mass?: AssemblyMassProps;
-  edit?: { onFixed(on: boolean): void; onHide(): void; onDelete(): void };
+  edit?: { onFixed(on: boolean): void; onDuplicate(): void; onHide(): void; onDelete(): void };
   size?: Size;
 }) {
   return (
@@ -500,7 +533,15 @@ export function InstancesInspector({
             onChange={edit.onFixed}
             className={size === 'touch' ? 'min-h-11' : 'min-h-8'}
           />
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size={size}
+              icon={<Copy className="size-4" />}
+              onClick={edit.onDuplicate}
+            >
+              Duplicate
+            </Button>
             <Button variant="secondary" size={size} onClick={edit.onHide}>
               Hide
             </Button>
@@ -524,12 +565,11 @@ export function InstancesInspector({
 /** A value a mate leaves free, as text in the document's unit. */
 export type FreeValue = 'distance' | 'angle';
 
-export interface MateInspectorProps {
+export interface MateInspectorProps extends AttentionProps {
   name: string;
   type: MateType;
   suppressed: boolean;
   state: 'ok' | 'attention' | 'pending';
-  message?: string;
   /** Something worth knowing about a mate that holds: "Fasten 1 already holds all of this." */
   note?: string;
   a: string;
@@ -544,6 +584,8 @@ export interface MateInspectorProps {
   unit: string;
   /** The side being picked again. */
   picking: 'a' | 'b' | null;
+  /** It was just made: it can be kept as it is now, or taken back as a whole. */
+  making?: { onDone(): void; onCancel(): void };
   evaluate: Evaluate;
   edit?: {
     onType(type: MateType): void;
@@ -580,7 +622,7 @@ export function MateInspector(props: MateInspectorProps) {
         )}
       </Header>
       {props.state === 'attention' ? (
-        <Note tone="warning">{props.message ?? 'This mate needs attention.'}</Note>
+        <Attention of={props} otherwise="This mate needs attention." />
       ) : props.state === 'pending' && !props.suppressed ? (
         <Note tone="muted">Waiting for a part to be built…</Note>
       ) : props.note ? (
@@ -688,7 +730,21 @@ export function MateInspector(props: MateInspectorProps) {
           ) : null}
         </Section>
       ) : null}
-      {edit ? (
+      {props.making ? (
+        <div className="flex gap-2 px-4 py-3">
+          <Button
+            variant="primary"
+            size={size}
+            data-testid="mate-done"
+            onClick={props.making.onDone}
+          >
+            Done
+          </Button>
+          <Button variant="ghost" size={size} onClick={props.making.onCancel}>
+            Cancel
+          </Button>
+        </div>
+      ) : edit ? (
         <div className="flex gap-2 px-4 py-3">
           <Button variant="ghost" size={size} onClick={() => edit.onSuppressed(!props.suppressed)}>
             {props.suppressed ? 'Unsuppress' : 'Suppress'}

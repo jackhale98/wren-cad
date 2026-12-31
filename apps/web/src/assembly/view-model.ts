@@ -10,6 +10,7 @@ import {
   mateInstances,
   mateUses,
 } from '@wren-cad/document';
+import type { AttentionSentence } from '@wren-cad/ui';
 import type {
   AssemblyMassProps,
   AssemblyTreeInstance,
@@ -30,9 +31,11 @@ export function lengthText(mm: number, unit: WrenDoc['units']['length']): string
   return String(Math.round((mm / lengthFactor(unit)) * places) / places || 0);
 }
 
-/** Radians as what an angle field shows: degrees, a bare number. */
-export const angleText = (rad: number): string =>
-  String(Math.round(((rad * 180) / Math.PI) * 1e4) / 1e4 || 0);
+/** Radians as what an angle field shows: degrees, a bare number, above −180 up to 180. */
+export function angleText(rad: number): string {
+  const deg = Math.round(((rad * 180) / Math.PI) * 100) / 100;
+  return String(deg === -180 ? 180 : deg || 0);
+}
 
 /** "Can turn about 1 axis and slide in 2 directions"; null for what is held or fixed. */
 export function freedomText({ turns, slides, floating }: InstanceFreedom): string | null {
@@ -80,11 +83,13 @@ export function treeInstances(session: AssemblySession, doc: WrenDoc): AssemblyT
 export function mateState(
   session: AssemblySession,
   mate: Mate,
-): { state: 'ok' | 'attention' | 'pending'; message?: string } {
+): { state: 'ok' | 'attention' | 'pending'; message?: string; cause?: AttentionSentence } {
   if (mate.suppressed) return { state: 'ok' };
   const r = session.mateResult(mate.id);
   if (r.state === 'ok' || r.state === 'inactive') return { state: 'ok' };
   if (r.state === 'pending') return { state: 'pending' };
+  const cause = session.whyLost(r);
+  if (cause) return { state: 'attention', message: cause.text, cause };
   return { state: 'attention', ...(r.reason ? { message: whatIsWrong(session, r) } : {}) };
 }
 
@@ -188,8 +193,8 @@ export function insertSources(doc: WrenDoc, assembly: Assembly): InsertSource[] 
 /** For the panels; nothing for what has no solid at all. */
 export function massProps(w: AssemblyWeight): { mass?: AssemblyMassProps } {
   if (!w.mass && !w.pending && w.unknown.length === 0) return {};
-  const { pending, noMaterial, unknown, mass } = w;
-  return { mass: { pending, noMaterial, unknown, ...(mass ? { total: mass } : {}) } };
+  const { mass, ...rest } = w;
+  return { mass: { ...rest, ...(mass ? { total: mass } : {}) } };
 }
 
 export function partsListItems(session: AssemblySession): PartsListItem[] {

@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { PartSwitcher, type PartSwitcherProps, PartsPanel } from '../src';
@@ -87,6 +87,23 @@ describe('PartSwitcher', () => {
     expect(edit.onDelete).toHaveBeenCalledExactlyOnceWith('b');
   });
 
+  it('says at once why a part that is used stays, instead of asking', async () => {
+    const onDelete = vi.fn();
+    const kept = '‘Pin’ is used by ‘Hinge’. Before you delete it, remove it there.';
+    const { edit, user } = setup();
+    cleanup();
+    setup({ edit: { ...edit, onDelete, keptBecause: (id) => (id === 'b' ? kept : null) } });
+    await user.click(trigger());
+    await user.click(within(list()).getByRole('button', { name: 'Delete Pin' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(kept);
+    expect(screen.queryByTestId('part-delete-confirm')).toBeNull();
+    // Another row asks as before, and the reason goes.
+    await user.click(within(list()).getByRole('button', { name: 'Delete Plate' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(screen.getByTestId('part-delete-confirm'));
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith('a');
+  });
+
   it('adds and duplicates; the only part cannot be deleted', async () => {
     const { edit, user } = setup({ parts: parts.slice(0, 1) });
     expect(trigger()).not.toHaveTextContent('parts');
@@ -145,6 +162,20 @@ describe('PartSwitcher with assemblies', () => {
     await user.click(trigger());
     await user.click(screen.getByTestId('assembly-new'));
     expect(assemblies.edit.onAdd).toHaveBeenCalledOnce();
+  });
+
+  it('offers a first one before they are switched on, marked as a preview', async () => {
+    const onAdd = vi.fn();
+    const edit = { onAdd, onRename: vi.fn(), onDelete: vi.fn() };
+    const { user } = setup({
+      assemblies: { items: [], preview: true, openId: null, onOpen: vi.fn(), edit },
+    });
+    await user.click(trigger());
+    expect(within(list()).queryByText('Assemblies')).toBeNull();
+    expect(screen.getByTestId('assembly-new')).toHaveTextContent('New assemblyPreview');
+    expect(screen.getByTestId('part-new')).toHaveTextContent(/^New part$/);
+    await user.click(screen.getByTestId('assembly-new'));
+    expect(onAdd).toHaveBeenCalledOnce();
   });
 
   it('moves with the arrow keys from the last part to the first assembly', async () => {

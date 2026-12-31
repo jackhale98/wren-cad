@@ -368,7 +368,7 @@ test('table edits: Default cells use the ordinary commands, other rows write ove
   // Mass column and status from the background builds.
   await a.configurationsBuilt();
   await expect(panel).toContainText('Mass');
-  await expect(panel).toContainText(/12\.2973 g/);
+  await expect(panel).toContainText(/12\.297 g/);
   // A cell edit in the Default row edits Default (updateParam).
   const cell = panel.locator('[data-cell="0:0"]');
   await cell.focus();

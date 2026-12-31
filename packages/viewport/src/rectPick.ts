@@ -16,6 +16,7 @@ import {
   enablePicking,
   faceHit,
   idImage,
+  isHiddenVertex,
   isVisiblePoint,
   pickFace,
   placedIn,
@@ -200,6 +201,7 @@ export function pickRect(
     if (want('vertex')) {
       const v = vertexPositions(shape);
       for (let i = 0; i < v.length / 3; i++) {
+        if (isHiddenVertex(shape, i)) continue;
         const p: Vec3 = [v[3 * i] as number, v[3 * i + 1] as number, v[3 * i + 2] as number];
         if (!local(p[0], p[1], p[2], tmp) || !pointInRect(tmp.x, tmp.y, rect)) continue;
         const distancePx = Math.hypot(tmp.x - cx, tmp.y - cy);

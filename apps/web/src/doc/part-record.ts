@@ -19,11 +19,19 @@ import type {
   WrenDoc,
 } from '@wren-cad/contracts';
 import { canonicalJson, partInputs } from '@wren-cad/document';
+import { followBlockedCauses } from '../model/explain';
 import { hash64 } from './content-key';
 
 /** Raise it when the record changes, or the engine gives another result for the same inputs. */
-const VERSION = 1;
+const VERSION = 2;
 const MAGIC = 0x31525057; // "WPR1" little endian
+
+export interface BrokenFeature {
+  featureId: Id;
+  /** `blocked`: not built because of another one, `by`. */
+  state: 'error' | 'needsAttention' | 'blocked';
+  by?: Id;
+}
 
 export interface PartRecord {
   /** `partKey` of the document the shape was made from. Another key: out of date, never shown. */
@@ -36,6 +44,17 @@ export interface PartRecord {
   connectors?: BodyConnectors[];
   /** The engine was asked for every mass: a body without one has none (an open shell, a mesh). */
   weighed?: true;
+  /** Features that did not work, in history order: something of the part is missing. */
+  broken?: BrokenFeature[];
+}
+
+/** The features that did not work in a result. */
+export function brokenIn({ features }: Pick<RegenResult, 'features'>): BrokenFeature[] {
+  return followBlockedCauses(features).flatMap(({ featureId, state, cause }): BrokenFeature[] => {
+    if (state === 'error' || state === 'needsAttention') return [{ featureId, state }];
+    if (state !== 'blocked') return [];
+    return [{ featureId, state, ...(cause ? { by: cause.featureId } : {}) }];
+  });
 }
 
 /** Nothing about the mass of the part is still to come. */
@@ -53,6 +72,7 @@ export function partKey(doc: WrenDoc, partId: Id): string | null {
 
 /** `mass`: every body that has mass properties has them by now; else none is kept (no partial sums). */
 export function recordOf(key: string, result: RegenResult, mass: boolean): PartRecord {
+  const broken = brokenIn(result);
   return {
     key,
     bodies: result.bodies.map(({ id, mesh, massProperties }) => ({
@@ -69,6 +89,7 @@ export function recordOf(key: string, result: RegenResult, mass: boolean): PartR
     })),
     references: result.references ?? [],
     ...(mass ? { weighed: true as const } : {}),
+    ...(broken.length > 0 ? { broken } : {}),
   };
 }
 
@@ -162,7 +183,9 @@ export function isRecord(v: unknown): v is PartRecord {
         s.curves.every((c) => c?.points instanceof Float32Array),
     ) &&
     (r.connectors === undefined ||
-      (Array.isArray(r.connectors) && r.connectors.every(isConnectors)))
+      (Array.isArray(r.connectors) && r.connectors.every(isConnectors))) &&
+    (r.broken === undefined ||
+      (Array.isArray(r.broken) && r.broken.every((b) => typeof b?.featureId === 'string')))
   );
 }
 

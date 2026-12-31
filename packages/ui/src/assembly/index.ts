@@ -26,3 +26,4 @@ export { type ExplodeDirection, ExplodePanel, type ExplodePanelProps } from './E
 export { InsertPanel, type InsertSource } from './InsertPanel';
 export { type PartsListItem, PartsListPanel, type PartsListPanelProps } from './PartsListPanel';
 export type { AssemblyMassProps } from './parts';
+export { RepeatPanel, type RepeatPanelProps } from './RepeatPanel';

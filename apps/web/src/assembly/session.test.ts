@@ -1,8 +1,9 @@
-import type { Id } from '@wren-cad/contracts';
+import type { Id, Mate } from '@wren-cad/contracts';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installBrowserGlobals } from '../app/testing/bench';
 import { ASSEMBLY_ORIGIN } from './session';
 import { type AssemblyBench, assemblyBench, CUBE, cubeRecord, LID } from './testing';
+import { attentionCount, mateState, treeInstances } from './view-model';
 
 beforeAll(installBrowserGlobals);
 beforeAll(async () => {
@@ -127,6 +128,21 @@ describe('inserting', () => {
 });
 
 describe('fastening', () => {
+  it('what the mate can use wins over what it cannot, for the hover as for the click', async () => {
+    await three();
+    b.s.startTool('fasten');
+    b.s.choose(b.hit('Lid 1', 'bottom'), false);
+    // An edge of the lid itself is nearer to the pointer than the cube's.
+    const own = { ...b.edge('Lid 1'), distancePx: 0 };
+    const other = { ...b.edge('Cube 1'), distancePx: 3 };
+    expect(b.s.resolve([own, other], 'mouse').best).toBe(other);
+    // Nothing of use: what is there is taken, and the click says why not.
+    expect(b.s.resolve([own], 'mouse').best).toBe(own);
+    b.view.pick.mockReturnValueOnce([own, other]);
+    b.s.tap(0, 0, 'mouse', false);
+    expect(mates()[0]?.b.ref).toMatchObject({ kind: 'edge', path: [b.id('Cube 1')] });
+  });
+
   it('brings what was picked first to what was picked second', async () => {
     await three();
     fasten();
@@ -159,10 +175,82 @@ describe('fastening', () => {
     expect(b.s.view.get().tool).toBeNull();
   });
 
+  it('is one step with what is changed on it, until it is done', async () => {
+    await three();
+    const steps = b.labels();
+    fasten();
+    const id = mates()[0]?.id ?? '';
+    expect(b.at('Lid 1')).toEqual([0, 0, 10]); // it is there at once
+    expect(b.s.isMaking(id)).toBe(true);
+    expect(b.s.prompt()).toBe('Fasten 1: flip or adjust it. Esc takes it back');
+    b.s.setOffset(id, 'distance', '5 mm');
+    b.s.flipMate(id);
+    b.s.setMateType(id, 'revolute');
+    b.s.drive(id, 'angle', 1);
+    expect(b.labels()).toEqual([...steps, 'Add Revolute 1']);
+    // Esc takes all of it back, and nothing of it can be redone.
+    expect(b.wb.cancel()).toBe(true);
+    expect(mates()).toEqual([]);
+    expect(b.at('Lid 1')).toEqual([15, 0, 0]);
+    expect(b.labels()).toEqual(steps);
+    expect(b.wb.store.canRedo()).toBe(false);
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null, tool: null });
+    expect(b.s.prompt()).toBeNull();
+  });
+
+  it('is kept by Done, by another selection and by the next edit', async () => {
+    await three();
+    const made = () => b.s.view.get().making !== null;
+    fasten();
+    expect(b.s.keepNew()).toBe(true);
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null });
+    expect(b.s.keepNew()).toBe(false);
+    expect(mates()).toHaveLength(1);
+    // Looked at again it is a mate like any other: Esc only lets go of it.
+    b.s.selectMate(mates()[0]?.id ?? '');
+    expect(made()).toBe(false);
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+
+    b.wb.undo();
+    fasten();
+    b.s.select([b.id('Cube 1')]);
+    expect(made()).toBe(false);
+    b.wb.undo();
+    fasten();
+    const steps = b.labels().length;
+    b.s.rename(b.id('Lid 2'), 'Other');
+    expect(made()).toBe(false);
+    expect(b.labels()).toHaveLength(steps + 1);
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+    b.wb.undo();
+    b.wb.undo();
+    fasten();
+    b.wb.undo();
+    expect(b.s.view.get()).toMatchObject({ mateId: null, making: null });
+    b.wb.redo();
+    expect(mates()).toHaveLength(1);
+    expect(made()).toBe(false);
+  });
+
+  it('picking a side again while it is made: Esc ends the pick first', async () => {
+    await three();
+    fasten();
+    const id = mates()[0]?.id ?? '';
+    b.s.repick(id, 'b');
+    b.wb.cancel();
+    expect(mates()).toHaveLength(1);
+    expect(b.s.isMaking(id)).toBe(true);
+    b.wb.cancel();
+    expect(mates()).toEqual([]);
+  });
+
   it('distance, angle and flip change where it is, one step each', async () => {
     await three();
     fasten();
     const id = mates()[0]?.id ?? '';
+    b.s.keepNew();
     b.s.setOffset(id, 'distance', '5 mm');
     expect(b.at('Lid 1')?.[2]).toBeCloseTo(15, 9);
     b.s.setOffset(id, 'distance', '');
@@ -212,6 +300,7 @@ describe('mates that leave a motion', () => {
   it('a hinge: what was picked first goes there, and can still turn', async () => {
     await three();
     const id = hinge();
+    b.s.keepNew();
     expect(mates()).toMatchObject([{ name: 'Revolute 1', type: 'revolute' }]);
     expect(b.at('Lid 1')).toEqual([0, 0, 0]);
     const lid = b.id('Lid 1');
@@ -262,6 +351,7 @@ describe('mates that leave a motion', () => {
     await three();
     fasten();
     const id = mates()[0]?.id ?? '';
+    b.s.keepNew();
     b.s.setOffset(id, 'distance', '5 mm');
     b.s.setMateType(id, 'planar');
     expect(mates()[0]).toMatchObject({
@@ -461,5 +551,102 @@ describe('what needs attention', () => {
     await b.s.whenSettled();
     expect(b.s.status(b.id('Lid 1'))).toEqual({ state: 'ok' });
     expect(b.s.instance(b.id('Lid 1'))).not.toHaveProperty('configurationId');
+  });
+});
+
+describe('a part that changes', () => {
+  const stored = (name: string) => b.wb.doc.assemblies[0]?.instances.find((i) => i.name === name);
+
+  it('moves what is mated to it, and the new place is part of that change', async () => {
+    await three();
+    fasten();
+    const steps = b.labels();
+    await b.reshape(CUBE, { height: 20 });
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual([...steps, 'Edit XC']);
+    b.wb.undo();
+    await b.s.whenSettled();
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 10]);
+    b.wb.redo();
+    await b.s.whenSettled();
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual([...steps, 'Edit XC']);
+  });
+
+  it('leaves everything where it is when a mate loses its face', async () => {
+    await three();
+    fasten();
+    await b.reshape(CUBE, { height: 20 });
+    await b.reshape(CUBE, { height: 20, lost: 'top' });
+    expect(b.s.mateResult(mates()[0]?.id ?? '').state).toBe('unresolved');
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(b.s.instance(b.id('Lid 2'))?.placement.origin).toEqual([30, 0, 0]);
+  });
+
+  it('also when the project was only just opened: that is no change until there is one', async () => {
+    const { wb } = b;
+    await three();
+    fasten();
+    await b.reshape(CUBE, { height: 20 });
+    // As an older version left it: the part has changed, the lid is stored where it was before.
+    const old = structuredClone(wb.doc);
+    const lid = old.assemblies[0]?.instances.find((i) => i.name === 'Lid 1');
+    if (lid) lid.placement = { ...lid.placement, origin: [0, 0, 10] };
+    expect(wb.store.load(old).ok).toBe(true);
+    wb.autosaver.cancel();
+    await wb.openAssembly(old.assemblies[0]?.id ?? '');
+    b.s = wb.assembly ?? b.s;
+    await b.s.whenSettled();
+    const { doc } = wb;
+    expect(b.at('Lid 1')).toEqual([0, 0, 20]);
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 10]);
+    expect(b.labels()).toEqual([]);
+    expect(wb.autosaver.pending).toBe(false);
+    // The first change takes it along, wherever it is made from.
+    expect(wb.openPart(CUBE)).toBe(true);
+    await b.reshape(CUBE, { height: 20, lost: 'top' });
+    expect(stored('Lid 1')?.placement.origin).toEqual([0, 0, 20]);
+    expect(b.labels()).toEqual(['Edit XC']);
+    wb.undo();
+    expect(wb.doc.assemblies).toEqual(doc.assemblies);
+    expect(wb.assembly).toBeNull(); // the step was about the part, which is open
+  });
+
+  it('writes nothing while a part it needs cannot be built', async () => {
+    const { wb } = b;
+    await three();
+    fasten();
+    const { assemblies } = wb.doc;
+    const feature = { ...wb.doc.parts[0]?.features[0], dz: '20 mm' } as never;
+    wb.apply({ kind: 'updateFeature', partId: CUBE, featureId: 'XC', feature });
+    await b.s.whenSettled(); // this bench has no kernel
+    expect(b.s.status(b.id('Cube 1')).state).toBe('attention');
+    expect(wb.doc.assemblies).toBe(assemblies);
+    expect(b.at('Lid 1')).toEqual([0, 0, 10]);
+  });
+});
+
+describe('a part with errors', () => {
+  it('is said on the component, on the mate that lost its face, and at the mass', async () => {
+    await three();
+    fasten();
+    const broken = [{ featureId: 'XC', state: 'error' as const }];
+    await b.reshape(CUBE, { lost: 'top', broken });
+    const { doc } = b.wb;
+    const [cube, lid] = treeInstances(b.s, doc);
+    expect(cube).toMatchObject({ state: 'attention', message: 'XC in Cube failed' });
+    expect(lid).toMatchObject({ state: 'ok' });
+    const mate = mates()[0] as Mate;
+    expect(mateState(b.s, mate)).toMatchObject({
+      state: 'attention',
+      message: '‘Cube 1’ no longer has the face it uses. XC in Cube failed',
+    });
+    expect(attentionCount(b.s, doc)).toBe(2);
+    expect(b.s.weight()).toMatchObject({ broken: ['Cube'], unknown: [] });
+    b.s.openFeature('XC');
+    expect(b.wb.assembly).toBeNull();
+    expect(b.wb.part?.id).toBe(CUBE);
+    expect(b.wb.ui.get().featureId).toBe('XC');
   });
 });

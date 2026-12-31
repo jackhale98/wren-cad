@@ -43,7 +43,21 @@ describe('the mass of an assembly', () => {
       pending: false,
       noMaterial: [],
       unknown: [],
+      broken: [],
     });
+  });
+
+  it('counts a part with errors as far as it is built, and says so', () => {
+    const broken = [{ featureId: 'X', state: 'error' as const }];
+    const lid = shape('Lid', {}, 1);
+    lid.record = { ...(lid.record as PartRecord), broken };
+    const nothing = shape('Knob');
+    nothing.record = { ...(nothing.record as PartRecord), bodies: [], broken };
+    const w = weighAll(
+      [leaf('Base'), leaf('Lid'), leaf('Knob')],
+      [shape('Base', {}, 2), lid, nothing],
+    );
+    expect(w).toMatchObject({ mass: { mass: 3 }, broken: ['Lid'], unknown: ['Knob'] });
   });
 
   it('names what is not in it', () => {
@@ -75,6 +89,7 @@ describe('the mass of an assembly', () => {
       pending: false,
       noMaterial: [],
       unknown: [],
+      broken: [],
     });
   });
 

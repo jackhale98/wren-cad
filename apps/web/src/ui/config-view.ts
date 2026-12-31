@@ -8,7 +8,7 @@ import {
   type ConfigMassRow,
   type ConfigStatus,
   type ConfigurationSummary,
-  defaultMassFormat,
+  formatMass as formatKg,
 } from '@wren-cad/ui';
 import { useSyncExternalStore } from 'react';
 import { configStatusOf, isMissingActive, keyOf, type MassSummaryView } from '../app/config-model';
@@ -37,7 +37,7 @@ export const MISSING_TEXT =
   'This configuration no longer exists, so its values cannot be shown. Default is shown instead until you choose a configuration.';
 
 export const formatMass = (m: MassSummaryView | undefined): string | undefined =>
-  m?.mass !== undefined ? defaultMassFormat.mass(m.mass) : undefined;
+  m?.mass !== undefined ? formatKg(m.mass) : undefined;
 
 /** Text of a configuration's mass cell: pending while the live model's is computed (ADR-084). */
 export const MASS_PENDING_TEXT = 'Calculating…';

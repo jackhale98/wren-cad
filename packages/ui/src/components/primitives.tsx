@@ -41,6 +41,8 @@ export interface TooltipProps {
   /** Optional shortcut rendered as a keycap next to the label. */
   shortcut?: string;
   side?: 'top' | 'right' | 'bottom' | 'left';
+  /** Shows nothing for now: it would cover something that matters more. */
+  off?: boolean;
   children: ReactNode;
 }
 
@@ -55,22 +57,24 @@ export function keyHandled(e: KeyboardEvent): boolean {
   return e.defaultPrevented && !closedTooltip.has(e);
 }
 
-function TooltipInner({ content, shortcut, side = 'bottom', children }: TooltipProps) {
+function TooltipInner({ content, shortcut, side = 'bottom', off, children }: TooltipProps) {
   return (
     <RTooltip.Root>
       <RTooltip.Trigger asChild>{children}</RTooltip.Trigger>
-      <RTooltip.Portal>
-        <RTooltip.Content
-          side={side}
-          sideOffset={8}
-          collisionPadding={8}
-          onEscapeKeyDown={(e) => closedTooltip.add(e)}
-          className="z-[var(--z-popover)] flex items-center gap-2 rounded-lg bg-fg px-2.5 py-1.5 text-2xs font-medium text-bg shadow-pop select-none"
-        >
-          <span>{content}</span>
-          {shortcut ? <Kbd inverted>{shortcut}</Kbd> : null}
-        </RTooltip.Content>
-      </RTooltip.Portal>
+      {off ? null : (
+        <RTooltip.Portal>
+          <RTooltip.Content
+            side={side}
+            sideOffset={8}
+            collisionPadding={8}
+            onEscapeKeyDown={(e) => closedTooltip.add(e)}
+            className="z-[var(--z-popover)] flex items-center gap-2 rounded-lg bg-fg px-2.5 py-1.5 text-2xs font-medium text-bg shadow-pop select-none"
+          >
+            <span>{content}</span>
+            {shortcut ? <Kbd inverted>{shortcut}</Kbd> : null}
+          </RTooltip.Content>
+        </RTooltip.Portal>
+      )}
     </RTooltip.Root>
   );
 }
@@ -196,6 +200,8 @@ export interface IconButtonProps
   tooltipSide?: TooltipProps['side'];
   /** Keeps the button focusable (so the tooltip still explains why) but inert. */
   disabled?: boolean;
+  /** The tooltip, when it says more than the name does. */
+  tip?: string | undefined;
   /** Extra tooltip text, e.g. "Coming in M1". */
   hint?: string;
   ref?: Ref<HTMLButtonElement>;
@@ -210,6 +216,7 @@ export function IconButton({
   variant = 'ghost',
   tooltipSide,
   disabled,
+  tip = label,
   hint,
   className,
   onClick,
@@ -217,7 +224,7 @@ export function IconButton({
   ...rest
 }: IconButtonProps) {
   return (
-    <Tooltip content={hint ? `${label} — ${hint}` : label} shortcut={shortcut} side={tooltipSide}>
+    <Tooltip content={hint ? `${tip} — ${hint}` : tip} shortcut={shortcut} side={tooltipSide}>
       <button
         type={type}
         aria-label={label}

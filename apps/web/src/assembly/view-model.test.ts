@@ -111,7 +111,10 @@ describe('what a mate and a component can still do', () => {
     expect(mateValues(b.s, first()).free).toEqual({ distance: '2.5', angle: '30' });
     b.s.setMateType(first().id, 'ball');
     expect(mateValues(b.s, first())).toEqual({ free: {} });
-    expect(angleText(-Math.PI)).toBe('-180');
+    expect(angleText(-Math.PI)).toBe('180');
+    expect(angleText(-3.0997)).toBe('-177.6');
+    expect(angleText((-177.6592 * Math.PI) / 180)).toBe('-177.66');
+    expect(angleText(-1e-7)).toBe('0');
   });
 
   it('one that adds nothing says which mate already does it', () => {

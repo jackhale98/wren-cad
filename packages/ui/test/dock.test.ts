@@ -24,6 +24,11 @@ describe('tablet panel docking (ADR-099)', () => {
     expect(canDockBoth(1180, 420)).toBe(false);
   });
 
+  it('with a mouse they stay docked down to a small window, and overlay at phone width', () => {
+    for (const w of [936, 1024, 1280]) expect(canDockBoth(w, undefined, 'compact')).toBe(true);
+    for (const w of [390, 768, 935]) expect(canDockBoth(w, undefined, 'compact')).toBe(false);
+  });
+
   it('the drawing side panel docks from 888', () => {
     expect(DRAWING_DOCK_MIN_WIDTH).toBe(888);
   });

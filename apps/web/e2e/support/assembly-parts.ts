@@ -89,7 +89,11 @@ export const STAND: Assembly = {
   ],
   mates: [],
 };
-export const standDoc = (): WrenDoc => ({ ...assemblyPartsDoc(), assemblies: [STAND] });
+/** A copy each time: tests move its components. */
+export const standDoc = (): WrenDoc => ({
+  ...assemblyPartsDoc(),
+  assemblies: [structuredClone(STAND)],
+});
 
 /** The pin already in its hole, where a cylindrical mate lets it turn and slide. */
 export const pistonDoc = (): WrenDoc => ({
@@ -118,3 +122,22 @@ export const pistonDoc = (): WrenDoc => ({
     },
   ],
 });
+
+/** `standDoc` with a head on the pin, so that it is a screw: 30 mm of shank, its head above. */
+export function screwDoc(): WrenDoc {
+  const doc = standDoc();
+  const pin = doc.parts.find((p) => p.id === PIN);
+  const shaft = pin?.features[0];
+  if (!pin || shaft?.type !== 'primitive' || shaft.shape !== 'cylinder') throw new Error('no pin');
+  pin.features.push({
+    ...shaft,
+    id: fid('APHEAD'),
+    name: 'Head',
+    op: 'add',
+    radius: '8 mm',
+    height: '6 mm',
+    frame: { origin: [0, 0, 30], z: [0, 0, 1], x: [1, 0, 0] },
+  });
+  pin.rollbackIndex = pin.features.length;
+  return doc;
+}

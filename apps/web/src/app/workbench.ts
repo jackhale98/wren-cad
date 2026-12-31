@@ -46,6 +46,7 @@ import {
   validateParamName,
 } from '@wren-cad/document';
 import {
+  canDockBoth,
   type ExportRequest,
   eventBindingId,
   type KeymapOverrides,
@@ -108,6 +109,7 @@ import * as regenView from './regen-view';
 import { SectionTool } from './section-tool';
 import type { SketchSession } from './sketch-session';
 import * as sketchVis from './sketch-visibility-sync';
+import { SolvedPlacements } from './solved-placements';
 import {
   type EngineState,
   initialUi,
@@ -233,8 +235,12 @@ export class Workbench {
     this.capabilities = observable(
       capabilitiesFor(this.tier, { fullEditor: this.fullEditor.get() }),
     );
-    // The inspector panel starts open beside the view on desktop, closed on a tablet until editing opens it.
-    this.ui.set((u) => ({ ...u, inspectorOpen: this.capabilities.get().density === 'compact' }));
+    // The inspector panel starts open beside the view on desktop, closed on a tablet, or where it
+    // would cover the view, until editing opens it.
+    const { density } = this.capabilities.get();
+    const inspectorOpen =
+      density === 'compact' && canDockBoth(window.innerWidth || 1280, undefined, density);
+    this.ui.set((u) => ({ ...u, inspectorOpen }));
     this.pushPull = new PushPullTool(this);
     this.changePreview = new ChangePreview(this);
     this.sectionTool = new SectionTool(this);
@@ -244,6 +250,7 @@ export class Workbench {
     // busy main thread (software GL, long regens) never splits into several undo steps.
     this.store = createDocumentStore(freshDocument(), { coalesceWindowMs: 10_000 });
     this.making = new Making(this);
+    this.placements = new SolvedPlacements(this.store);
     this.autosaver = createAutosaver({
       save: (doc) => this.saveToLibrary(doc),
       // Failures show as the lasting "Not being saved" notice (library-save.ts), not a toast.
@@ -660,6 +667,8 @@ export class Workbench {
   /** Its controller, once its chunk has loaded; `assemblyReady` counts up then. */
   assembly: AssemblySession | null = null;
   readonly assemblyReady = observable(0);
+  /** Stores where the mates put components after a part changed, with the step that changed it. */
+  readonly placements: SolvedPlacements;
   /** "Preview: assemblies" (per device): offers them in projects that have none yet. */
   readonly previewAssemblies = observable(readPreviewAssemblies());
 
@@ -698,6 +707,7 @@ export class Workbench {
 
   /** `loaded`: the document was replaced (open/new), not edited: nothing to autosave yet. */
   private onDocChange(doc: WrenDoc, loaded: boolean): void {
+    if (this.placements.follow(loaded)) return; // it has been here again, with the newer document
     this.syncCollapsed();
     parts.followDocument(this, doc);
     if (loaded) this.config.reset();
@@ -820,9 +830,7 @@ export class Workbench {
     const run = () => {
       this.changePreview.clear();
       this.dismissToast(); // it told of the step that is now undone
-      const before = this.doc;
-      if (this.store.undo()) parts.followStep(this, before);
-      else this.toast('Nothing to undo', 'info');
+      parts.step(this, 'undo');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));
@@ -833,9 +841,7 @@ export class Workbench {
     const run = () => {
       this.changePreview.clear();
       this.dismissToast();
-      const before = this.doc;
-      if (this.store.redo()) parts.followStep(this, before);
-      else this.toast('Nothing to redo', 'info');
+      parts.step(this, 'redo');
     };
     // Tracked, so `idle()` waits for the deferred undo/redo too.
     if (this.sketch?.busy) void this.track(this.sketch.whenSettled().then(run));

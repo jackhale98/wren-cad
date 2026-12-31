@@ -132,33 +132,45 @@ export function deriveVertices(
   edgeRanges: Uint32Array,
   bbox: { min: Vec3; max: Vec3 },
 ): Float32Array {
-  const diag = Math.hypot(
-    bbox.max[0] - bbox.min[0],
-    bbox.max[1] - bbox.min[1],
-    bbox.max[2] - bbox.min[2],
-  );
-  const eps = Math.max(diag * 1e-6, 1e-6);
-  const seen = new Set<string>();
+  return edgeEnds(edgePositions, edgeRanges, bbox).vertices;
+}
+
+/** `deriveVertices`, and which two of them each edge runs between (-1: an edge without points). */
+export function edgeEnds(
+  edgePositions: Float32Array,
+  edgeRanges: Uint32Array,
+  bbox: { min: Vec3; max: Vec3 },
+): { vertices: Float32Array; ends: Int32Array } {
+  const eps = vertexEps(bbox);
+  const seen = new Map<string, number>();
   const out: number[] = [];
   const pointCount = Math.floor(edgePositions.length / 3);
-  const add = (p: number) => {
+  const add = (p: number): number => {
     const x = edgePositions[3 * p] as number;
     const y = edgePositions[3 * p + 1] as number;
     const z = edgePositions[3 * p + 2] as number;
     const key = `${Math.round(x / eps)},${Math.round(y / eps)},${Math.round(z / eps)}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(x, y, z);
-    }
+    const known = seen.get(key);
+    if (known !== undefined) return known;
+    seen.set(key, seen.size);
+    out.push(x, y, z);
+    return seen.size - 1;
   };
-  for (let e = 0; e < Math.floor(edgeRanges.length / 2); e++) {
+  const ends = new Int32Array(2 * Math.floor(edgeRanges.length / 2)).fill(-1);
+  for (let e = 0; 2 * e < ends.length; e++) {
     const first = edgeRanges[2 * e] as number;
     const count = Math.min(edgeRanges[2 * e + 1] as number, pointCount - first);
     if (count < 1) continue;
-    add(first);
-    add(first + count - 1);
+    ends[2 * e] = add(first);
+    ends[2 * e + 1] = add(first + count - 1);
   }
-  return Float32Array.from(out);
+  return { vertices: Float32Array.from(out), ends };
+}
+
+/** Points nearer to each other than this are one vertex. */
+export function vertexEps({ min, max }: { min: Vec3; max: Vec3 }): number {
+  const diag = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+  return Math.max(diag * 1e-6, 1e-6);
 }
 
 /**

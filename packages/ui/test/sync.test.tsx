@@ -647,7 +647,7 @@ describe('ComparePanel', () => {
     render(<ComparePanel {...props} />);
     const geo = screen.getByTestId('compare-geometry');
     expect(geo).toHaveTextContent('+4,200 mm³');
-    expect(within(geo).getByRole('row', { name: /Mass/ })).toHaveTextContent('+0.0114 kg');
+    expect(within(geo).getByRole('row', { name: /Mass/ })).toHaveTextContent('+11.4 g');
     expect(within(geo).getByRole('row', { name: /Size Z/ })).toHaveTextContent('+8 mm');
     expect(within(geo).getByRole('row', { name: /Size X/ })).toHaveTextContent('0 mm');
     expect(geo).toHaveTextContent('5,400 mm³ added');
