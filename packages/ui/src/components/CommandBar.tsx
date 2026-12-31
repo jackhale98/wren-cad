@@ -402,8 +402,8 @@ export function CommandBar({
                     data-testid="flyout-indicator"
                     strokeWidth={2.5}
                     className={cn(
-                      'absolute right-1 size-3 transition-transform duration-fast',
-                      icons ? 'top-5' : 'top-3',
+                      'absolute size-3 transition-transform duration-fast',
+                      icons ? 'top-0.5 left-1/2 -ml-1.5' : 'top-3 right-1',
                       open === g.id && 'rotate-180',
                     )}
                   />

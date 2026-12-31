@@ -346,12 +346,12 @@ function measureScene(vp: ViewportImpl): boolean {
   vp.sceneBounds = visible ?? EMPTY_BOUNDS;
   vp.sceneRadius = boundsRadius(vp.sceneBounds);
   placeCaps(vp);
+  if (vp.section) cutChanged(vp); // a shape came, went or moved: its outline is another one
   return visible !== null;
 }
 
 /** `measureScene`, and what stands around the model: grid, shadow, light, zoom limits. */
 export function updateSceneBounds(vp: ViewportImpl): void {
-  if (vp.section) cutChanged(vp);
   const anyVisible = measureScene(vp);
   const [cx, cy] = boundsCenter(vp.sceneBounds);
   const { min } = vp.sceneBounds;

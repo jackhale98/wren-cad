@@ -46,10 +46,9 @@ This file is the single state file: update it at every merge; a new session star
   - View scale and rotation expressions, and import and sector picking, still use the drawing's
     configuration and not the view's.
 
-- Found 2026-12-27: 15 phone screenshots in `packages/ui/e2e/__screenshots__` (inspectors, m3 features, holes,
-  patterns and reference, m35 errors, m37 wiring, material picker) no longer match since an earlier change. CI runs
-  that suite with `--ignore-snapshots`, so it does not say so. Look at each, then refresh them; desktop and tablet
-  were not compared.
+- UI screenshots (`packages/ui/e2e/__screenshots__`): all sizes compared and refreshed on 2026-12-31. CI runs that suite
+  with `--ignore-snapshots`, so compare them locally after a change to `packages/ui`. A small part of a large picture stays
+  under the 1 % limit: refresh those with `--update-snapshots=all`.
 
 - Phase 0: done. The Soak run of 2026-12-23 was read and its failures fixed (keyboard undo and the
   keypad in the WebKit specs, whole-pixel mouse positions, a fillet's end left over a hole). Its
