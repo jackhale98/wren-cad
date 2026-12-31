@@ -538,8 +538,10 @@ export class DrawingController {
   apply(command: Command, label: string, key?: string): boolean {
     // Another edit (the inspector's, say) leaves a dimension that is on the pointer where it is.
     const { placing } = this.ui.get();
-    if (placing && key !== placingKey(placing)) endPlacing(this);
-    return this.wb.apply(command, label, key);
+    const joins = placing !== null && key === placingKey(placing);
+    if (placing && !joins) endPlacing(this);
+    // Placing a new dimension is part of making it: the step keeps its name.
+    return this.wb.apply(command, joins ? undefined : label, key);
   }
 
   /** Reverts an uncommitted drag group: the state from before the drag, nothing in history. */

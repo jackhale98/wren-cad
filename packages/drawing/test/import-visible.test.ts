@@ -5,6 +5,7 @@ import type {
   DiameterDimension,
   Part,
   ProjectedCurve,
+  RadiusDimension,
   SketchFeature,
   Vec2,
   Vec3,
@@ -180,5 +181,38 @@ describe('a callout goes only where what it points at is seen (5, 58)', () => {
       ).candidates[0];
     expect(plan(seen)).toMatchObject({ viewId: first.view.id, value: 10 });
     expect(plan(proj([]))).toMatchObject({ reason: 'notVisible' });
+  });
+
+  it('the bend of a sweep’s path is shown by the two sides of what is swept along it', () => {
+    const bend = {
+      id: 'C1',
+      kind: 'radius',
+      origin: { kind: 'model' },
+      refs: [{ name: 'S:e(A)', kind: 'edge' }],
+      source: { kind: 'sketchDimension', featureId: 'S', constraintId: 'r' },
+    } as RadiusDimension;
+    const sweep = { id: 'W', type: 'sweep', path: [{ name: 'S:e(A)', kind: 'edge' }] };
+    const center = projectToView(first.frame, [20, 20, 20]);
+    const arc = (radius: number): ProjectedCurve => ({
+      role: 'visible',
+      edge: 'sharp',
+      curve: { kind: 'arc', center, radius, start: 0, end: Math.PI / 2 },
+    });
+    const circle: AnnotationAnchor = {
+      kind: 'circle',
+      center: [20, 20, 20],
+      normal: first.frame.n,
+      radius: 10,
+    };
+    const plan = (features: unknown[]) =>
+      planImport(
+        input(new Map(none).set(first.view.id, proj([arc(5), arc(15)])), {
+          part: partOf(features as Part['features'], [bend]),
+          resolutions: new Map([['C1', { ...res, value: 10, anchors: [circle] }]]),
+        }),
+      ).candidates[0];
+    expect(plan([sweep])).toMatchObject({ viewId: first.view.id, value: 10 });
+    // Any other radius between two concentric edges points at nothing.
+    expect(plan([])).toMatchObject({ reason: 'notVisible' });
   });
 });

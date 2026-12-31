@@ -858,6 +858,10 @@ export async function dimensionTool(
       spots.set(outline, spots.get(outline) as V2[]);
     }
   }
+  /** The plain size of a hole's circle: the prompt offers it beside the hole's callout. */
+  const plain = page
+    .getByTestId('prompt-chip')
+    .getByRole('button', { name: /^Ø[\d.,]+( tap drill)?$/ });
   let created = false;
   const toasts: string[] = [];
   for (let attempt = 0; attempt < 3 && !created; attempt++) {
@@ -875,6 +879,10 @@ export async function dimensionTool(
           );
         // The pick did not register (the view was rebuilding under the click): start again.
         if (!waiting) break;
+        if (d.kind === 'diameter' && (await plain.isVisible())) {
+          await plain.click();
+          break;
+        }
       }
     }
     const said = await page

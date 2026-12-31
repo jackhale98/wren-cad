@@ -15,13 +15,14 @@ export const DEFAULT_PROPERTY_COLUMNS: PartPropertiesTable['columns'] = [
   'mass',
 ];
 
-/** The part properties table of the current sheet, if it has one. */
+/** The part properties table of the current sheet, if it has one (added but not drawn yet, too). */
 export function sheetPropertiesTable(c: DrawingController): PartPropertiesTable | undefined {
-  const b = c.built();
   const sheetId = c.sheet()?.id;
-  return b?.drawing.tables.find(
-    (t): t is PartPropertiesTable => t.kind === 'partProperties' && t.sheetId === sheetId,
-  );
+  return c
+    .drawing()
+    ?.tables.find(
+      (t): t is PartPropertiesTable => t.kind === 'partProperties' && t.sheetId === sheetId,
+    );
 }
 
 /**

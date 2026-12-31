@@ -528,7 +528,10 @@ test.describe('annotations', () => {
     await expect(page.locator('[data-severity="attention"]').first()).toContainText(
       'Needs attention',
     );
-    await expect(page.getByTestId('attention-panel')).not.toContainText('Ø6');
+    // The list may tell the old value, but only as what it was.
+    const list = (await page.getByTestId('attention-panel').innerText()).replaceAll(', was Ø6', '');
+    expect(list).not.toContain('Ø6');
+    await expect(page.getByTestId('attention-panel')).toContainText(', was Ø6');
     // Selecting one: the inspector shows no number either (T1 holds in the tolerance field too).
     const flagged = (await drawing(page).placements()).find((x) => x.attention && x.text);
     if (flagged?.text) {

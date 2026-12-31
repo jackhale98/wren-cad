@@ -118,6 +118,22 @@ export function circleSeen(
   return has ? 'sideOn' : null;
 }
 
+/** Whether a view draws an arc about the centre of `anchor`, seen face-on. */
+export function concentricSeen(
+  v: SolvedView,
+  proj: ViewProjection,
+  anchor: Extract<AnnotationAnchor, { kind: 'circle' }>,
+): boolean {
+  const pc = projectCircle(v, anchor);
+  if (pc.kind !== 'faceOn') return false;
+  return proj.curves.some(
+    (c) =>
+      drawn(c, v) &&
+      c.curve.kind === 'arc' &&
+      dist2(viewToSheet(v, c.curve.center), pc.center) < NEAR,
+  );
+}
+
 /**
  * The spans of a circle that a view draws, as sheet angles (radians, counter-clockwise from the
  * first to the second); empty when it draws none of it, or does not say.

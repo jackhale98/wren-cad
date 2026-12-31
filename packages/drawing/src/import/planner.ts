@@ -72,7 +72,7 @@ import {
 } from '../placement/clear';
 import { layoutPlacement, type PlacedAnnotation, type PlacementContext } from '../placement/layout';
 import { datumTriangleSize, edgeFaceNames, outwardOffset } from '../placement/leader-forms';
-import { circleSeen, faceProfile, profileToward } from '../placement/profile';
+import { circleSeen, concentricSeen, faceProfile, profileToward } from '../placement/profile';
 import type { TableData } from '../sheet/compose';
 import { partToSheet, type SolvedView, type ViewSolution, viewOutline } from '../view/solve';
 import { anchorQueryKey, sketchAnchor } from './anchors';
@@ -312,6 +312,15 @@ function viewsFor(
   return scores.map((x) => x.view);
 }
 
+/** Whether a radius is that of a bend in the path of a sweep. */
+function ofSweepPath(part: Part, a: Annotation): boolean {
+  const s = 'source' in a ? a.source : undefined;
+  if (s?.kind !== 'sketchDimension') return false;
+  return part.features.some(
+    (f) => f.type === 'sweep' && !f.suppressed && f.path.some((r) => r.name.includes(s.featureId)),
+  );
+}
+
 /**
  * Whether what a callout points at can be seen in a view, and how well: a chamfer in profile, a
  * circle or arc face-on, a diameter also across its two sides in a section. Null: it cannot.
@@ -331,6 +340,9 @@ function seenIn(p: Pending, v: SolvedView, input: ImportInput): number | null | 
   if (anchor?.kind !== 'circle') return undefined;
   const seen = circleSeen(v, proj, anchor);
   if (seen === 'faceOn') return 2 * anchor.radius;
+  // The bend of a pipe or channel is given at its middle, which is no edge: its two sides show it.
+  if (a.kind === 'radius' && ofSweepPath(input.part, a) && concentricSeen(v, proj, anchor))
+    return 2 * anchor.radius;
   // Second to any view that shows it as a circle.
   return seen === 'sideOn' && a.kind === 'diameter' && v.view.kind === 'section' ? 1e-3 : null;
 }
