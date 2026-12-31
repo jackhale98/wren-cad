@@ -1,8 +1,8 @@
 # State and order of work (owner approved 2026-11-23; ADR-101, ADR-102)
 
 The order of work after M5a, the architecture rules it follows, and how agents are used.
-Live: main `183b47b` on wren-cad.app and github.io (released 2026-12-27: ADR-116, and mass, parts list and exploded
-views of assemblies, ADR-117; both deploys succeeded and both sites serve that build). GitHub sign-in is still hidden. Assemblies are behind
+Live: main `843d692` on wren-cad.app and github.io (released 2026-12-31: drawings of assemblies, ADR-118, all findings of the
+engineer's review and the sketch drag, ADR-119 to ADR-125; both deploys succeeded and both sites serve that build). GitHub sign-in is still hidden. Assemblies are behind
 "Preview: assemblies". Work happens on a `claude/**` session
 branch and reaches main by merge; there is no `dev` branch.
 This file is the single state file: update it at every merge; a new session starts by reading it.
@@ -19,7 +19,7 @@ This file is the single state file: update it at every merge; a new session star
   determine.
   **6.5** (ADR-117, on main): mass and centre of mass, the parts list with CSV, exploded views, and
   the phone's Assembly tab with all of it.
-  **6.6** (ADR-118, on the session branch): drawings of assemblies, with exploded views, balloons and a parts list.
+  **6.6** (ADR-118, on main): drawings of assemblies, with exploded views, balloons and a parts list.
 - **Engineer review** (asked for by the owner, 2026-12-28): a bearing block, shaft, cap and screws, their assembly and both
   drawings, then a late change, through the UI only. 80 findings, 7 of them blockers:
   `docs/ux-research/reports/2026-12-28-engineer-review.md`. The owner asked for all of it to be fixed (2026-12-31), before
