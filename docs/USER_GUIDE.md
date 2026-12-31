@@ -11,7 +11,8 @@ Contents: [Getting started](#getting-started) · [The interface](#the-interface)
 [Parameters and expressions](#parameters-and-expressions) · [Materials and mass](#materials-and-mass) ·
 [When a reference needs attention](#when-a-reference-needs-attention) · [Import and export](#import-and-export) ·
 [Files and the library](#files-and-the-library) · [Offline, install and updates](#offline-install-and-updates) ·
-[Drawings: tolerances](#drawings-tolerances-and-inspection-dimensions) ·
+[Drawings](#drawings-of-parts) ·
+[Tolerances on drawings](#drawings-tolerances-and-inspection-dimensions) ·
 [Keyboard shortcuts](#keyboard-shortcuts) · [Touch and pen](#touch-and-pen)
 
 ## Getting started
@@ -1168,6 +1169,35 @@ When a new version is ready, a banner says **Update available · Reload**. If yo
 page yet, Wren updates by itself. If you update in one tab, other open tabs show the banner too. Wren checks for updates when you come back to the page and
 every 30 minutes. To check now, choose **Check for updates** in the palette.
 
+## Drawings of parts
+
+Choose **New drawing** in the inspector or the command palette, then the standard and the projection method,
+and press **Create drawing**. The title is the name of the part, and everything on the sheet follows the model.
+
+- **Add view** (W) adds base and isometric views. To add a view that stays in line, select a view and drag an arrow out
+  of its edge.
+- **Section view** (S): drag a cut line across a view. The line goes straight, and through the centre of a hole, an arc
+  or the view when it comes near one; hold **Alt** for no snapping. The section goes in line with its view and moves with
+  it. In its inspector, **What the section shows** turns the arrows round, and **Break alignment** lets you put it
+  anywhere.
+- **Detail view** (E): drag a circle on a view. A view at another scale than its sheet says so under its label.
+- **Dimension** (D): pick a circle, two edges, or one edge twice for its length. The dimension follows the pointer; click
+  to put it down, or press Esc to drop it. On a touch screen it goes on the sheet at once, and you drag it from there.
+  - On a **hole**, the prompt offers its callout first (`4× M5 ↧14`) and the plain diameter beside it. For a tapped hole that
+    is called the tap drill.
+  - On an **edge between two rounded corners**, it offers the overall size too.
+- **Angular dimension**, **Ordinate dimension**, **Chamfer callout**, **Datum**, **Tolerance frame** and **Surface finish**
+  are beside it.
+- **Note**: click an edge for a note with a leader, or a free place for text on the sheet. Drag it to move it, and edit it in
+  the inspector.
+- **Centre line**: pick a circle or an arc for a centre mark, two edges for a line midway between them, or holes on a
+  circle for their pitch circle. Holes and cylinders seen from the side have their centre line already, and threads are
+  drawn as ISO 6410 or ASME Y14.6 says.
+- **Import model annotations** (I) lists the dimensions of the model with their values and the view each one goes to. You
+  can choose another view. What can't be placed says why.
+- **When a dimension loses its geometry** it isn't put on something else. The **Attention** panel names it with the value it
+  had, such as "radius dimension, was R6 mm", and with the feature that broke it. **Reattach** lets you pick again.
+
 ## Drawings of assemblies (preview)
 
 Open the assembly and choose **New drawing** in the inspector or the command palette. The first view shows every
@@ -1179,7 +1209,7 @@ what you change is prepared again.
 - **Exploded view.** Select a base or isometric view and choose one under **Exploded view** in the inspector. You make
   them in the assembly, with **Explode**. Projected views, sections and details show what the view they are made from
   shows.
-- **Parts list** puts the table on the title block. Select it to choose its columns, the unit of the mass and its place.
+- **Parts list** puts the table on the title block, or in a free corner of the frame when something is there. Select it to choose its columns, the unit of the mass and its place.
   If there are sub-assemblies, **Top level** counts them and **Parts only** counts the parts in them.
 - **Balloon** (B): click a line of a component, and the balloon goes where there is room. Or drag from the line to where
   you want it. The number is that of the component's row in the parts list and changes with it.
