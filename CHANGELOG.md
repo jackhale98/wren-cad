@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New ISO drawings state "ISO 2768-m"** as their general tolerance, no longer "ISO 2768-mK" (owner, ADR-126). The K was a class of ISO 2768-2, which was withdrawn in 2021. General tolerances for flatness, squareness and the like are therefore no longer promised by default: give those their own tolerance. Existing drawings keep their text; change it in the **Sheet** panel.
 - **Findings of an engineer's review, fixed** (`docs/ux-research/reports/2026-12-28-engineer-review.md`).
   - **A failed feature stops only what needs it** (ADR-120). One bad fillet used to block every later feature on the body. Now the rest of the part is made, and only a feature that needs the failed one waits.
   - **An old shape no longer lies over the new one.** The faded last good shape is shown only when a body is missing, and a line over the view says what it is.

@@ -104,7 +104,7 @@ export function SheetSettings(p: SheetSettingsProps) {
             aria-label="General tolerance"
             defaultValue={p.generalTolerance}
             key={p.generalTolerance}
-            placeholder={p.family === 'iso' ? 'ISO 2768-mK' : 'none'}
+            placeholder={p.family === 'iso' ? 'ISO 2768-m' : 'none'}
             onBlur={(e) =>
               e.target.value !== p.generalTolerance && p.onGeneralTolerance(e.target.value)
             }

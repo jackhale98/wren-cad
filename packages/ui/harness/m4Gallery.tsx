@@ -976,7 +976,7 @@ function Settings() {
         family={s === 'asme' ? 'asme' : 'iso'}
         gps={s === 'asme' ? 'ASME Y14.5-2018' : 'ISO 1101:2017'}
         surfaceFinish={s === 'asme' ? 'ASME Y14.36-2018' : 'ISO 21920-1:2021'}
-        generalTolerance={s === 'asme' ? '' : 'ISO 2768-mK'}
+        generalTolerance={s === 'asme' ? '' : 'ISO 2768-m'}
         onGeneralTolerance={() => {}}
         projection={s === 'third' ? 'third' : 'first'}
         onProjection={() => {}}

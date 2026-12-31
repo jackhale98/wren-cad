@@ -4431,3 +4431,13 @@ click in the toolbar one is usually open. `keyHandled` in packages/ui tells that
 - **ISO 286:** every grade and deviation up to 500 mm is compared with the values printed in IS 919-1:1993, which has the
   text of ISO 286-1:1988. They were not compared with ISO 286-1:2010 itself, so the data keeps its mark "provisional";
   the sentence about it in the app is gone.
+
+## ADR-126: New ISO drawings state "ISO 2768-m" (owner, 2026-12-31)
+
+- The default was "ISO 2768-mK". The K is a class of ISO 2768-2 (general geometrical tolerances), which ISO lists as
+  withdrawn since 2021, revised by ISO 22081:2021. Part 1 (the m, for sizes) stays.
+- **What a new drawing no longer promises:** a general tolerance for flatness, squareness, symmetry and the like. Those need
+  a tolerance of their own on the sheet.
+- **Drawings that exist keep their text.** It is stored in the drawing and may have been agreed with somebody. It is changed in
+  the **Sheet** panel.
+- Rejected: a statement after ISO 22081. It needs a datum system and a tolerance value that only the designer can give.

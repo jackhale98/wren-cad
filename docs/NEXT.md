@@ -33,8 +33,8 @@ This file is the single state file: update it at every merge; a new session star
   - Features and 3D view (28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78): done, ADR-123.
   - Not in this round, from the review's list of missing features: a plane tangent to a cylinder, standard parts, threads in
     3D, measuring and interference checks in an assembly, explosion lines on the sheet, texts that follow parameters.
-  - To check: new ISO drawings say "ISO 2768-mK" (`packages/drawing/src/style.ts`). The reviewer thinks part 2 (the K)
-    was withdrawn in 2021 for ISO 22081.
+  - New ISO drawings say "ISO 2768-m", no longer "-mK" (owner, 2026-12-31): done, ADR-126, for the release after the
+    review's.
   Dragging in a sketch moved everything (owner's video, 2026-12-30): fixed, ADR-119.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker

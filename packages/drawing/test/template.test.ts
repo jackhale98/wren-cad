@@ -184,7 +184,7 @@ describe('title block slots', () => {
     expect(t('mass')).toBe('152.4 g');
     expect(t('sheet')).toBe('1 / 2');
     expect(t('configuration')).toBe('Default');
-    expect(t('generalTolerance')).toBe('ISO 2768-mK');
+    expect(t('generalTolerance')).toBe('ISO 2768-m');
     expect(r.slots.get('projection')?.symbol).toBe('projectionFirst');
   });
   it('shows an unreleased revision with * and "Not released" (Q3)', () => {

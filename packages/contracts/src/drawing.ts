@@ -28,7 +28,7 @@ export interface DrawingStandard {
   /** Must belong to `family` (ISO 1101 with iso, ASME Y14.5 with asme). */
   gps: GpsStandard;
   surfaceFinish: SurfaceFinishStandard;
-  /** General tolerance note, e.g. `ISO 2768-mK`; absent = none stated. */
+  /** General tolerance note, e.g. `ISO 2768-m`; absent = none stated. */
   generalTolerance?: string;
 }
 

@@ -85,7 +85,8 @@ export function standardPreset(family: StandardFamily): DrawingStandard {
         family: 'iso',
         gps: 'ISO 1101:2017',
         surfaceFinish: 'ISO 21920-1:2021',
-        generalTolerance: 'ISO 2768-mK',
+        // Sizes only: part 2 of ISO 2768 (the K of `mK`) is withdrawn, ISO 22081 takes its place.
+        generalTolerance: 'ISO 2768-m',
       }
     : { family: 'asme', gps: 'ASME Y14.5-2018', surfaceFinish: 'ASME Y14.36-2018' };
 }

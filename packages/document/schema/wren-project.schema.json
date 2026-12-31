@@ -69,7 +69,7 @@
           "type": "string"
         },
         "generalTolerance": {
-          "description": "General tolerance note, e.g. `ISO 2768-mK`; absent = none stated.",
+          "description": "General tolerance note, e.g. `ISO 2768-m`; absent = none stated.",
           "type": "string"
         },
         "gps": {
