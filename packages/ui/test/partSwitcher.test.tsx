@@ -147,6 +147,20 @@ describe('PartSwitcher with assemblies', () => {
     expect(assemblies.edit.onAdd).toHaveBeenCalledOnce();
   });
 
+  it('offers a first one before they are switched on, marked as a preview', async () => {
+    const onAdd = vi.fn();
+    const edit = { onAdd, onRename: vi.fn(), onDelete: vi.fn() };
+    const { user } = setup({
+      assemblies: { items: [], preview: true, openId: null, onOpen: vi.fn(), edit },
+    });
+    await user.click(trigger());
+    expect(within(list()).queryByText('Assemblies')).toBeNull();
+    expect(screen.getByTestId('assembly-new')).toHaveTextContent('New assemblyPreview');
+    expect(screen.getByTestId('part-new')).toHaveTextContent(/^New part$/);
+    await user.click(screen.getByTestId('assembly-new'));
+    expect(onAdd).toHaveBeenCalledOnce();
+  });
+
   it('moves with the arrow keys from the last part to the first assembly', async () => {
     const { user } = setupBoth(null);
     await user.click(trigger());

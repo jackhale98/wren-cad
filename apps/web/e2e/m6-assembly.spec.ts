@@ -103,18 +103,34 @@ async function keep(page: Page, name = 'Fasten 1') {
   await row(page, name).click();
 }
 
-test('assemblies are a preview: a switch in Settings offers them', async ({ page }) => {
+test('a first assembly is found by its name, and switches the preview on', async ({ page }) => {
   await boot(page);
   await app(page).load(assemblyPartsDoc());
   await app(page).idle();
+  const preview = async () => {
+    await page.getByRole('button', { name: 'Settings' }).first().click();
+    const on = page.getByRole('switch', { name: 'Preview: assemblies' });
+    await expect(on).toBeVisible();
+    const state = await on.getAttribute('aria-checked');
+    await page.keyboard.press('Escape');
+    return state;
+  };
+  expect(await preview()).toBe('false');
   await page.getByTestId('part-switcher').click();
-  await expect(page.getByTestId('assembly-new')).toHaveCount(0);
+  await expect(page.getByTestId('part-list')).not.toContainText('Assemblies');
+  await expect(page.getByTestId('assembly-new')).toContainText('Preview');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Settings' }).first().click();
-  await page.getByRole('switch', { name: 'Preview: assemblies' }).click();
-  await page.keyboard.press('Escape');
+
+  await pressMod(page, 'k');
+  await page.getByRole('combobox', { name: 'Search commands' }).fill('assembly');
+  await expect(page.getByRole('option')).toHaveText([/^New assembly/]);
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('insert-panel')).toBeVisible();
+  await toast(page, 'Assemblies are a preview');
+  expect(await preview()).toBe('true');
   await page.getByTestId('part-switcher').click();
-  await expect(page.getByTestId('assembly-new')).toBeVisible();
+  await expect(page.getByTestId('part-list')).toContainText('Assemblies');
+  await expect(page.getByTestId('assembly-new')).toHaveText('New assembly');
 });
 
 test('insert, drag, fasten: the pin sits in the hole, each step undone alone', async ({ page }) => {

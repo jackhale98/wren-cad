@@ -204,7 +204,7 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.requestTour(),
       },
       {
-        id: 'section',
+        id: 'section-view', // `section` is the tool
         label: 'Section view',
         hint: 'Slice the model',
         run: () => wb.openSection(),
@@ -244,7 +244,12 @@ export function App({ wb }: { wb: Workbench }) {
         hint: 'Primitive',
         run: () => wb.addPrimitive('cylinder'),
       },
-      { id: 'plane', label: 'Plane', hint: 'Offset reference plane', run: () => wb.addPlane() },
+      {
+        id: 'offset-plane', // `plane` is the tool
+        label: 'Plane',
+        hint: 'Offset reference plane',
+        run: () => wb.addPlane(),
+      },
       { id: 'boolean', label: 'Boolean', hint: 'Combine bodies', run: () => wb.addBoolean() },
       {
         id: 'flat-history',
@@ -259,16 +264,12 @@ export function App({ wb }: { wb: Workbench }) {
         run: () => wb.openDrawing(null),
       },
       { id: 'new-part', label: 'New part', hint: 'In this project', run: () => wb.addPart() },
-      ...(withAssemblies
-        ? [
-            {
-              id: 'new-assembly',
-              label: 'New assembly',
-              hint: 'In this project',
-              run: () => void wb.addAssembly(),
-            },
-          ]
-        : []),
+      {
+        id: 'new-assembly',
+        label: 'New assembly',
+        hint: withAssemblies ? 'In this project' : 'Preview, switches it on in Settings',
+        run: () => void wb.addAssembly(),
+      },
       {
         id: 'duplicate-part',
         label: 'Duplicate part',

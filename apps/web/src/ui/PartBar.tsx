@@ -14,7 +14,7 @@ import { useDoc } from './Inspector';
 export default function PartBar({ wb, caps }: { wb: Workbench; caps: DeviceCapabilities }) {
   const doc = useDoc(wb);
   const openAssemblyId = useObservable(wb.openAssemblyId);
-  const preview = useObservable(wb.previewAssemblies);
+  const listed = useObservable(wb.previewAssemblies) || doc.assemblies.length > 0;
   return (
     <PartSwitcher
       parts={doc.parts}
@@ -31,10 +31,11 @@ export default function PartBar({ wb, caps }: { wb: Workbench; caps: DeviceCapab
             },
           }
         : {})}
-      {...(preview || doc.assemblies.length > 0
+      {...(listed || caps.editFeatures
         ? {
             assemblies: {
               items: doc.assemblies,
+              preview: !listed,
               openId: openAssemblyId,
               onOpen: (id: string) => void wb.openAssembly(id),
               ...(caps.editFeatures

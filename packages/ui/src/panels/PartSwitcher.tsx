@@ -24,6 +24,8 @@ export interface PartSwitcherProps {
   /** The project's assemblies, listed after the parts (M6 6.3). Absent: not shown at all. */
   assemblies?: {
     items: readonly PartSwitcherItem[];
+    /** They are not switched on yet: only "New assembly" shows, and says that it is a preview. */
+    preview?: boolean;
     /** The one that is open, in place of a part. */
     openId: string | null;
     onOpen(id: string): void;
@@ -229,7 +231,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
     );
   }
 
-  const newButton = (noun: Group['noun'], onAdd: () => void) => (
+  const newButton = (noun: Group['noun'], onAdd: () => void, tag?: string) => (
     <button
       type="button"
       data-testid={`${noun}-new`}
@@ -244,6 +246,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
     >
       <Plus className="size-4 shrink-0 text-fg-muted" aria-hidden />
       New {noun}
+      {tag ? <span className="ml-auto text-2xs text-fg-muted">{tag}</span> : null}
     </button>
   );
 
@@ -292,7 +295,7 @@ export function PartSwitcher(props: PartSwitcherProps) {
           {/* biome-ignore lint/a11y/noStaticElementInteractions: arrow keys between the rows of both lists */}
           <div ref={list} onKeyDown={onListKey} className="max-h-[50vh] overflow-y-auto">
             <List label="Parts">{partGroup.items.map((p) => row(partGroup, p))}</List>
-            {assemblies ? (
+            {assemblies && !assemblies.preview ? (
               <>
                 <h3 className="px-2 pt-3 pb-1 text-2xs font-semibold tracking-[0.08em] text-fg-muted uppercase">
                   Assemblies
@@ -309,7 +312,13 @@ export function PartSwitcher(props: PartSwitcherProps) {
           {edit || assemblies?.edit ? (
             <div className="mt-1 border-t border-border pt-1">
               {edit ? newButton('part', edit.onAdd) : null}
-              {assemblies?.edit ? newButton('assembly', assemblies.edit.onAdd) : null}
+              {assemblies?.edit
+                ? newButton(
+                    'assembly',
+                    assemblies.edit.onAdd,
+                    assemblies.preview ? 'Preview' : undefined,
+                  )
+                : null}
             </div>
           ) : null}
         </FloatingLayer>

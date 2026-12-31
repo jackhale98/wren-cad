@@ -7,12 +7,12 @@ const ids = [
   'full-editor',
   'box',
   'cylinder',
-  'plane',
+  'offset-plane',
   'boolean',
   'new-drawing',
   'new-part',
   'duplicate-part',
-  'section',
+  'section-view',
   'undo',
   'open-file',
 ];
@@ -27,7 +27,7 @@ describe('palette commands by capability', () => {
     expect(offered(false, 'phone')).toEqual([
       'settings',
       'full-editor',
-      'section',
+      'section-view',
       'undo',
       'open-file',
     ]);
@@ -40,7 +40,7 @@ describe('palette commands by capability', () => {
       'full-editor',
       'new-drawing',
       'new-part',
-      'section',
+      'section-view',
       'undo',
       'open-file',
     ]);
