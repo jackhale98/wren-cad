@@ -7,6 +7,7 @@
  */
 
 import type {
+  Id,
   KernelError,
   Result,
   ShapeForDrawing,
@@ -61,13 +62,23 @@ export function tolerancesFor(bounds: ShapeForDrawing['bounds']): {
   };
 }
 
+/** The parts (by index) at or below one of `paths`, as `EntityRef.path` names components. */
+export function partsWithin(paths: readonly Id[][], parts: readonly Id[][]): number[] {
+  return parts.flatMap((part, i) =>
+    paths.some((path) => path.length <= part.length && path.every((id, k) => id === part[k]))
+      ? [i]
+      : [],
+  );
+}
+
 /**
  * Validates a request and builds the façade's. `bounds` is the loaded shape's 3D box (from
- * `ShapeForDrawing`).
+ * `ShapeForDrawing`), `parts` the paths of a composed shape's parts in its order.
  */
 export function toFacadeRequest(
   request: ViewProjectionRequest,
   bounds: ShapeForDrawing['bounds'],
+  parts: readonly Id[][] = [],
 ): Result<FacadeProjectRequest> {
   if (typeof request.shapeKey !== 'string' || request.shapeKey === '') {
     return fail('A projection needs the key of a loaded shape');
@@ -104,7 +115,14 @@ export function toFacadeRequest(
     }
     if (s.depth !== 'full' && s.depth !== 'slice')
       return fail("section depth must be 'full' or 'slice'");
+    const isPath = (p: unknown) =>
+      Array.isArray(p) && p.length > 0 && p.every((id) => typeof id === 'string');
+    if (s.uncut !== undefined && (!Array.isArray(s.uncut) || !s.uncut.every(isPath))) {
+      return fail('The components a section leaves whole must be given by their paths');
+    }
     out.section = { cut: s.cut, along: s.along, look: s.look, depth: s.depth };
+    const uncut = partsWithin(s.uncut ?? [], parts);
+    if (uncut.length > 0) out.section.uncut = uncut;
   }
   if (request.clip !== undefined) {
     const c = request.clip;

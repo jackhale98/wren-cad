@@ -568,8 +568,17 @@ export interface ViewProjectionRequest {
    * Section views: the cut line in part coordinates (on the parent's projection plane), swept
    * along the parent's view direction `along` into the cutting surface; material on the viewer's
    * side (`look` = the section view's viewing direction) is removed. `slice`: cut faces only.
+   * `uncut` (composed shapes): paths of components that are left whole and get no cut face, as
+   * `Drawing.uncut`; with `slice` they are left out. A path to a sub-assembly covers what is in it,
+   * one that names nothing in the shape is ignored.
    */
-  section?: { cut: Vec3[]; along: Vec3; look: Vec3; depth: 'full' | 'slice' };
+  section?: {
+    cut: Vec3[];
+    along: Vec3;
+    look: Vec3;
+    depth: 'full' | 'slice';
+    uncut?: Id[][];
+  };
   /** Detail views: the clip circle in the view plane (part mm). */
   clip?: { center: Vec2; radius: number };
 }

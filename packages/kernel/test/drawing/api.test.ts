@@ -391,6 +391,17 @@ describe('createDrawingKernelApi', () => {
       // Once per key.
       expect(await api.composeShape(assembly())).toEqual({ ok: true });
       expect(k.composed).toHaveLength(1);
+      const section = {
+        cut: [
+          [0, 15, 0],
+          [140, 15, 0],
+        ] as [number, number, number][],
+        along: [0, 0, 1] as [number, number, number],
+        look: [0, 1, 0] as [number, number, number],
+        depth: 'full' as const,
+      };
+      await api.project({ ...front, shapeKey: 'asm', section: { ...section, uncut: [['S']] } });
+      expect(k.projects.at(-1)?.request.section?.uncut).toEqual([1]);
     });
 
     it('says which parts have to be loaded first', async () => {

@@ -70,7 +70,14 @@ export interface FacadeProjectRequest {
   angularDeflection: number;
   /** Chord tolerance (mm) of curves without an exact 2D form. */
   sampleTolerance: number;
-  section?: { cut: Vec3[]; along: Vec3; look: Vec3; depth: 'full' | 'slice' };
+  section?: {
+    cut: Vec3[];
+    along: Vec3;
+    look: Vec3;
+    depth: 'full' | 'slice';
+    /** Composed shapes: indexes of the parts that are left whole. */
+    uncut?: number[];
+  };
   clip?: { center: Vec2; radius: number };
 }
 

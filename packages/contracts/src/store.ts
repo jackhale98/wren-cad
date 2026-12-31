@@ -200,33 +200,39 @@ export interface DrawingChanges {
   partsList?: { level: 'top' | 'parts' };
 }
 
+/**
+ * Whose annotations a command is about: a part's, or (M6) those that measure an assembly, whose
+ * refs carry the path of a component. Exactly one of the two.
+ */
+export type AnnotationOwner =
+  | { partId: Id; assemblyId?: undefined }
+  | { assemblyId: Id; partId?: undefined };
+
 export type AnnotationCommand =
   /**
-   * Adds a part annotation; with `place`, also its placement in a view (a dimension drawn on a
-   * drawing: one step).
+   * Adds an annotation; with `place`, also its placement in a view (a dimension drawn on a
+   * drawing: one step). The drawing must show the owner.
    */
-  | {
+  | (AnnotationOwner & {
       kind: 'addAnnotation';
-      partId: Id;
       annotation: Annotation;
       place?: { drawingId: Id; placement: AnnotationPlacement };
-    }
+    })
   /** Whole replacement, like `updateFeature`. Refuses to change `id`. */
-  | { kind: 'updateAnnotation'; partId: Id; annotationId: Id; annotation: Annotation }
+  | (AnnotationOwner & { kind: 'updateAnnotation'; annotationId: Id; annotation: Annotation })
   /**
    * Removes the annotations, their placements in every drawing and their configuration overrides.
    * Frames bound to a removed datum keep its letter as `{ label }`, and `appliesTo` pointing at a
    * removed dimension stays: both then show as needs attention, never a silent rebinding.
    */
-  | { kind: 'removeAnnotation'; partId: Id; annotationIds: Id[] }
+  | (AnnotationOwner & { kind: 'removeAnnotation'; annotationIds: Id[] })
   /** User-confirmed reattach (works for every kind). Clears nothing else. */
-  | {
+  | (AnnotationOwner & {
       kind: 'reattachAnnotation';
-      partId: Id;
       annotationId: Id;
       refs: EntityRef[];
       at?: RefPoint[];
-    };
+    });
 
 export type DrawingCommand =
   /** D10: the explicit project choice (also offered again from drawing settings). */

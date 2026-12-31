@@ -63,6 +63,7 @@ struct SectionSpec {
   gp_Dir along;
   gp_Dir look;
   bool slice = false;
+  std::vector<int> uncut;  // composed shapes: the parts that are left whole
 };
 
 struct ViewRequest {
@@ -250,6 +251,16 @@ ViewRequest parseViewRequest(const Json& j) {
       raiseError("INVALID_INPUT", "section.depth must be 'full' or 'slice'");
     }
     r.section.slice = depth == "slice";
+    if (const Json* uncut = s->get("uncut")) {
+      if (!uncut->isArray()) raiseError("INVALID_INPUT", "section.uncut must be an array");
+      for (const JsonPtr& p : uncut->array) {
+        if (!p->isNumber() || !(p->number >= 0) || !(p->number < 1e9) ||
+            p->number != std::floor(p->number)) {
+          raiseError("INVALID_INPUT", "section.uncut must hold indexes of parts");
+        }
+        r.section.uncut.push_back(static_cast<int>(p->number));
+      }
+    }
     r.hasSection = true;
   }
   if (const Json* c = j.get("clip")) {
@@ -1107,8 +1118,9 @@ struct SectionCut {
   std::vector<CutFace> faces;
 };
 
-// Cuts one part with the section's tools and records where its faces and edges come from.
-void cutPart(const Composition& composition, size_t p, const ShapeMap& inputEdges,
+// Cuts one part with the section's tools and records where its faces and edges come from. `whole`:
+// it is not cut, whatever the tools reach.
+void cutPart(const Composition& composition, size_t p, bool whole, const ShapeMap& inputEdges,
              const ShapeMap& inputFaces, const ShapeList& tools, const std::vector<Bnd_Box>& reach,
              const std::vector<std::pair<int, TopoDS_Shape>>& segmentFaces, SectionCut& cut) {
   const TopoDS_Shape& shape = composition.parts[p];
@@ -1116,17 +1128,17 @@ void cutPart(const Composition& composition, size_t p, const ShapeMap& inputEdge
   const int e1 = composition.edgeStart[p + 1];
   const int f0 = composition.faceStart[p];
   const int f1 = composition.faceStart[p + 1];
-  if (composition.parts.size() > 1) {
+  if (!whole && composition.parts.size() > 1) {
     Bnd_Box box;
     BRepBndLib::Add(shape, box);
-    bool reached = false;
-    for (const Bnd_Box& r : reach) reached = reached || !r.IsOut(box);
-    if (!reached) {
-      cut.parts[p] = shape;
-      for (int i = e0; i < e1; ++i) cut.edgeOrigin.Bind(inputEdges(i + 1), i);
-      for (int i = f0; i < f1; ++i) cut.faceOrigin.Bind(inputFaces(i + 1), i);
-      return;
-    }
+    whole = std::all_of(reach.begin(), reach.end(),
+                        [&](const Bnd_Box& r) { return r.IsOut(box); });
+  }
+  if (whole) {
+    cut.parts[p] = shape;
+    for (int i = e0; i < e1; ++i) cut.edgeOrigin.Bind(inputEdges(i + 1), i);
+    for (int i = f0; i < f1; ++i) cut.faceOrigin.Bind(inputFaces(i + 1), i);
+    return;
   }
   ShapeList args;
   args.Append(shape);
@@ -1212,7 +1224,8 @@ void cutPart(const Composition& composition, size_t p, const ShapeMap& inputEdge
 // Every part of a composed shape is cut by itself, with the same tools: parts that touch or overlap
 // slightly are no valid argument of one boolean operation (OCCT then cuts some and leaves others),
 // and cut together their contact faces would leave lines on each other. A part that no tool reaches
-// stays as it is.
+// stays as it is, and so does one in `spec.uncut` (ISO 128: shafts and bolts are not cut lengthwise).
+// A slice shows cut faces only, so the parts left whole are not in it.
 SectionCut cutForSection(const TopoDS_Shape& shape, const ShapeMap& inputEdges,
                          const ShapeMap& inputFaces, const Composition& composition,
                          const SectionSpec& spec) {
@@ -1294,9 +1307,16 @@ SectionCut cutForSection(const TopoDS_Shape& shape, const ShapeMap& inputEdges,
   }
   SectionCut cut;
   const size_t count = composition.parts.size();
+  std::vector<bool> whole(count, false);
+  for (const int p : spec.uncut) {
+    if (static_cast<size_t>(p) >= count) {
+      raiseError("INVALID_INPUT", "section.uncut names a part the shape does not have");
+    }
+    whole[static_cast<size_t>(p)] = true;
+  }
   cut.parts.resize(count);
   for (size_t p = 0; p < count; ++p) {
-    cutPart(composition, p, inputEdges, inputFaces, tools, reach, segmentFaces, cut);
+    cutPart(composition, p, whole[p], inputEdges, inputFaces, tools, reach, segmentFaces, cut);
   }
   if (count == 1) {
     cut.result = cut.parts[0];

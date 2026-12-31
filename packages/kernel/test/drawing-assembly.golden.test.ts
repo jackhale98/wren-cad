@@ -382,6 +382,57 @@ for (const variant of ['single', 'threaded'] as const) {
         expect((v.sectionFaces ?? []).every((f) => f.path?.[0] === 'P')).toBe(true);
         for (const x of [18, 22]) spans(upright(of(v, 'Q'), x), [[10, 24]]);
       });
+
+      describe('with a component that is left whole (ISO 128: a shaft)', () => {
+        const shaft = (uncut: Id[][], depth: 'full' | 'slice' = 'full', quality = 'exact') =>
+          draw(
+            [
+              [PLATE, ['P'], at([0, 0, 0])],
+              ['pin', ['S', 'Q'], at([20, 20, -5])],
+            ],
+            {
+              frame: FRONT,
+              quality: quality as 'exact' | 'draft',
+              section: { ...section, depth, uncut },
+            },
+          );
+
+        for (const quality of ['exact', 'draft']) {
+          it(`shows it uncut in front of the cut face (${quality})`, async () => {
+            // By the path of the sub-assembly it is in.
+            const v = await shaft([['S']], 'full', quality);
+            expect((v.sectionFaces ?? []).map((f) => f.path)).toEqual([['P'], ['P']]);
+            // Its silhouette, over the whole length: it was not cut.
+            for (const x of [15, 25]) {
+              let end = -5;
+              for (const [a, b] of upright(of(v, 'Q'), x)) {
+                expect(a, `a gap at ${end}`).toBeLessThan(end + 1e-3);
+                end = Math.max(end, b);
+              }
+              expect(end).toBeCloseTo(25, 3);
+            }
+            expect(of(v, 'Q').some((c) => c.cutFace !== undefined)).toBe(false);
+          });
+        }
+
+        it('is not in a slice, which shows cut faces only', async () => {
+          const v = await shaft([['S', 'Q']], 'slice');
+          expect((v.sectionFaces ?? []).map((f) => f.path)).toEqual([['P'], ['P']]);
+          expect(of(v, 'Q')).toEqual([]);
+        });
+
+        it('with every component left whole, is the view without a cut', async () => {
+          const v = await shaft([['P'], ['S']]);
+          expect(v.sectionFaces ?? []).toEqual([]);
+          spans(upright(of(v, 'P'), 0), [[0, 10]]);
+          spans(upright(of(v, 'P'), 40), [[0, 10]]);
+        });
+
+        it('a path that names nothing changes nothing', async () => {
+          const v = await shaft([['gone']]);
+          expect((v.sectionFaces ?? []).map((f) => f.path?.[0]).sort()).toEqual(['P', 'P', 'S']);
+        });
+      });
     });
 
     it('draws a plate with 36 pins that fit exactly in a reasonable time', async () => {
