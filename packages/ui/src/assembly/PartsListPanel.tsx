@@ -1,7 +1,7 @@
 import { FileDown, TriangleAlert } from 'lucide-react';
 import { Segmented } from '../components/controls';
 import { Button, cn } from '../components/primitives';
-import { defaultMassFormat } from '../inspector/PartInspector';
+import { formatMass } from '../format';
 import { type AssemblyMassProps, Header, massLine, missingMass, type Size } from './parts';
 
 /** One row: a part or a sub-assembly, in one configuration. */
@@ -111,7 +111,8 @@ export function PartsListPanel(props: PartsListPanelProps) {
                   </span>
                   {r.mass === undefined ? null : (
                     <span className="block text-2xs leading-4 text-fg-muted">
-                      {defaultMassFormat.mass(r.mass * r.quantity)}
+                      {formatMass(r.mass * r.quantity)}
+                      {r.quantity > 1 ? ' in all' : ''}
                     </span>
                   )}
                 </span>

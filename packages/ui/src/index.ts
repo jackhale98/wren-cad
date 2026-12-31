@@ -198,6 +198,7 @@ export {
   type FormatValue,
   fmtNumber,
   formatDensity,
+  formatMass,
   isPlainLiteral,
   nudgeExpression,
   prettyUnits,

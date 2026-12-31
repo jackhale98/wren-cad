@@ -4,6 +4,7 @@ import { Info, LoaderCircle, TriangleAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { ExpressionInputProps } from '../components/ExpressionInput';
 import { cn } from '../components/primitives';
+import { formatMass } from '../format';
 import type { AttentionSentence } from '../inspector/attentionMessage';
 import { CauseSentence } from '../inspector/CauseSentence';
 import { defaultMassFormat, type MassSummary } from '../inspector/PartInspector';
@@ -127,7 +128,7 @@ export function massLine(m: AssemblyMassProps | undefined): string | null {
   const { mass, volume } = m.total;
   if (mass === undefined) return `${defaultMassFormat.volume(volume)}, no material`;
   const without = [...m.noMaterial, ...m.unknown];
-  const text = defaultMassFormat.mass(mass);
+  const text = formatMass(mass);
   const errors = withErrors(m);
   return [
     text,

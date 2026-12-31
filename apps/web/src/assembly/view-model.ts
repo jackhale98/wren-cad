@@ -31,9 +31,11 @@ export function lengthText(mm: number, unit: WrenDoc['units']['length']): string
   return String(Math.round((mm / lengthFactor(unit)) * places) / places || 0);
 }
 
-/** Radians as what an angle field shows: degrees, a bare number. */
-export const angleText = (rad: number): string =>
-  String(Math.round(((rad * 180) / Math.PI) * 1e4) / 1e4 || 0);
+/** Radians as what an angle field shows: degrees, a bare number, above −180 up to 180. */
+export function angleText(rad: number): string {
+  const deg = Math.round(((rad * 180) / Math.PI) * 100) / 100;
+  return String(deg === -180 ? 180 : deg || 0);
+}
 
 /** "Can turn about 1 axis and slide in 2 directions"; null for what is held or fixed. */
 export function freedomText({ turns, slides, floating }: InstanceFreedom): string | null {
