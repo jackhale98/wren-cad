@@ -75,8 +75,11 @@ function Row({
         </label>
         {/* On this line, so that an override does not push the fields below it down. */}
         {r.source === 'override' ? (
-          <span className="min-w-0 flex-1 truncate text-right text-2xs text-fg-subtle">
-            The model says: {r.bound || 'nothing'}
+          <span
+            className="min-w-0 flex-1 truncate text-right text-2xs text-fg-subtle"
+            title={r.bound}
+          >
+            Model: {r.bound || 'nothing'}
           </span>
         ) : null}
         {BADGE[r.source] ? (

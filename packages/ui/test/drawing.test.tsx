@@ -1612,7 +1612,7 @@ describe('TitleBlockEditor', () => {
     expect(screen.getByTestId('slot-badge-material')).toHaveTextContent('From the model');
     expect(screen.getByTestId('slot-badge-partNumber')).toHaveTextContent('Overrides the model');
     // On the caption's own line, so an override moves no field below it (60).
-    const says = screen.getByText('The model says: Demo bracket');
+    const says = screen.getByText('Model: Demo bracket');
     expect(says).toBeVisible();
     expect(says.parentElement).toContainElement(screen.getByText('Identification number'));
     await userEvent.click(

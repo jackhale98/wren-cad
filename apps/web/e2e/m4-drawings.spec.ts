@@ -773,7 +773,7 @@ test('the title block is edited inline: bound values show, overrides are badged 
   await panelTab(page, 'Title block').click();
   await expect(page.getByTestId('slot-badge-partNumber')).toHaveText('Overrides the model');
   await expect(row.getByRole('textbox')).toHaveValue('BR-100');
-  await expect(row).toContainText('The model says: Demo bracket');
+  await expect(row).toContainText('Model: Demo bracket');
   expect((await drawing(page).state()).texts).toContain('BR-100');
   await a11y(page);
 
