@@ -19,7 +19,7 @@
 import type { AnnotationAnchor, AnnotationPlacement, GpsStandard, Vec2 } from '@wren-cad/contracts';
 import { dot2, dot3, norm3 } from '../annotation/geom';
 import type { SolvedView } from '../view/solve';
-import { projectedSegment, viewDirection } from './anchors';
+import { EDGE_ON, projectedSegment, viewDirection } from './anchors';
 
 /** Whether the datum triangle is drawn filled (else open) under a GPS standard. */
 export function datumTriangleFilled(standard: GpsStandard): boolean {
@@ -207,7 +207,7 @@ export function faceAlongLine(
   tol = 0.05,
 ): boolean {
   if (anchor.kind !== 'plane') return false;
-  if (Math.abs(dot3(norm3(anchor.normal), v.frame.n)) > 1e-6) return false;
+  if (Math.abs(dot3(norm3(anchor.normal), v.frame.n)) > EDGE_ON) return false;
   const seg = projectedSegment(v, anchor);
   if (!seg) return false;
   const d: Vec2 = [line[1][0] - line[0][0], line[1][1] - line[0][1]];
@@ -229,7 +229,7 @@ export function outwardOffset(
   distance: number,
 ): Vec2 | null {
   if (anchor?.kind !== 'plane') return null;
-  if (Math.abs(dot3(norm3(anchor.normal), v.frame.n)) > 1e-6) return null;
+  if (Math.abs(dot3(norm3(anchor.normal), v.frame.n)) > EDGE_ON) return null;
   const n = viewDirection(v, anchor.normal);
   return n ? [n[0] * distance, n[1] * distance] : null;
 }

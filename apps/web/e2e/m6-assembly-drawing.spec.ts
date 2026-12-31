@@ -4,11 +4,12 @@ import { expect, type Page, test } from '@playwright/test';
 import type { WrenDoc } from '@wren-cad/contracts';
 import { fid } from './fixtures';
 import { app, boot, pressMod } from './helpers';
-import { assemblyPartsDoc, STAND } from './support/assembly-parts';
+import { assemblyPartsDoc, INSTANCE, STAND } from './support/assembly-parts';
 import {
   built,
   drag,
   drawing,
+  type Edge,
   newDrawing,
   panelTab,
   sheetStill,
@@ -90,7 +91,9 @@ test('a drawing of an assembly: exploded view, parts list, balloons, PDF', async
   expect(height(front.outline) / front.scale).toBeCloseTo(30, 1);
   expect(s.attention).toEqual([]);
   expect(s.texts).toContain('ST-100');
-  await expect(tool(page, /^Dimension/)).toHaveCount(0);
+  // Dimensions are for assemblies too; the model's own ones are imported into drawings of parts.
+  await expect(tool(page, /^Dimension/)).toHaveCount(1);
+  await expect(tool(page, /^Import/)).toHaveCount(0);
 
   // An isometric view, taken apart: the pin above the plate, and the front view as it was.
   await panelTab(page, 'Views').click();
@@ -242,4 +245,147 @@ test('the drawing follows the assembly, and opens it again', async ({ page }) =>
   await expect(page.getByTestId('sheet-viewer')).toBeVisible();
   expect((await built(page)).attention).toEqual([]);
   expect(await numbers(page)).toEqual(['1', '2']);
+});
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+};
+const upright = (e: Edge) => e.a && e.b && Math.abs(e.a[0] - e.b[0]) < 0.01;
+const level = (e: Edge) => e.a && e.b && Math.abs(e.a[1] - e.b[1]) < 0.01;
+
+/** The visible lines of one component in a view. */
+async function linesOf(page: Page, viewId: string, component: string): Promise<Edge[]> {
+  const all = await drawing(page).edges(viewId);
+  return all.filter((e) => e.path?.[0] === component && e.role === 'visible' && e.kind === 'line');
+}
+const click = async (page: Page, at: [number, number]) => {
+  const p = await sheetToPage(page, at);
+  await page.mouse.click(p.x, p.y);
+};
+const value = async (page: Page) =>
+  (await drawing(page).state()).resolutions.find((r) => r.value !== null)?.value;
+
+test('dimensions between components follow the assembly; a datum, a frame, a finish and a note (7)', async ({
+  page,
+}) => {
+  await start(page);
+  await newDrawing(page);
+  await drawing(page).exact();
+  const front = (await drawing(page).state()).views[0];
+  if (!front) throw new Error('no view');
+  const plate = await linesOf(page, front.id, INSTANCE.plate);
+  const right = plate.filter(upright).sort((p, q) => q.at[0] - p.at[0])[0];
+  const base = plate.filter(level).sort((p, q) => p.at[1] - q.at[1])[0];
+  const pin = (await linesOf(page, front.id, PIN2)).filter(upright)[0];
+  if (!right || !base || !pin) throw new Error('the components are not drawn');
+
+  await tool(page, /^Dimension/).click();
+  await sheetStill(page);
+  await click(page, right.at);
+  await expect(page.getByTestId('prompt-chip')).toContainText('second edge');
+  await click(page, pin.at);
+  await expect.poll(async () => (await drawing(page).state()).placements).toBe(1);
+  await built(page);
+  await click(page, [(right.at[0] + pin.at[0]) / 2, base.at[1] - 16]);
+  await built(page);
+  // From the plate's side at 40 to the axis of the pin at 60.
+  expect(await value(page)).toBeCloseTo(20, 6);
+  const refs = (await doc(page)).assemblies[0]?.annotations?.[0]?.refs;
+  expect(refs?.map((r) => r.path)).toEqual([[INSTANCE.plate], [PIN2]]);
+
+  await tool(page, /^Datum/).click();
+  await click(page, [base.at[0] - 8, base.at[1]]);
+  await expect.poll(async () => (await drawing(page).state()).placements).toBe(2);
+  await built(page);
+  await tool(page, /^Tolerance frame/).click();
+  await click(page, [right.at[0], right.at[1]]);
+  await expect.poll(async () => (await drawing(page).state()).placements).toBe(3);
+  await built(page);
+  await tool(page, /^Surface finish/).click();
+  await click(page, [base.at[0] + 6, base.at[1]]);
+  await expect.poll(async () => (await drawing(page).state()).placements).toBe(4);
+  await built(page);
+  await tool(page, /^Note/).click();
+  await click(page, [pin.at[0], pin.at[1] + 3]);
+  await expect.poll(async () => (await drawing(page).state()).placements).toBe(5);
+  await tool(page, /^Select/).click();
+  const s = await built(page);
+  expect(s.attention).toEqual([]);
+  expect(s.texts).toEqual(expect.arrayContaining(['20', 'A', 'NOTE']));
+  await shot(page, 'assembly-dimensions');
+
+  // The pin moves: so does the dimension.
+  const place = (x: number) =>
+    app(page).apply({
+      kind: 'placeInstances',
+      assemblyId: STAND.id,
+      poses: { [PIN2]: { origin: [x, 20, 0], z: [0, 0, 1], x: [1, 0, 0] } },
+    });
+  await place(75);
+  await built(page);
+  await expect.poll(() => value(page)).toBeCloseTo(35, 6);
+  expect((await drawing(page).state()).texts).toContain('35');
+
+  // Without the pin it needs attention, and is not put on the other pin.
+  await app(page).apply({
+    kind: 'removeInstances',
+    assemblyId: STAND.id,
+    instanceIds: [PIN2],
+  });
+  await built(page);
+  await expect.poll(() => value(page)).toBeUndefined();
+  await panelTab(page, 'Attention').click();
+  await expect(page.getByTestId('attention-panel')).toContainText(
+    'The component it was on is no longer there',
+  );
+  await shot(page, 'assembly-dimension-lost');
+});
+
+test('a component that is not sectioned (59)', async ({ page }) => {
+  await start(page);
+  await newDrawing(page);
+  await drawing(page).exact();
+  const front = (await drawing(page).state()).views[0];
+  const plate = await linesOf(page, front?.id ?? '', INSTANCE.plate);
+  const base = plate.filter(level).sort((p, q) => p.at[1] - q.at[1])[0];
+  if (!front?.outline || !base?.a || !base.b) throw new Error('no view');
+  // Down through the middle of the plate and the pin in it.
+  const x = (base.a[0] + base.b[0]) / 2;
+  await tool(page, /^Section view/).click();
+  await sheetStill(page);
+  await drag(
+    page,
+    await sheetToPage(page, [x, front.outline.max[1] + 6]),
+    await sheetToPage(page, [x, front.outline.min[1] - 6]),
+  );
+  const section = async () =>
+    (await drawing(page).state()).views.find((v) => v.kind === 'section')?.id ?? '';
+  await expect.poll(section).not.toBe('');
+  await drawing(page).exact();
+  const faces = async () => (await drawing(page).projection(await section()))?.sectionFaces.length;
+  const cut = await drawing(page).state();
+  const both = (await faces()) ?? 0;
+  await shot(page, 'section-all-cut');
+
+  // The pin is clicked on the section: its switch is in the inspector.
+  const pin = (await linesOf(page, await section(), INSTANCE.pin)).sort(
+    (p, q) => q.at[1] - p.at[1],
+  )[0];
+  if (!pin) throw new Error('the pin is not in the section');
+  await tool(page, /^Select/).click();
+  await sheetStill(page);
+  await click(page, pin.at);
+  await page.getByRole('switch', { name: 'Do not section Pin 1' }).click();
+  await built(page);
+  await drawing(page).exact();
+  expect((await doc(page)).drawings[0]?.uncut).toEqual([[INSTANCE.pin]]);
+  expect(await faces()).toBeLessThan(both);
+  expect((await drawing(page).state()).hatchLines).toBeLessThan(cut.hatchLines);
+  await expect(page.getByTestId('view-whole')).toContainText('Pin 1');
+  await shot(page, 'section-pin-whole');
+
+  await page.getByRole('button', { name: 'Section Pin 1 again' }).click();
+  await built(page);
+  await drawing(page).exact();
+  expect(await faces()).toBe(both);
 });

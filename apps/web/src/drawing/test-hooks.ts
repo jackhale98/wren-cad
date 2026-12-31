@@ -208,6 +208,8 @@ export interface HookEdge {
   name: string;
   face?: string;
   /** M4.1: the model face a section's cut edge lies on (`ProjectedCurve.cutFace`). */
+  /** In a view of an assembly: the component. */
+  path?: string[];
   cut?: string;
   /** M4.1: a construction candidate's exact ref name. */
   construction?: string;
@@ -430,6 +432,7 @@ export function installDrawingHooks(c: DrawingController): void {
           name: k.name ?? '',
           ...(k.face ? { face: k.face } : {}),
           ...(k.cutFace ? { cut: k.cutFace } : {}),
+          ...(k.path ? { path: k.path } : {}),
           role,
           edge: k.edge,
         };

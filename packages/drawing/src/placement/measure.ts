@@ -105,14 +105,20 @@ function measuringPoint(a: AnnotationAnchor): Vec3 | null {
 const pointOf = (a: AnnotationAnchor): Vec3 | null =>
   a.kind === 'point' ? a.at : a.kind === 'circle' ? a.center : null;
 
+/** Through its middle, where being off parallel by what mates allow says least. */
 const lineOf = (a: AnnotationAnchor): { o: Vec3; d: Vec3 } | null =>
   a.kind === 'line'
-    ? { o: a.a, d: unit(sub(a.b, a.a)) }
+    ? { o: middle(a.a, a.b), d: unit(sub(a.b, a.a)) }
     : a.kind === 'axis'
-      ? { o: a.origin, d: a.direction }
+      ? { o: measuringPoint(a) as Vec3, d: unit(a.direction) }
       : null;
 
-const PARALLEL = 1e-9;
+/**
+ * The sine of the angle up to which two directions are parallel. The places of components come from
+ * mates, which hold within 1e-6 rad, or from a file, whose frames are square within 1e-6.
+ */
+const PARALLEL = 2e-6;
+const sine = (a: Vec3, b: Vec3) => norm(cross(unit(a), unit(b)));
 const NOT_PARALLEL: Unmeasurable = {
   reason: 'The two references are not parallel',
   hint: 'Choose a direction, or pick parallel faces or edges.',
@@ -125,18 +131,20 @@ const NO_VALUE: Unmeasurable = {
 function separation(a: AnnotationAnchor, b: AnnotationAnchor): number | Unmeasurable {
   const [plane, other] = a.kind === 'plane' ? [a, b] : b.kind === 'plane' ? [b, a] : [null, b];
   if (plane) {
+    const normal = unit(plane.normal);
     if (other.kind === 'plane')
-      return Math.abs(Math.abs(dot(plane.normal, other.normal)) - 1) > PARALLEL
+      return sine(plane.normal, other.normal) > PARALLEL
         ? NOT_PARALLEL
-        : Math.abs(dot(sub(other.origin, plane.origin), plane.normal));
+        : Math.abs(dot(sub(other.origin, plane.origin), normal));
     const line = lineOf(other);
-    if (line && Math.abs(dot(line.d, plane.normal)) > PARALLEL) return NOT_PARALLEL;
+    // The sine of the angle between a line and a plane is the cosine of that to its normal.
+    if (line && Math.abs(dot(line.d, normal)) > PARALLEL) return NOT_PARALLEL;
     const p = line?.o ?? pointOf(other);
-    return p ? Math.abs(dot(sub(p, plane.origin), plane.normal)) : NOT_PARALLEL;
+    return p ? Math.abs(dot(sub(p, plane.origin), normal)) : NOT_PARALLEL;
   }
   const [la, lb] = [lineOf(a), lineOf(b)];
   if (la && lb) {
-    if (norm(cross(la.d, lb.d)) > PARALLEL) return NOT_PARALLEL;
+    if (sine(la.d, lb.d) > PARALLEL) return NOT_PARALLEL;
     return norm(cross(sub(lb.o, la.o), la.d));
   }
   const line = la ?? lb;
@@ -148,7 +156,10 @@ function separation(a: AnnotationAnchor, b: AnnotationAnchor): number | Unmeasur
   };
 }
 
-/** Two straight edges that meet have the angle of their corner, others the one between the lines. */
+/**
+ * Two straight edges of one component that meet have the angle of their corner, others the one
+ * between the lines: edges of two components that happen to touch are no corner of anything.
+ */
 function cornerOf(a: AnnotationAnchor, b: AnnotationAnchor): number | null {
   if (a.kind !== 'line' || b.kind !== 'line') return null;
   const tol = 1e-6 * (1 + norm(sub(a.b, a.a)));
@@ -163,6 +174,9 @@ function cornerOf(a: AnnotationAnchor, b: AnnotationAnchor): number | null {
       if (norm(sub(p, r)) <= tol) return Math.acos(clamp(dot(unit(sub(q, p)), unit(sub(s, r)))));
   return null;
 }
+
+const sameComponent = (a: Annotation): boolean =>
+  a.refs[0]?.path?.join('/') === a.refs[1]?.path?.join('/');
 
 const clamp = (x: number) => Math.max(-1, Math.min(1, x));
 
@@ -218,7 +232,7 @@ export function measureAnchors(
           ? Math.acos(c)
           : x.plane !== y.plane
             ? Math.asin(Math.abs(c))
-            : (cornerOf(p, q) ?? Math.acos(Math.abs(c)));
+            : ((sameComponent(a) ? cornerOf(p, q) : null) ?? Math.acos(Math.abs(c)));
       return a.measure === 'supplement' ? Math.PI - between : between;
     }
     default:

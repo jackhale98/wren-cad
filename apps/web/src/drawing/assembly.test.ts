@@ -96,8 +96,14 @@ function answersOf(doc: WrenDoc, partId: Id): AnnotationResolution[] {
   const width = Number.parseFloat((part?.features[0] as { dx?: string } | undefined)?.dx ?? '');
   const at: Record<string, number> = { e1: width, e3: 0 };
   return (part?.annotations ?? []).map((a): AnnotationResolution => {
-    const x = at[a.refs[0]?.name ?? ''];
+    const name = a.refs[0]?.name ?? '';
+    const x = at[name];
     const base = { annotationId: a.id };
+    if (name === 'top' || name === 'bottom') {
+      const [z, up] = name === 'top' ? [10, 1] : [0, -1];
+      const plane = { kind: 'plane', origin: [5, 5, z], normal: [0, 0, up], outline: [] } as const;
+      return { ...base, state: 'ok', anchors: [plane as never] };
+    }
     if (x === undefined)
       return { ...base, state: 'needsAttention', cause: { featureId: partId, kind: 'changed' } };
     return { ...base, state: 'ok', anchors: [{ kind: 'line', a: [x, 0, 0], b: [x, 0, 10] }] };
@@ -671,6 +677,65 @@ describe('dimensions between components (7)', () => {
     expect(said()?.value).toBe(33);
     await edit(() => place('Cube 2', [45, 0, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]));
     expect(said()?.state).toBe('ok');
+  });
+
+  it('measures between faces that mates hold parallel, at an odd angle', async () => {
+    const assemblyId = here().id;
+    const face = (name: string, f: string) => ({
+      ref: { kind: 'face', name: f, path: [b.id(name)] },
+    });
+    const turn = 0.6512;
+    const z: Vec3 = [0, Math.sin(turn), Math.cos(turn)];
+    const lean = 1.234;
+    const poses = {
+      [b.id('Cube 1')]: { origin: [3, 4, 5], z, x: [1, 0, 0] },
+      [b.id('Cube 2')]: {
+        origin: [40, 7, 60],
+        z: [Math.sin(lean), 0, Math.cos(lean)],
+        x: [Math.cos(lean), 0, -Math.sin(lean)],
+      },
+    };
+    const [one] = here().instances;
+    b.wb.apply({ kind: 'placeInstances', assemblyId, poses } as never);
+    b.wb.apply({
+      kind: 'updateInstances',
+      assemblyId,
+      instances: [{ ...one, fixed: true, placement: poses[b.id('Cube 1')] }],
+    } as never);
+    const planar = (id: string, f: string, g: string, by: string) => ({
+      kind: 'addMate',
+      assemblyId,
+      mate: {
+        id,
+        name: id,
+        type: 'planar',
+        a: face('Cube 2', f),
+        b: face('Cube 1', g),
+        offset: { distance: by },
+      },
+    });
+    expect(b.wb.apply(planar('M1', 'bottom', 'top', '12.5 mm') as never)).toBe(true);
+    expect(b.wb.apply(planar('M2', 'left', 'right', '3 mm') as never)).toBe(true);
+    await create();
+    expect(problems()).toEqual([]);
+    const annotation = {
+      id: 'GAP',
+      kind: 'linear',
+      origin: { kind: 'model' },
+      refs: [face('Cube 1', 'top').ref, face('Cube 2', 'bottom').ref],
+    };
+    const placement = {
+      id: 'GP',
+      annotationId: 'GAP',
+      viewId: front(),
+      layout: { kind: 'offset', distance: 10 },
+    };
+    const place = { drawingId: c.drawing()?.id, placement };
+    await edit(() =>
+      c.apply({ kind: 'addAnnotation', assemblyId, annotation, place } as never, 'x'),
+    );
+    expect(said()?.error).toBeUndefined();
+    expect(said()?.value).toBeCloseTo(12.5, 4);
   });
 
   it('a component that is deleted leaves it needing attention, one that is suppressed does not', async () => {

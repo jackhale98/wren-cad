@@ -22,6 +22,7 @@ import {
   anchorLookup,
   angleChoiceAt,
   curveRole,
+  EDGE_ON,
   importAnchorQueries,
   importCommands,
   planImport,
@@ -306,12 +307,12 @@ export function planAngle(
 }
 
 /**
- * The view axis a direction in the view plane runs along, only when exactly aligned (1e-6, M4.1):
+ * The view axis a direction in the view plane runs along, only when exactly aligned (as mates hold it, M4.1):
  * a drafted wall 3° off vertical is measured along its true normal, never snapped to x.
  */
 export function exactAxis(n: Vec2): 'x' | 'y' | null {
-  if (Math.abs(n[1]) < 1e-6) return 'x';
-  if (Math.abs(n[0]) < 1e-6) return 'y';
+  if (Math.abs(n[1]) < EDGE_ON) return 'x';
+  if (Math.abs(n[0]) < EDGE_ON) return 'y';
   return null;
 }
 
@@ -860,7 +861,7 @@ async function addCallout(
 ): Promise<boolean> {
   const b = c.built();
   if (!b) return false;
-  const ref = await refOf(c, pick.name, 'edge', pick.path);
+  const ref = await refOf(c, pick.name, pick.ref ?? 'edge', pick.path);
   const annotation = make(b, ref);
   const placement: AnnotationPlacement = {
     id: host.ulid(),

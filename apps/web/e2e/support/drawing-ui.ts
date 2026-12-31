@@ -59,6 +59,8 @@ export interface Edge {
   face?: string;
   /** M4.1: a section cut edge's model face. */
   cut?: string;
+  /** In a view of an assembly: the component. */
+  path?: string[];
   /** M4.1: a construction candidate's exact ref name (`edges(id, { construction: true })`). */
   construction?: string;
   /** M4.1: `visible`, `tangent`, `hidden` (as drawn) or `construction`. */

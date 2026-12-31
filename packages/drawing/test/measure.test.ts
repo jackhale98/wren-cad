@@ -50,6 +50,36 @@ describe('measureAnchors', () => {
     expect(measureAnchors(of('linear'), [point(0, 0, 0), point(3, 4, 0)])).toHaveProperty('reason');
   });
 
+  it('what mates hold parallel is parallel, a tenth of a milliradian is not', () => {
+    const at = (angle: number, length = 1): Frame => ({
+      origin: [0, 0, 40],
+      z: [0, Math.sin(angle) * length, Math.cos(angle) * length],
+      x: [length, 0, 0],
+    });
+    const p = plane([0, 0, 0], [0, 0, 1]);
+    const l = line([0, -5, 0], [0, 5, 0]);
+    const axis: AnnotationAnchor = {
+      kind: 'axis',
+      origin: [0, 0, 0],
+      direction: [0, 1, 0],
+      extent: [-5, 5],
+    };
+    for (const [a, b] of [
+      [p, p],
+      [p, l],
+      [l, p],
+      [l, l],
+      [l, axis],
+      [axis, p],
+    ] as const) {
+      for (const f of [at(1e-6), at(-1e-6, 1 + 1e-6)])
+        expect(measureAnchors(of('linear'), [a, anchorIn(f, b)])).toBeCloseTo(40, 4);
+      expect(measureAnchors(of('linear'), [a, anchorIn(at(1e-4), b)])).toMatchObject({
+        reason: 'The two references are not parallel',
+      });
+    }
+  });
+
   it('aligned: from point to point', () => {
     expect(measureAnchors(of('aligned'), [point(0, 0, 0), point(3, 4, 0)])).toBe(5);
     expect(measureAnchors(of('aligned'), [line([0, 0, 0], [1, 0, 0]), point(3, 4, 0)])).toEqual({
@@ -63,6 +93,9 @@ describe('measureAnchors', () => {
     const out = line([0, 0, 0], [-1, 1, 0]);
     expect(deg(measureAnchors(of('angle'), [a, out]))).toBe(135);
     expect(deg(measureAnchors(of('angle'), [a, line([5, 5, 0], [4, 6, 0])]))).toBe(45);
+    // Edges of two components that touch are no corner: the angle between the lines.
+    const refs = [{ path: ['A'] }, { path: ['B'] }];
+    expect(deg(measureAnchors(of('angle', { refs }), [a, out]))).toBe(45);
     expect(deg(measureAnchors(of('angle', { measure: 'supplement' }), [a, out]))).toBe(45);
     const [up, side] = [plane([0, 0, 0], [0, 0, 1]), plane([0, 0, 0], [0, 1, -1])];
     expect(deg(measureAnchors(of('angle'), [up, side]))).toBe(135);
