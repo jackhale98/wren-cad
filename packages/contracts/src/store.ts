@@ -336,6 +336,13 @@ export interface DocumentStore {
   apply(command: Command, options?: ApplyOptions): ApplyResult;
   /** Ends the current coalescing group (call on pointerup / blur). */
   commit(): void;
+  /** Where the undo history stands now, for `squash`. */
+  mark(): number;
+  /**
+   * Joins every step made since `mark()` into one with this label (a feature is one undo step once
+   * it is done, ADR-121). False when there are none.
+   */
+  squash(mark: number, label?: string): boolean;
   undo(): boolean;
   redo(): boolean;
   canUndo(): boolean;

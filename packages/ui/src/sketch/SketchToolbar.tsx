@@ -1,5 +1,4 @@
 import * as RToolbar from '@radix-ui/react-toolbar';
-import type { GeometricConstraint } from '@wren-cad/contracts';
 import {
   Check,
   ChevronDown,
@@ -23,8 +22,13 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Menu, type MenuItem } from '../components/floating';
 import { ChamferIcon } from '../components/icons';
-import { Button, cn, Tooltip } from '../components/primitives';
-import { ConstraintGlyph, constraintLabels, geometricConstraintKinds } from './ConstraintGlyph';
+import { Button, cn, keyHandled, Tooltip } from '../components/primitives';
+import {
+  ConstraintGlyph,
+  constraintLabels,
+  type SketchRelation,
+  sketchRelations,
+} from './ConstraintGlyph';
 import { SplineControlIcon, sketchCurveTools } from './curveTools';
 import type { SketchEditToolId } from './EditChrome';
 
@@ -40,7 +44,6 @@ export type SketchDrawToolId =
 /** M3.5 curve tools (ADR-046). They sit behind the "Curves" menu button. */
 export type SketchCurveToolId = 'splineControl' | 'splineThrough' | 'ellipse' | 'ellipticArc';
 export type SketchToolId = SketchDrawToolId | SketchCurveToolId | SketchEditToolId;
-export type GeometricConstraintKind = GeometricConstraint['kind'];
 
 export interface ToolSpec {
   id: SketchToolId;
@@ -229,12 +232,14 @@ export interface SketchToolbarProps {
   onSelectTool?(): void;
   construction: boolean;
   onToggleConstruction(): void;
-  /** Applies a constraint to the current selection. */
-  onConstraint?(kind: GeometricConstraintKind): void;
+  /** Applies a constraint to the current selection, or starts picking what it takes. */
+  onConstraint?(kind: SketchRelation): void;
   /** M3.5 curve tools behind the "Curves" button (default {@link sketchCurveTools}); [] hides it. */
   curveTools?: readonly ToolSpec[];
-  /** Constraints applicable to the current selection; others are shown disabled. */
-  enabledConstraints?: readonly GeometricConstraintKind[];
+  /** Constraints the current selection makes as it is; the others say what they take. */
+  readyConstraints?: readonly SketchRelation[];
+  /** The constraint whose picks are being made. */
+  activeConstraint?: SketchRelation | null;
   onFinish(): void;
   /**
    * M3.8, touch density: a line chain or spline is in progress, so a Finish button shows beside
@@ -279,7 +284,8 @@ export function SketchToolbar({
   onToggleConstruction,
   onConstraint,
   curveTools = sketchCurveTools,
-  enabledConstraints,
+  readyConstraints,
+  activeConstraint = null,
   onFinish,
   shapeInProgress = false,
   onFinishShape,
@@ -320,7 +326,7 @@ export function SketchToolbar({
   useEffect(() => {
     if (!shortcuts) return;
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || e.defaultPrevented) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target) || keyHandled(e)) return;
       const L = live.current;
       const run = (id: SketchToolId) => {
         const spec = allSketchTools.find((t) => t.id === id);
@@ -359,8 +365,6 @@ export function SketchToolbar({
 
   useEffect(() => () => clearTimeout(pressTimer.current), []);
 
-  const enabled = (k: GeometricConstraintKind) =>
-    !enabledConstraints || enabledConstraints.includes(k);
   const side = rail ? 'right' : 'top';
   const activeEdit = sketchEditTools.find((t) => t.id === activeTool);
   const activeCurve = curveTools.find((t) => t.id === activeTool);
@@ -406,10 +410,14 @@ export function SketchToolbar({
               checked: activeTool === t.id,
               onSelect: () => onTool(t.id),
             }))
-          : geometricConstraintKinds.map((k) => ({
+          : sketchRelations.map(([k, needs]) => ({
               id: k,
               label: constraintLabels[k],
-              disabled: !enabled(k) || !onConstraint,
+              disabled: !onConstraint,
+              // What the selection makes stands out: only the others say what to pick.
+              ...(readyConstraints && !readyConstraints.includes(k)
+                ? { hint: `Pick ${needs}` }
+                : {}),
               icon: <ConstraintGlyph kind={k} size={18} tone="plain" />,
               onSelect: () => onConstraint?.(k),
             }));
@@ -571,10 +579,11 @@ export function SketchToolbar({
             aria-label="Constraints"
             aria-haspopup="menu"
             aria-expanded={menu?.kind === 'constraints'}
+            aria-pressed={activeConstraint !== null}
             onClick={(e) => setMenu({ kind: 'constraints', anchor: e.currentTarget })}
             className={cn(itemBase, wide)}
           >
-            <ConstraintGlyph kind="parallel" size={20} tone="plain" />
+            <ConstraintGlyph kind={activeConstraint ?? 'parallel'} size={20} tone="plain" />
             {touch ? lbl('Constraints') : <ChevronDown className="size-3" aria-hidden />}
           </RToolbar.Button>
         </Tooltip>

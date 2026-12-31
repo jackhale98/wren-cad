@@ -23,9 +23,11 @@ import type {
   RegionPrismSpec,
   TouchViewport,
 } from '@wren-cad/contracts';
+import { missingPick } from '../features/factories';
 import { extrudePrism, featureEffect, hasSolidPreview, ownedFaces } from '../model/feature-effect';
 import { featureIn } from '../model/parts';
 import type { RegenView } from './state';
+import { rolledBackDocs } from './view-doc';
 import type { Workbench } from './workbench';
 
 /**
@@ -94,8 +96,16 @@ export class ChangePreview {
   requestId(): Id | null {
     const u = this.wb.ui.get();
     if (!u.featureId || u.sketch || u.before || u.pushPull) return null;
-    const f = featureIn(this.wb.viewDoc(), u.featureId);
-    return f && !f.suppressed && hasSolidPreview(f) ? f.id : null;
+    const doc = this.wb.viewDoc();
+    const f = featureIn(doc, u.featureId);
+    if (!f || f.suppressed) return null;
+    // Picking on the model before the feature: it is tried there (ADR-121), once it has all it needs.
+    if (rolledBackDocs.has(doc)) {
+      return f.type === 'sketch' || missingPick(f) !== null ? null : f.id;
+    }
+    const part = this.wb.partIn(doc);
+    const made = part && part.features.indexOf(f) < part.rollbackIndex;
+    return made && hasSolidPreview(f) ? f.id : null;
   }
 
   /** The feature being created or edited in the inspector (not a sketch, not while viewing Before). */

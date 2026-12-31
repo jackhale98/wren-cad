@@ -1,5 +1,15 @@
 import { devices, expect, type Locator, type Page, test } from '@playwright/test';
-import { addBox, app, boot, cameraStill, palette, topCenter, touch, touchStats } from './helpers';
+import {
+  addBox,
+  app,
+  boot,
+  cameraStill,
+  done,
+  palette,
+  topCenter,
+  touch,
+  touchStats,
+} from './helpers';
 import { expectTouchTarget } from './targets';
 
 /**
@@ -124,7 +134,7 @@ async function boxScene(page: Page, tap = false) {
   await addBox(page);
   await app(page).idle();
   if (tap) await page.getByTestId('feature-inspector').getByRole('button', { name: 'Done' }).tap();
-  else await page.keyboard.press('Escape');
+  else await done(page);
   await cameraStill(page);
 }
 
@@ -143,7 +153,7 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   const a = app(page);
   await expect(chip(page)).toHaveCount(0);
 
-  await palette(page, 'Section view');
+  await palette(page, 'Section');
   await panel(page).getByRole('switch', { name: 'Section view' }).click();
   await expect.poll(async () => (await probe(page)).sectionActive).toBe(true);
   await expect(chip(page)).toBeVisible();
@@ -272,7 +282,7 @@ test('desktop: chip, Edit, typed angles, arc and arrow drags, Shift snap, Esc an
   await page.mouse.click(top.x, top.y); // a face to push/pull, picked before the cut hides it
   await a.idle();
   expect((await a.ui()).selection).toEqual(['face']);
-  await palette(page, 'Section view');
+  await palette(page, 'Section');
   await panel(page).getByRole('switch', { name: 'Section view' }).click();
   await expect(chip(page)).toBeVisible();
   expect((await a.ui()).section.tiltU).toBe(0); // a new section starts level
@@ -307,7 +317,7 @@ test.describe('tablet', () => {
     test.slow();
     await boxScene(page, true);
     const a = app(page);
-    await palette(page, 'Section view');
+    await palette(page, 'Section');
     await panel(page).getByRole('switch', { name: 'Section view' }).tap();
     await expect.poll(async () => (await probe(page)).sectionActive).toBe(true);
     await chipIsClear(page);

@@ -21,13 +21,13 @@ import { FolderOpen, Library, Plus, Save } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { overrideIn } from '../app/config-model';
 import { useObservable } from '../app/observable';
-import { refAcks } from '../app/ref-notes';
 import type { Workbench } from '../app/workbench';
 import type { FeatureTool, ModelTool } from '../features/factories';
 import { selectionLineage } from '../model/lineage';
 import { featureNamed } from '../model/parts';
 import { selectionKind } from '../selection/pick';
 import { useConfigurationView } from './config-view';
+import { useStatuses } from './ref-status';
 
 // The feature inspector (and the hole and thread fields behind it) is fetched when a feature is
 // first selected: it is a sizeable part of the app and not on the first screen.
@@ -185,7 +185,7 @@ export function Inspector({
   const ui = useObservable(wb.ui);
   const doc = useDoc(wb);
   const regen = useObservable(wb.regen);
-  useObservable(refAcks.version); // accepted reference notes drop out of the status
+  const statuses = useStatuses(wb, doc.meta.id ?? '');
   const { part } = wb;
   const view = useConfigurationView(wb);
   const editingType = part?.features.find((x) => x.id === ui.featureId)?.type;
@@ -265,9 +265,7 @@ export function Inspector({
     const f =
       wb.config.effectiveFeature(ui.featureId) ?? part.features.find((x) => x.id === ui.featureId);
     if (f) {
-      const status = refAcks
-        .apply(doc.meta.id ?? '', regen?.result.features)
-        ?.find((s) => s.featureId === f.id);
+      const status = statuses?.find((s) => s.featureId === f.id);
       return (
         <Suspense fallback={null}>
           <FeatureInspectorPane

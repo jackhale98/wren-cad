@@ -27,10 +27,11 @@ export type LengthUnit = 'mm' | 'cm' | 'm' | 'in' | 'ft';
 export type AngleUnit = 'deg' | 'rad';
 
 /**
- * 5: assemblies (M6). 6: drawings of assemblies (ADR-118). A file states the lowest version that
- * can read it (`fileSchemaVersion`).
+ * 5: assemblies (M6). 6: drawings of assemblies (ADR-118). 7: sketch angles from either end of a
+ * line (`reversed`) and diameters across a centre line (`across`, ADR-122). A file states the lowest version that can read it
+ * (`fileSchemaVersion`).
  */
-export const SCHEMA_VERSION = 6 as const;
+export const SCHEMA_VERSION = 7 as const;
 
 export interface WrenDoc {
   schemaVersion: number;

@@ -203,12 +203,6 @@ export function App({ wb }: { wb: Workbench }) {
         hint: wb.policy.fullEditorOptional && !fullEditor ? 'In the full editor' : 'Make a bracket',
         run: () => wb.requestTour(),
       },
-      {
-        id: 'section',
-        label: 'Section view',
-        hint: 'Slice the model',
-        run: () => wb.openSection(),
-      },
       { id: 'demo', label: 'Open the demo bracket', hint: 'Sample', run: () => void wb.openDemo() },
       { id: 'new-doc', label: 'New document', run: () => void wb.newDocument() },
       { id: 'library', label: 'Open library', run: () => wb.toggleLibrary(true) },
@@ -244,7 +238,6 @@ export function App({ wb }: { wb: Workbench }) {
         hint: 'Primitive',
         run: () => wb.addPrimitive('cylinder'),
       },
-      { id: 'plane', label: 'Plane', hint: 'Offset reference plane', run: () => wb.addPlane() },
       { id: 'boolean', label: 'Boolean', hint: 'Combine bodies', run: () => wb.addBoolean() },
       {
         id: 'flat-history',
@@ -448,6 +441,7 @@ export function App({ wb }: { wb: Workbench }) {
     () => wb.cameraTick.subscribe(() => window.dispatchEvent(new Event('wren:reposition'))),
     [wb],
   );
+  const gridStep = useObservable(wb.gridStep);
   // A new token whenever an evaluated value can change: the shell re-evaluates parameters on it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the token is the dependency
   const paramsVersion = useMemo(() => ({}), [doc, configState]);
@@ -462,6 +456,7 @@ export function App({ wb }: { wb: Workbench }) {
           density={caps.density}
           documentName={doc.meta.name}
           kernelStatus={engine.status}
+          gridStep={gridStep}
           diagnostics={{ ...diagnostics, ...runtimeOverrides(runtime) }}
           kernelMemory={kernelMemory}
           commands={allCommands}

@@ -25,3 +25,13 @@ it('Enter runs the first match, not the command that turned up under a resting p
   await userEvent.keyboard('{Enter}');
   expect(run).toHaveBeenLastCalledWith('File tree');
 });
+
+it('finds a command by its other words', async () => {
+  const commands = [
+    { id: 'section', label: 'Section', keywords: 'section view, cut, slice', run: () => {} },
+    { id: 'shell', label: 'Shell', run: () => {} },
+  ];
+  renderUI(<CommandPalette open onOpenChange={() => {}} commands={commands} />);
+  await userEvent.keyboard('slice');
+  expect(screen.getAllByRole('option').map((r) => r.textContent)).toEqual(['Section']);
+});

@@ -14,6 +14,7 @@ import {
   Vector3,
 } from 'three/webgpu';
 import { previewColors, rebuildHighlights, refreshPreviewsFor } from './adornments';
+import { fitFirst } from './camera';
 import { effectiveOpacity } from './compare';
 import { buildCompare } from './compareView';
 import { recolorFeatureSolid } from './featureSolid';
@@ -105,7 +106,7 @@ export function setBody(
   invalidatePickData(vp, entry);
   applyDisplay(vp, entry);
   updateSceneBounds(vp);
-  if (wasEmpty) vp.fitAll(false);
+  if (wasEmpty) fitFirst(vp);
   vp.viewVersion++;
   rebuildHighlights(vp);
   if (previous) refreshPreviewsFor(vp, id);
@@ -354,7 +355,7 @@ export function updateSceneBounds(vp: ViewportImpl): void {
   const { min } = vp.sceneBounds;
   const eps = Math.max(vp.sceneRadius * 0.0004, 1e-4);
 
-  vp.grid.place(cx, cy, min[2] - eps * 2, vp.sceneRadius * 9, gridCellSize(vp.sceneRadius));
+  vp.grid.place(vp.sceneBounds, eps * 2, vp.sceneRadius * 9, gridCellSize(vp.sceneRadius));
   placeShadow(vp, min[2] - eps);
   vp.shadow.mesh.visible = anyVisible;
   vp.controls.minDistance = vp.sceneRadius * 0.05;

@@ -13,7 +13,7 @@ import { useState } from 'react';
 import type { SketchSession } from '../app/sketch-session';
 import type { SketchUi } from '../app/state';
 import type { Workbench } from '../app/workbench';
-import { labelAnchor, measure } from '../sketch/dimension';
+import { isCentreLine, labelAnchor, measure } from '../sketch/dimension';
 
 type P = { x: number; y: number };
 
@@ -125,7 +125,7 @@ function Dimension({
         key={`${c.id}:${ui.editDimension === c.id}`}
         x={text.x}
         y={text.y}
-        kind={c.kind}
+        kind={c.kind === 'distance' && c.across ? 'diameter' : c.kind}
         expr={c.value}
         driving={c.driving}
         {...(measured !== undefined
@@ -146,13 +146,55 @@ function Dimension({
         onDropParam={(name) => session.updateDimension(c.id, name, 'commit')}
         onDelete={() => session.deleteConstraint(c.id)}
         onToggleDriving={() => session.toggleDriving(c.id)}
-        {...(c.kind === 'radius' || c.kind === 'diameter'
+        {...(c.kind === 'radius' ||
+        c.kind === 'diameter' ||
+        (c.kind === 'distance' && isCentreLine(f, c.b))
           ? { onToggleKind: () => session.toggleRadiusDiameter(c.id) }
           : {})}
         onMove={(x, y) => session.moveDimensionLabel(c.id, x, y)}
         onMoveEnd={(x, y) => session.endMoveDimensionLabel(c.id, x, y)}
       />
     </>
+  );
+}
+
+/** The dimension the next click leads to: what it will measure and how, before it is there. */
+function Preview({
+  wb,
+  session,
+  f,
+  c,
+}: {
+  wb: Workbench;
+  session: SketchSession;
+  f: SketchFeature;
+  c: DimensionConstraint;
+}) {
+  const v = wb.viewport;
+  const value = measure(f, c);
+  if (!v || value === null) return null;
+  const to = (p: Vec2): P | null => {
+    const w = session.world(p);
+    const s = w ? v.worldToScreen(w) : null;
+    return s?.visible ? { x: s.x, y: s.y } : null;
+  };
+  const ann = dimensionAnnotation(f.entities, c, value, c.label ? { label: c.label } : {});
+  const geometry = ann ? toScreen(ann, to) : null;
+  const at = ann ? to(ann.text.at) : null;
+  if (!geometry || !at) return null;
+  const round = c.kind === 'diameter' || (c.kind === 'distance' && c.across);
+  const mark = c.kind === 'radius' ? 'R' : round ? 'Ø' : '';
+  return (
+    <div className="pointer-events-none" data-testid="dimension-preview" data-kind={c.kind}>
+      <DimensionAnnotation geometry={geometry} driving hovered />
+      <span
+        className="tnum absolute rounded-[8px] bg-accent-soft px-2 text-xs leading-6 font-semibold whitespace-nowrap text-accent-text"
+        style={{ left: at.x, top: at.y, transform: 'translate(-50%, -50%)' }}
+      >
+        {mark}
+        {c.value.replace(/ mm$/, '').replace(/ deg$/, '°')}
+      </span>
+    </div>
   );
 }
 
@@ -187,6 +229,9 @@ export default function SketchDimensions({
             conflicting={conflicting.has(c.id)}
           />
         ))}
+      {ui.dimPreview ? (
+        <Preview wb={wb} session={session} f={session.reach() ?? f} c={ui.dimPreview} />
+      ) : null}
     </>
   );
 }

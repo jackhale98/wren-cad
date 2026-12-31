@@ -44,7 +44,15 @@ export function onRegen(wb: Workbench, raw: RegenView): void {
     : raw;
   // A rolled-back view (pick fields, Before) never replaces the real statuses.
   const rolledBack = wb.ui.get().picking !== null || wb.ui.get().before;
-  if (current || !rolledBack) wb.treeStatuses.set(outcome.result.features);
+  if (current || !rolledBack) wb.publishStatuses(outcome.result.features);
+  else if (outcome.result.trial) {
+    // The feature being picked was tried on the model before it (ADR-121): its news is current.
+    const tried = explainStatus(raw.doc, outcome.result.trial);
+    wb.publishStatuses(
+      wb.statuses.map((s) => (s.featureId === tried.featureId ? tried : s)),
+      tried,
+    );
+  }
   if (current) {
     wb.heals = healsFrom(outcome.result.features);
     wb.healsFor = outcome.doc;
@@ -104,14 +112,17 @@ export function keepInView(wb: Workbench, view: RegenView): void {
   const bodies = view.result.bodies;
   if (bodies.length === 0) return;
   wb.fitPending = false;
-  const outside = bodies.some((b) => {
+  // A new part keeps the view its sketch was drawn in, unless none of the body shows in it.
+  const shows = bodies.some((b) => {
     const { min, max } = b.mesh.bbox;
+    const mid = min.map((lo, i) => (lo + (max[i] as number)) / 2) as [number, number, number];
+    if (v.worldToScreen(mid).visible) return true;
     for (const x of [min[0], max[0]])
       for (const y of [min[1], max[1]])
-        for (const z of [min[2], max[2]]) if (!v.worldToScreen([x, y, z]).visible) return true;
+        for (const z of [min[2], max[2]]) if (v.worldToScreen([x, y, z]).visible) return true;
     return false;
   });
-  if (wb.fitOnFirstGeometry || outside) v.fitAll(false);
+  if (wb.fitOnFirstGeometry || !shows) v.fitAll(false);
 }
 
 /**
@@ -319,20 +330,14 @@ export function syncViewport(wb: Workbench): void {
   for (const id of wb.shownBodies) if (!next.has(id)) v.removeBody(id);
   wb.shownBodies = next;
 
-  // Ghosts: last good geometry while something is in error (PLAN §9.2). The engine reports
-  // them (`RegenResult.ghosts`); engines that don't get the app's own last-all-ok fallback.
-  const broken = result.features.some(
-    (s) => s.state === 'error' || s.state === 'needsAttention' || s.state === 'blocked',
-  );
+  // Ghosts: the last good shape of a body that is missing because its feature fails (ADR-120),
+  // named by the chip in ViewportOverlays.
   const ghosts = new Map<string, MeshBuffers>();
-  if (!broken) wb.lastGood = new Map(result.bodies.map((b) => [b.id, b.mesh]));
-  else if (result.ghosts) for (const g of result.ghosts) ghosts.set(g.id, g.mesh);
-  else
-    for (const [id, mesh] of wb.lastGood)
-      if (result.bodies.find((b) => b.id === id)?.mesh !== mesh) ghosts.set(id, mesh);
+  if (visible) for (const g of result.ghosts ?? []) ghosts.set(g.id, g.mesh);
   for (const id of wb.ghosts) if (!ghosts.has(id)) v.setGhost(id, null);
   for (const [id, mesh] of ghosts) v.setGhost(id, mesh);
   wb.ghosts = new Set(ghosts.keys());
+  wb.syncGridStep();
   wb.syncAttentionMarkers();
   wb.refreshSketchVisibility();
   wb.pushHighlights();

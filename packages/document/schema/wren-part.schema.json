@@ -1130,6 +1130,10 @@
             "a": {
               "$ref": "#/definitions/Id"
             },
+            "across": {
+              "const": true,
+              "type": "boolean"
+            },
             "b": {
               "$ref": "#/definitions/Id"
             },
@@ -1363,6 +1367,10 @@
             },
             "label": {
               "$ref": "#/definitions/Vec2"
+            },
+            "reversed": {
+              "const": true,
+              "type": "boolean"
             },
             "value": {
               "$ref": "#/definitions/Expr"

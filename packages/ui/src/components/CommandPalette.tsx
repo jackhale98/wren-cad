@@ -9,6 +9,8 @@ import { cn, Kbd } from './primitives';
 export interface PaletteCommand {
   id: string;
   label: string;
+  /** Other words that find it. */
+  keywords?: string;
   icon?: ReactNode;
   shortcut?: string;
   /** Disabled commands are listed (so users can discover them) but cannot run. */
@@ -38,7 +40,9 @@ export function CommandPalette({ open, onOpenChange, commands }: CommandPaletteP
 
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return q ? commands.filter((c) => c.label.toLowerCase().includes(q)) : commands;
+    return q
+      ? commands.filter((c) => `${c.label}\n${c.keywords ?? ''}`.toLowerCase().includes(q))
+      : commands;
   }, [commands, query]);
 
   useEffect(() => {

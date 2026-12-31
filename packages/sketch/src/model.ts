@@ -1703,13 +1703,14 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
         const pair = distancePair(c.a, c.b);
         if (typeof pair === 'string') return pair;
         const [kind, a, b] = pair;
+        const distance = c.across ? v / 2 : v;
         if (kind === 'pp')
           prims.push({
             id: nextId(),
             type: 'p2p_distance',
             p1_id: gid(a),
             p2_id: gid(b),
-            distance: v,
+            distance,
           });
         else if (kind === 'pl')
           prims.push({
@@ -1717,7 +1718,7 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
             type: 'p2l_distance',
             p_id: gid(a),
             l_id: gid(b),
-            distance: v,
+            distance,
           });
         else if (kind === 'll') {
           const l = ent(a) as { start: Id };
@@ -1726,7 +1727,7 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
             type: 'p2l_distance',
             p_id: gid(l.start),
             l_id: gid(b),
-            distance: v,
+            distance,
           });
         } else if (kind === 'pc')
           prims.push({
@@ -1734,11 +1735,24 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
             type: 'p2cdistance',
             p_id: gid(a),
             c_id: gid(b),
-            distance: v,
+            distance,
           });
         else if (kind === 'cc')
-          prims.push({ id: nextId(), type: 'c2cdistance', c1_id: gid(a), c2_id: gid(b), dist: v });
-        else prims.push({ id: nextId(), type: 'c2ldistance', c_id: gid(a), l_id: gid(b), dist: v });
+          prims.push({
+            id: nextId(),
+            type: 'c2cdistance',
+            c1_id: gid(a),
+            c2_id: gid(b),
+            dist: distance,
+          });
+        else
+          prims.push({
+            id: nextId(),
+            type: 'c2ldistance',
+            c_id: gid(a),
+            l_id: gid(b),
+            dist: distance,
+          });
         break;
       }
       case 'hDistance':
@@ -1797,7 +1811,7 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
           type: 'l2l_angle_ll',
           l1_id: gid(c.a),
           l2_id: gid(c.b),
-          angle: v,
+          angle: c.reversed ? v + Math.PI : v,
         });
         break;
     }
@@ -1852,6 +1866,13 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
   }
 
   function measureOf(c: DimensionConstraint): Measure | string {
+    const m = plainMeasure(c);
+    if (typeof m === 'string' || c.kind !== 'distance' || !c.across) return m;
+    if (!lineRef(c.b)) return 'A diameter across a centre line needs a line to go across';
+    return { ...m, fn: (x) => 2 * m.fn(x) };
+  }
+
+  function plainMeasure(c: DimensionConstraint): Measure | string {
     switch (c.kind) {
       case 'distance': {
         const pair = distancePair(c.a, c.b);
@@ -1952,7 +1973,7 @@ export function buildModel(input: SketchSolveInput, options: ModelOptions = {}):
         if (!a || !b) return 'Angle needs two lines';
         return {
           params: uniq([...P(a.s), ...P(a.e), ...P(b.s), ...P(b.e)]),
-          fn: (x) => lineAngle(x, a, b),
+          fn: c.reversed ? (x) => (lineAngle(x, a, b) + Math.PI) % TAU : (x) => lineAngle(x, a, b),
           angular: true,
         };
       }

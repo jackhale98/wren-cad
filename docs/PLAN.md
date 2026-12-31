@@ -561,7 +561,7 @@ Wren can do better because its source format is text-based parametric data (§8A
 - **Live previews:** while dragging a push/pull arrow, show translucent geometry immediately. Use a cheap path (a transformed profile prism) and commit the exact OCCT result on release.
 - **Inline values:** dragging shows a floating value label. Tap it to type an exact value. Expressions and mixed units are always allowed.
 - **Hover/press preselection:** highlight what would be picked. On touch, use enlarged pick tolerance. When candidates are ambiguous, show a small "Which one?" chooser listing face, edge and vertex.
-- **Errors:** the feature turns red in the tree, with a one-line human explanation and a suggested fix. The last good geometry stays visible as a ghost.
+- **Errors:** the feature turns red in the tree, with a one-line human explanation and a suggested fix. Only features that need it wait; the rest of the part is made. The last good shape is shown (and labelled) only for a body that is missing (ADR-120).
 - **Empty states and onboarding:** a 60-second interactive "make a bracket" tutorial, and sample models in the library.
 
 ### 9.3 Touch & Pencil gesture map

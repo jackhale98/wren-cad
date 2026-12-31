@@ -13,7 +13,6 @@ export const VIEW_TOOLS: readonly ToolId[] = ['measure', 'section'];
 const NEEDS: Readonly<Record<string, keyof DeviceCapabilities>> = {
   box: 'editFeatures',
   cylinder: 'editFeatures',
-  plane: 'editFeatures',
   boolean: 'editFeatures',
   [TREE_COMMAND_IDS.addToFolder]: 'editFeatures',
   'new-drawing': 'editDrawings',
@@ -26,7 +25,6 @@ const NEEDS: Readonly<Record<string, keyof DeviceCapabilities>> = {
 const OF_A_PART: ReadonlySet<string> = new Set([
   'box',
   'cylinder',
-  'plane',
   'boolean',
   'flat-history',
   'duplicate-part',

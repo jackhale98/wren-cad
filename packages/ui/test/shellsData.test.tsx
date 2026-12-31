@@ -53,6 +53,29 @@ describe('shells with data', () => {
     expect(within(slot).getByRole('heading', { name: 'Extrude 1' })).toBeInTheDocument();
   });
 
+  it('the palette lists a tool once, and a new search leaves nothing behind', async () => {
+    const user = userEvent.setup();
+    render(
+      <AppShell
+        tier="desktop"
+        layout="full"
+        density="compact"
+        {...base}
+        commands={[{ id: 'section', label: 'Section view', run: () => {} }]}
+      />,
+    );
+    await user.keyboard('{Control>}k{/Control}');
+    const search = await screen.findByRole('combobox', { name: 'Search commands' });
+    for (const word of ['section', 'plane', 'section', 'nothing like it']) {
+      await user.clear(search);
+      await user.type(search, word);
+    }
+    expect(screen.queryAllByRole('option')).toEqual([]);
+    await user.clear(search);
+    await user.type(search, 'section');
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+  });
+
   it('command bar tools are disabled until enabledTools wires them', async () => {
     const user = userEvent.setup();
     const onTool = vi.fn();

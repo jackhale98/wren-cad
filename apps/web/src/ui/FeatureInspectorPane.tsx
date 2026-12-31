@@ -44,6 +44,7 @@ export default function FeatureInspectorPane({
   density: 'compact' | 'touch';
 }) {
   const { part } = wb;
+  const { making } = useObservable(wb.ui);
   const lineage = featureLineage(doc, f.id);
   const active = wb.config.active;
   const activeId = active?.id ?? null;
@@ -120,6 +121,7 @@ export default function FeatureInspectorPane({
         {...(tables ? { holeTables: tables } : {})}
         {...(f.type === 'sketch' ? { onEditSketch: () => wb.editFeature(f.id) } : {})}
         onDone={() => wb.selectFeature(null)}
+        {...(making === f.id ? { onCancel: () => wb.making.cancel() } : {})}
         units={{ length: doc.units.length, angle: doc.units.angle === 'deg' ? '°' : 'rad' }}
         {...(active
           ? {

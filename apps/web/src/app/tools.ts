@@ -27,13 +27,14 @@ import { emptyField } from './workbench-util';
 
 export async function runTool(wb: Workbench, tool: ToolId): Promise<void> {
   if (wb.ui.get().sketch) return;
-  const part = wb.part;
-  if (!part) return;
+  // Before the part: an assembly is cut the same way.
   if (tool === 'section') {
     if (wb.ui.get().section.open) wb.closeSection();
     else wb.openSection();
     return;
   }
+  const part = wb.part;
+  if (!part) return;
   if (tool === 'measure') {
     if (wb.ui.get().measure?.active) wb.measure.stop();
     else await wb.measure.start(wb.ui.get().selection.map((s) => s.hit));
@@ -152,6 +153,7 @@ export async function startFeatureTool(wb: Workbench, tool: FeatureTool): Promis
   const next = steps.find((s, i) => (i > 0 || !filledFirst) && emptyField(feature, s.path));
   wb.patchUi({ lastTool: tool });
   wb.addFeature(feature, next?.path);
+  if (tool === 'thread' && filledFirst) await wb.making.sizeThread();
 }
 
 export function cutSelection(wb: Workbench): Promise<void> {

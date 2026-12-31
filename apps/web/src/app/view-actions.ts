@@ -4,7 +4,7 @@
 
 import type { Feature, PickHit } from '@wren-cad/contracts';
 import type { SheetSnap, SheetTabId } from '@wren-cad/ui';
-import { newBox, newCylinder, newPlane } from '../features/factories';
+import { newBox, newCylinder } from '../features/factories';
 import {
   sectionRange as faceSectionRange,
   type SectionSettings,
@@ -176,10 +176,12 @@ export function selectionLabel(wb: Workbench, hit: PickHit): string | null {
 export function addFeature(wb: Workbench, feature: Feature, pickPath?: string): void {
   const part = wb.part;
   if (!part) return;
+  wb.making.begin();
   if (!wb.apply({ kind: 'addFeature', partId: part.id, feature })) return;
   wb.commit();
   wb.patchUi({
     featureId: feature.id,
+    making: feature.id,
     picking: pickPath ? { featureId: feature.id, path: pickPath } : null,
     selection: [],
     prompt: null,
@@ -194,14 +196,6 @@ export function addPrimitive(wb: Workbench, shape: 'box' | 'cylinder'): void {
   const part = wb.part;
   if (!part) return;
   wb.addFeature(shape === 'box' ? newBox(part) : newCylinder(part));
-}
-
-export function addPlane(wb: Workbench): void {
-  const part = wb.part;
-  if (!part) return;
-  // `from` is already the XY plane, so no pick starts: the plane is drawn at once (ADR-093). A pick
-  // field rolls its own feature back, which would hide the plane until the pick ended.
-  wb.addFeature(newPlane(part, { name: 'origin:XY', kind: 'face' }));
 }
 
 export function addBoolean(wb: Workbench): void {
@@ -229,7 +223,9 @@ export function cancel(wb: Workbench): boolean {
   else if (u.section.picking) wb.setSection({ picking: false });
   else if (u.measure?.active) wb.measure.stop();
   else if (wb.assembly?.cancel()) return true;
-  else if (u.picking) wb.patchUi({ picking: null });
+  else if ((u.picking || u.featureId) && wb.making.cancel()) {
+    // Esc in a new feature drops it, as Cancel does.
+  } else if (u.picking) wb.patchUi({ picking: null });
   else if (u.prompt) wb.patchUi({ prompt: null });
   else if (u.selection.length) wb.clearSelection();
   else if (u.featureId) {

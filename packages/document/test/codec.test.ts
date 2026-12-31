@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { ProjectFiles, WrenDoc } from '@wren-cad/contracts';
+import type { ProjectFiles, SketchConstraint, WrenDoc } from '@wren-cad/contracts';
 import { SCHEMA_VERSION } from '@wren-cad/contracts';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
@@ -312,7 +312,7 @@ describe('project folder', () => {
     const future = new Map(files);
     m.schemaVersion = 99;
     future.set(MANIFEST_FILE, strToU8(JSON.stringify(m)));
-    expect(() => fromFiles(future)).toThrow(/understands up to version 6/);
+    expect(() => fromFiles(future)).toThrow(/understands up to version 7/);
   });
 });
 
@@ -334,6 +334,46 @@ describe('the version a file says it is', () => {
     const drawn = { ...doc, drawings: [...doc.drawings, sampleAssemblyDrawing()] };
     expect(versionOf(drawn)).toBe(6);
     expect(fromFiles(toFiles(drawn))).toEqual(drawn);
+  });
+
+  it('is 7 only with an angle to the opposite of a line’s direction or a diameter across a line', () => {
+    const angle = (reversed?: true): SketchConstraint => ({
+      id: 'k',
+      kind: 'angle',
+      a: 'l1',
+      b: 'l2',
+      value: '60 deg',
+      driving: true,
+      ...(reversed ? { reversed } : {}),
+    });
+    const withDimension = (c: SketchConstraint): WrenDoc => {
+      const doc = { ...sampleDoc(), assemblies: [] };
+      return {
+        ...doc,
+        parts: doc.parts.map((p) => ({
+          ...p,
+          features: p.features.map((f) =>
+            f.type === 'sketch' ? { ...f, constraints: [...f.constraints, c] } : f,
+          ),
+        })),
+      };
+    };
+    expect(versionOf(withDimension(angle()))).toBe(4);
+    const across = (yes?: true): SketchConstraint => ({
+      id: 'k',
+      kind: 'distance',
+      a: 'l1',
+      b: '@x',
+      value: '24 mm',
+      driving: true,
+      ...(yes ? { across: yes } : {}),
+    });
+    expect(versionOf(withDimension(across()))).toBe(4);
+    for (const c of [angle(true), across(true)]) {
+      const doc = withDimension(c);
+      expect(versionOf(doc)).toBe(7);
+      expect(fromFiles(toFiles(doc))).toEqual(doc);
+    }
   });
 });
 

@@ -69,14 +69,17 @@ export function referenceEntities(): SketchEntity[] {
   ];
 }
 
+/** `axis` is which radius of an ellipse a dimension is of. */
+const NOT_REFS = new Set(['id', 'kind', 'value', 'driving', 'label', 'axis']);
+
 /**
- * Every entity id a constraint refers to: all string fields except its own id and kind, plus the
- * elements of id lists (an offset's `sources` and `targets`).
+ * Every entity id a constraint refers to: all string fields but those that say something else,
+ * plus the elements of id lists (an offset's `sources` and `targets`).
  */
 export function constraintRefs(c: SketchConstraint): Id[] {
   const out: Id[] = [];
   for (const [k, v] of Object.entries(c)) {
-    if (k === 'id' || k === 'kind' || k === 'value' || k === 'driving' || k === 'label') continue;
+    if (NOT_REFS.has(k)) continue;
     if (typeof v === 'string') out.push(v);
     else if (Array.isArray(v)) for (const id of v) if (typeof id === 'string') out.push(id);
   }

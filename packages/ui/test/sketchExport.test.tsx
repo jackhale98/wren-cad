@@ -14,6 +14,7 @@ import {
   ExportMenu,
   geometricConstraintKinds,
   QUALITY_PRESETS,
+  RedundantPanel,
   SketchStatusChip,
   SketchToolbar,
   type SketchToolId,
@@ -65,7 +66,39 @@ describe('ConstraintGlyph', () => {
   });
 });
 
+describe('RedundantPanel', () => {
+  it('points at a constraint, removes it, and leaves no highlight behind', async () => {
+    const p = { onRemove: vi.fn(), onHighlight: vi.fn(), onDismiss: vi.fn() };
+    renderUI(
+      <RedundantPanel constraints={[{ id: 'c1', name: 'Parallel (Line 1, Line 3)' }]} {...p} />,
+    );
+    await userEvent.hover(screen.getByText('Parallel (Line 1, Line 3)'));
+    expect(p.onHighlight).toHaveBeenLastCalledWith(['c1']);
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Parallel (Line 1, Line 3)' }));
+    expect(p.onRemove).toHaveBeenCalledWith('c1');
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(p.onDismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('SketchStatusChip', () => {
+  it('says which constraints are redundant when its count is pressed', async () => {
+    const onRedundant = vi.fn();
+    const onClick = vi.fn();
+    renderUI(
+      <SketchStatusChip
+        status="solved"
+        dof={2}
+        redundant={2}
+        onClick={onClick}
+        onRedundant={onRedundant}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: /2 redundant/ }));
+    expect(onRedundant).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   it('describes DOF, full and over-constrained states', () => {
     expect(describeSketchStatus('solved', 0).label).toBe('Fully constrained');
     expect(describeSketchStatus('solved', 1).label).toBe('1 degree of freedom');
@@ -250,19 +283,19 @@ describe('SketchToolbar', () => {
     expect(spy).toHaveBeenLastCalledWith('rectangle', 'center');
   });
 
-  it('constraints menu disables inapplicable constraints and applies the rest', async () => {
+  it('constraints menu says what the others take, and starts any of them', async () => {
     const onConstraint = vi.fn();
-    renderUI(<Host onConstraint={onConstraint} enabledConstraints={['horizontal', 'equal']} />);
+    renderUI(<Host onConstraint={onConstraint} readyConstraints={['horizontal', 'equal']} />);
     await userEvent.click(screen.getByRole('button', { name: 'Constraints' }));
     const menu = await screen.findByRole('menu', { name: 'Constraints' });
-    expect(within(menu).getByRole('menuitem', { name: 'Tangent' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
+    expect(within(menu).getByRole('menuitem', { name: 'Horizontal' })).toHaveTextContent(
+      /^Horizontal$/,
     );
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Tangent' }));
-    expect(onConstraint).not.toHaveBeenCalled();
-    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Horizontal' }));
-    expect(onConstraint).toHaveBeenCalledWith('horizontal');
+    const parallel = within(menu).getByRole('menuitem', { name: /^Parallel/ });
+    expect(parallel).toHaveTextContent('Pick two lines');
+    expect(parallel).not.toHaveAttribute('aria-disabled');
+    fireEvent.click(parallel);
+    expect(onConstraint).toHaveBeenCalledWith('parallel');
   });
 
   it('toggles construction and finishes the sketch', async () => {

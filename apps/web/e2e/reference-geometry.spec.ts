@@ -1,7 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { devices, expect, type Page, test } from '@playwright/test';
 import type { PlaneFeature, WrenDoc } from '@wren-cad/contracts';
-import { addBox, app, boot, cameraStill, openPanel, palette, toPage } from './helpers';
+import { addBox, app, boot, cameraStill, done, openPanel, palette, toPage } from './helpers';
 
 /**
  * ADR-093 acceptance: a reference plane, axis or point made in the model view is drawn, picked
@@ -220,6 +220,7 @@ test('a new offset plane is drawn and pickable, its eye hides it across a reload
   });
 
   // Hide it from the tree: gone from the view, not pickable, one document change.
+  await done(page);
   const past = (await a.history()).past.length;
   await eye(page, plane.name).click();
   await expect.poll(async () => (await stats(page)).planes).toBe(0);

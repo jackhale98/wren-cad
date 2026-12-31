@@ -296,12 +296,13 @@ describe.skipIf(!built)(`regen golden: push/pull${skipNote}`, () => {
       pushPull(fid('PPQ'), [face(`F${CYL}:face.zmax`)], '2 mm'),
     ]);
     const r = await regen(api, doc);
-    expect(states(r)).toEqual(['ok', 'error', 'blocked']);
+    // The second push doesn't need the first one, so it is made (ADR-120).
+    expect(states(r)).toEqual(['ok', 'error', 'ok']);
     const e = r.features[1]?.error;
     expect(e?.code).toBe('UNSUPPORTED_FEATURE');
     expect(e?.message).toMatch(/face 1 .*curved/i);
     expect(e?.entityRefs).toEqual([`F${CYL}:face.side`]);
-    relClose(totalVolume(r.bodies), Math.PI * 25 * 10, 1e-9);
+    relClose(totalVolume(r.bodies), Math.PI * 25 * 12, 1e-9);
 
     // Pushing the whole body away is an error too, never an empty or invalid body.
     const gone = await regen(

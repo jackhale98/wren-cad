@@ -68,6 +68,7 @@ function setup() {
     viewDoc: () => state.viewDoc,
     evaluate: () => ({ ok: true, value: 10 }),
     part: doc.parts[0],
+    partIn: (d: typeof doc) => d.parts[0],
     syncViewport: () => {
       state.synced++;
     },

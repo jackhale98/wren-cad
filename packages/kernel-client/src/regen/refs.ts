@@ -259,7 +259,12 @@ export async function resolveSub(
         { c: t, centroid: now.centroid, ...(now.normal ? { normal: now.normal } : {}) },
         rc,
       )) === false;
-    if (!renamedOff && (t.name !== ref.name || stale)) {
+    // A body that lacks a failed feature is not what the ref was made on: another name there may
+    // only be how it looks without that feature. The consumer waits, and nothing is healed.
+    const lacks = ctx.tainted.get(t.owner);
+    if (lacks !== undefined) {
+      if (t.name !== ref.name) ctx.current.waits ??= lacks;
+    } else if (!renamedOff && (t.name !== ref.name || stale)) {
       const rebound: ReboundRef = { path, name: t.name };
       if (now) rebound.fingerprint = now;
       ctx.current.rebound.push(rebound);

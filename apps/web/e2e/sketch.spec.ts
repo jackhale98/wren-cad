@@ -116,7 +116,15 @@ test('drag is one undo step; conflicts offer a fix; a failing extrude leaves a g
   expect(r?.features.map((f) => f.state)).toEqual(['ok', 'error']);
   expect(r?.bodies).toHaveLength(0);
   await expect(page.getByTestId('feature-message')).toBeVisible();
+  // The faded shape is labelled, never taken for the model.
+  await expect(page.getByTestId('last-good-chip')).toContainText(
+    'Extrude 1 failed. The faded shape is how it last worked.',
+  );
   await page.screenshot({ path: 'test-results/m1-error-ghost.png' });
+  await depth.fill('10');
+  await depth.press('Enter');
+  await a.idle();
+  await expect(page.getByTestId('last-good-chip')).toHaveCount(0);
 });
 
 test('dimension tool: horizontal/vertical by placement, Ø ↔ R, driving ↔ reference', async ({

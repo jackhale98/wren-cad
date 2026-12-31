@@ -88,6 +88,8 @@ export interface FeatureInspectorProps {
   onEditSketch?(): void;
   /** Closes the inspector back to selection state. */
   onDone?(): void;
+  /** Drops the feature: given while it is being made. */
+  onCancel?(): void;
   units?: { length: string; angle: string };
   /** M3.7: override markers (with Reset) on the fields the active configuration overrides. */
   configuration?: FieldConfigCtx;
@@ -641,6 +643,25 @@ function StatusBanner({
       </div>
     );
   }
+  if (status.state === 'ok' && status.warnings?.length) {
+    return (
+      <div
+        role="status"
+        data-testid="feature-warnings"
+        className="mx-4 mt-3 flex gap-2 rounded-control bg-warning-soft p-2.5 text-ui text-warning-text"
+      >
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+        <ul className="m-0 flex min-w-0 flex-1 list-none flex-col gap-1.5 p-0">
+          {status.warnings.map((w) => (
+            <li key={w.message}>
+              <p className="font-medium">{w.message}</p>
+              {w.hint ? <p className="mt-0.5 text-xs">{w.hint}</p> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
   return null;
 }
 
@@ -667,6 +688,7 @@ export function FeatureInspector({
   holeTables,
   onEditSketch,
   onDone,
+  onCancel,
   units = { length: 'mm', angle: 'deg' },
   configuration,
   density = 'compact',
@@ -778,6 +800,16 @@ export function FeatureInspector({
             {feature.suppressed ? ' · Suppressed' : ''}
           </p>
         </div>
+        {onCancel ? (
+          <Button
+            variant="secondary"
+            size={density === 'touch' ? 'touch' : 'md'}
+            onClick={onCancel}
+            data-testid="feature-cancel"
+          >
+            Cancel
+          </Button>
+        ) : null}
         {onDone ? (
           <Button variant="primary" size={density === 'touch' ? 'touch' : 'md'} onClick={onDone}>
             Done

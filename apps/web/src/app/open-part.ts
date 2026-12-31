@@ -43,7 +43,6 @@ export function clearView(wb: Workbench): void {
   wb.heals = new Map();
   wb.healsFor = null;
   // No body of the other part stays pickable while this one regenerates.
-  wb.lastGood = new Map();
   wb.treeStatuses.set(undefined);
   wb.regen.set(null);
   wb.changePreview.clear();

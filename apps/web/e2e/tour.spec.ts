@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { app, boot, cameraStill, clickAt, sketchOn, toPage } from './helpers';
+import { app, boot, cameraStill, clickAt, done, sketchOn, toPage } from './helpers';
 
 /**
  * Desktop tour at 1440 × 900: a plate with a hole (two regions), select-first fillet, the library
@@ -69,7 +69,7 @@ test('plate with a hole, select-first fillet, library grid; screenshots', async 
   await a.idle();
   expect((await a.regen())?.features.map((f) => f.state)).toEqual(['ok', 'ok', 'rolledBack']);
   await page.screenshot({ path: 'test-results/m1-fillet-picking.png' });
-  await page.keyboard.press('Escape');
+  await done(page);
   await a.idle();
   expect((await a.regen())?.features.map((f) => f.state)).toEqual(['ok', 'ok', 'ok']);
   await page.screenshot({ path: 'test-results/m1-fillet-selected.png' });

@@ -9,26 +9,36 @@ import type {
   FeatureInputs,
   Frame,
   HoleFeature,
+  HoleSizeRow,
   KernelError,
   ResolvedRef,
   ThreadFeature,
   UnresolvedRef,
   Vec3,
 } from '@wren-cad/contracts';
-import { holeRow, resolveHoleSize } from '@wren-cad/document';
+import {
+  type Cylinder,
+  cylinderOf,
+  holeRow,
+  resolveHoleSize,
+  threadBlank,
+  threadFits,
+  threadFor,
+} from '@wren-cad/document';
 import type { EngineCore } from './core';
 import { heightAbove, snapFrame } from './datums';
 import { runOnBody } from './exec-modify';
 import { normalize, planeFrame, scale, sub } from './geometry';
 import { hashKey } from './hash';
 import { definition, kerr, meshOnlyError } from './helpers';
-import { partDiag, refKeyOf, resolvePlane, resolvePoint, resolveSub } from './refs';
+import { refKeyOf, resolvePlane, resolvePoint, resolveSub } from './refs';
 import type { BodyState, Planned, WalkContext } from './state';
 
 /**
  * Hole wizard: one hole per point on a flat face of a body. `frames["hole:i"]` has its origin on
- * the face (the point projected along the face normal; points off the face plane are an error),
- * z into the material (−outward normal) and x from `planeFrame`. The diameters and depths come
+ * the face (the point projected along the face normal, however far off it lies: a sketch on the back
+ * of a plate places holes in its front, as in other CAD programs; the kernel warns when a hole
+ * misses the material), z into the material (−outward normal) and x from `planeFrame`. The diameters and depths come
  * from the standards table (`resolveHoleSize`) with explicit values overriding it, written to
  * `values` at the feature's own pointers (`/diameter`, `/counterbore/diameter`, …, angles rad).
  */
@@ -99,22 +109,10 @@ export async function planHole(
   }
   const n = normalize(face.normal);
   const facePlane: Frame = { origin: face.centroid, z: n, x: planeFrame(face.centroid, n).x };
-  const tol = Math.max(1e-6, 1e-6 * (await partDiag(core, ctx)));
   const into = scale(n, -1);
   for (let i = 0; i < points.length; i++) {
     const p = points[i] as Vec3;
-    const h = heightAbove(facePlane, p);
-    if (Math.abs(h) > tol) {
-      return fail(
-        kerr('INVALID_INPUT', `Hole point ${i + 1} is not on the hole’s face`, {
-          hint: 'Put the hole points in a sketch on that face.',
-          entityRefs: [(f.points[i] as EntityRef).name, f.face.name],
-          detail: `${h} mm off the face plane`,
-        }),
-        taint,
-      );
-    }
-    const origin = sub(p, scale(n, h));
+    const origin = sub(p, scale(n, heightAbove(facePlane, p)));
     frames[`hole:${i}`] = snapFrame({ origin, z: into, x: planeFrame(origin, into).x });
   }
   const size = resolveHoleSize({
@@ -195,6 +193,23 @@ export async function planHole(
   };
 }
 
+/** Why the cylinder is the wrong blank for the thread, and which size would fit it. */
+function wrongBlank(f: ThreadFeature, row: HoleSizeRow, c: Cylinder): KernelError | null {
+  if (threadFits(row, c)) return null;
+  const mm = (x: number) => Math.round(x * 100) / 100;
+  const fits = threadFor(f.standard, c)?.size;
+  return kerr(
+    'INVALID_INPUT',
+    c.external
+      ? `The shaft is ${mm(c.diameter)} mm across; ${f.size} needs ${mm(row.nominal)} mm`
+      : `The bore is ${mm(c.diameter)} mm across; ${f.size} is tapped into a ${mm(threadBlank(row, false))} mm hole`,
+    {
+      ...(fits ? { hint: `${fits} fits.` } : {}),
+      entityRefs: [f.face.name],
+    },
+  );
+}
+
 /** A cosmetic thread: checks the face and the size; no geometry change (M5 carries it to PMI). */
 export async function planThread(
   core: EngineCore,
@@ -227,21 +242,21 @@ export async function planThread(
     };
   }
   const warnings: KernelError[] = [];
-  const m = await core.kernel.measureShapes({ shape: t.shape, kind: 'face', index: t.index });
-  const d = m.ok && m.value.radius !== undefined ? 2 * m.value.radius : undefined;
-  if (d !== undefined) {
-    const near = (x: number) => Math.abs(d - x) <= 0.05 * x;
-    if (!near(row.nominal) && !near(row.tap.drill)) {
-      warnings.push(
-        kerr(
-          'INVALID_INPUT',
-          `The face is ${Math.round(d * 1000) / 1000} mm across, which is neither the ${f.size} major diameter (${row.nominal} mm) nor its tap drill (${Math.round(row.tap.drill * 1000) / 1000} mm)`,
-        ),
-      );
-    }
-  }
+  const mesh = core.cachedMesh(t.shape) ?? (await core.meshOf(t.shape, 'coarse'));
+  const cylinder = mesh ? cylinderOf(mesh, t.index) : null;
+  const wrong = cylinder ? wrongBlank(f, row, cylinder) : null;
+  if (wrong) warnings.push(wrong);
+  const other = ctx.threads.get(t.name);
+  if (other) {
+    warnings.push(
+      kerr('INVALID_INPUT', `${other} is already on this face`, {
+        hint: 'Remove one of the two.',
+        entityRefs: [f.face.name],
+      }),
+    );
+  } else ctx.threads.set(t.name, f.name);
   const owner = ctx.state.bodies.has(t.owner) ? [t.owner] : [];
-  const key = hashKey({ t: 'thread', def: definition(f), values, face: refKeyOf(ctx, t) });
+  const key = hashKey({ t: 'thread', def: definition(f), values, face: refKeyOf(ctx, t), other });
   return {
     unresolved,
     taint: [],

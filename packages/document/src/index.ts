@@ -45,4 +45,5 @@ export * from './parts-list';
 export * from './patch';
 export * from './store';
 export * from './suggest';
+export * from './thread-size';
 export * from './units';

@@ -343,7 +343,7 @@ export function refineCurveParam(curve: ParamCurve, p: Vec2, tIn: number): numbe
 export interface SampleOptions {
   /** Max chord deviation from the true curve, mm (default 0.01). */
   chordTolerance?: number;
-  /** Segment count limits for curved entities (defaults 8 and 512). */
+  /** Segment count limits for curved entities, per full turn (defaults 8 and 512). */
   minSegments?: number;
   maxSegments?: number;
 }

@@ -37,6 +37,11 @@ export class Sk {
       driving: true,
     } as unknown as SketchConstraint);
   }
+  /** Circle `id` with its centre point `${id}c`. */
+  circle(id: string, x: number, y: number, radius: number): void {
+    const center = this.point(`${id}c`, x, y);
+    this.entities.push({ id, kind: 'circle', center, radius, construction: false });
+  }
   /** Rectangle: points `${p}a…d`, lines `${l}1` bottom, `${l}2` right, `${l}3` top, `${l}4` left. */
   rect(
     p: string,

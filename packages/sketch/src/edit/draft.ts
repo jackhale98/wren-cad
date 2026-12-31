@@ -9,15 +9,16 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import type {
-  GeometricConstraintDraft,
-  Id,
-  SketchConstraint,
-  SketchEntity,
-  Vec2,
+import {
+  type GeometricConstraintDraft,
+  type Id,
+  isDimension,
+  type SketchConstraint,
+  type SketchEntity,
+  type Vec2,
 } from '@wren-cad/contracts';
 import { constraintLabel, Namer } from '../explain';
-import { arcGeom, indexEntities } from '../geometry';
+import { arcGeom, closestParam, indexEntities, paramCurve } from '../geometry';
 import { constraintRefs, isSketchReference } from '../references';
 import { newId } from '../tools';
 import type { Curve } from './curves';
@@ -43,6 +44,10 @@ export interface SketchEdit {
   removedConstraints: Id[];
   /** Plain-language notes: dropped segments, dropped constraints and why. */
   notes: string[];
+  /** The constraints among the notes that could not be kept, by name. */
+  dropped: string[];
+  /** The piece a trim took away, as a polyline. */
+  cut?: Vec2[];
 }
 
 export type SketchEditResult = ({ ok: true } & SketchEdit) | { ok: false; reason: string };
@@ -95,6 +100,8 @@ export class SketchDraft {
   readonly addedConstraints: Id[] = [];
   readonly removedConstraints: Id[] = [];
   readonly notes: string[] = [];
+  readonly dropped: string[] = [];
+  private cut: Vec2[] | undefined;
   private readonly index: Map<Id, SketchEntity>;
   private readonly nextId: () => Id;
   private readonly values: Record<Id, number>;
@@ -232,7 +239,53 @@ export class SketchDraft {
       return;
     }
     this.removedConstraints.push(id);
-    if (why) this.notes.push(`Removed ‘${this.label(c)}’: ${why}`);
+    if (!why) return;
+    this.notes.push(`Removed ‘${this.label(c)}’: ${why}`);
+    this.dropped.push(this.label(c));
+  }
+
+  /**
+   * Points a constraint at `to` where it named `from`. One that then says nothing (a point
+   * coincident with itself or on its own line, two lines equal that are one) or says what another
+   * already does is not needed any more and goes without a note.
+   */
+  retarget(c: SketchConstraint, from: Id, to: Id) {
+    const swap = (v: unknown): unknown =>
+      v === from ? to : Array.isArray(v) ? v.map((x) => (x === from ? to : x)) : v;
+    const next = Object.fromEntries(
+      Object.entries(c).map(([k, v]) => [k, k === 'id' || k === 'kind' ? v : swap(v)]),
+    ) as unknown as SketchConstraint;
+    const refs = constraintRefs(next);
+    const sameSizeOrPlace = refs.length > 1 && new Set(refs).size === 1;
+    const own = next.kind === 'pointOn' ? this.index.get(next.on) : undefined;
+    const onItself =
+      own !== undefined && next.kind === 'pointOn' && endPoints(own).includes(next.point);
+    const twice = this.constraints.some(
+      (k) =>
+        k.id !== c.id &&
+        k.kind === next.kind &&
+        !isDimension(k) &&
+        String(constraintRefs(k).sort()) === String([...refs].sort()),
+    );
+    if (sameSizeOrPlace || onItself || twice) this.dropConstraint(c.id);
+    else this.updateConstraint(next);
+  }
+
+  /** Remembers the piece of `id` that is about to go: from `a` to `b` (its own ends without). */
+  cutOut(id: Id, a: Vec2 | null, b: Vec2 | null) {
+    const e = this.index.get(id);
+    const curve = e && paramCurve(this.index, e);
+    if (!e || !curve) return;
+    const n = e.kind === 'bspline' ? 24 * e.poles.length : 128;
+    const from = a ? closestParam(curve, a, n) : curve.t0;
+    let to = b ? closestParam(curve, b, n) : curve.t1;
+    const period = curve.t1 - curve.t0;
+    if (curve.closed && a && b && to <= from) to += period;
+    const steps = e.kind === 'line' ? 1 : 64;
+    this.cut = Array.from({ length: steps + 1 }, (_, i) => {
+      const t = from + ((to - from) * i) / steps;
+      return curve.at(t > curve.t1 ? t - period : t);
+    });
   }
 
   /** Replaces a constraint in place (same id). */
@@ -270,11 +323,24 @@ export class SketchDraft {
     this.changed.delete(id);
   }
 
-  /** Removes point `pid` when no entity uses it any more, with the constraints on it. */
-  dropIfOrphan(pid: Id, why: string) {
-    if (this.pointUsers(pid).length > 0) return;
-    for (const c of this.constraintsOn(pid)) this.dropConstraint(c.id, why);
+  /**
+   * Removes point `pid` when no entity uses it any more, with the constraints on it. One that was
+   * joined to another point leaves its constraints to that point: it is the same place. Returns
+   * the point that now stands there, or null.
+   */
+  dropIfOrphan(pid: Id, why: string): Id | null {
+    if (this.pointUsers(pid).length > 0) return pid;
+    const join = this.constraints.find(
+      (c) => c.kind === 'coincident' && (c.a === pid) !== (c.b === pid),
+    );
+    const heir = join?.kind === 'coincident' ? (join.a === pid ? join.b : join.a) : null;
+    if (heir !== null) for (const c of this.constraintsOn(pid)) this.retarget(c, pid, heir);
+    // What the point lay on needs no note: an earlier cut put it there, and it is gone.
+    else
+      for (const c of this.constraintsOn(pid))
+        this.dropConstraint(c.id, c.kind === 'pointOn' && c.point === pid ? undefined : why);
     this.removeEntity(pid);
+    return heir;
   }
 
   /**
@@ -316,8 +382,18 @@ export class SketchDraft {
       addedConstraints: [...this.addedConstraints],
       removedConstraints: [...this.removedConstraints],
       notes: [...this.notes],
+      dropped: [...this.dropped],
+      ...(this.cut ? { cut: this.cut } : {}),
     };
   }
+}
+
+/** The end points of an open curve. */
+export function endPoints(e: SketchEntity): Id[] {
+  if (e.kind === 'line' || e.kind === 'arc' || e.kind === 'ellipticArc') return [e.start, e.end];
+  if (e.kind === 'bspline' && !e.periodic)
+    return [e.poles[0] as Id, e.poles[e.poles.length - 1] as Id];
+  return [];
 }
 
 /** Union–find of point ids joined by `coincident` constraints. */

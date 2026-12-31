@@ -135,7 +135,7 @@ describe.skipIf(!built)(`regen: error causes (AttentionCause)${skipNote}`, () =>
       'ok',
       'needsAttention',
       'needsAttention',
-      'blocked',
+      'ok',
     ]);
     const expected: AttentionCause = {
       featureId: E1,
@@ -153,8 +153,8 @@ describe.skipIf(!built)(`regen: error causes (AttentionCause)${skipNote}`, () =>
       }),
     ]);
     expect(statusOf(r, SL)?.cause).toEqual(expected);
-    // The plate fillet waits on the fillet that needs attention on the same body.
-    expect(statusOf(r, FP)?.cause).toEqual({ featureId: FI, kind: 'failed' });
+    // The plate fillet doesn't need the lost one on the same body: it is made (ADR-120).
+    expect(statusOf(r, FP)?.cause).toBeUndefined();
   }, 60_000);
 
   it('changed (producer): deepening the pocket itself until it goes through → the pocket', async () => {
@@ -212,7 +212,7 @@ describe.skipIf(!built)(`regen: error causes (AttentionCause)${skipNote}`, () =>
       'suppressed',
       'needsAttention',
       'needsAttention',
-      'blocked',
+      'ok',
     ]);
     expect(statusOf(r, FI)?.cause).toEqual({ featureId: E2, kind: 'suppressed' });
     expect(statusOf(r, SL)?.cause).toEqual({ featureId: E2, kind: 'suppressed' });
@@ -240,19 +240,20 @@ describe.skipIf(!built)(`regen: error causes (AttentionCause)${skipNote}`, () =>
     expect(statusOf(r, FI)?.cause).toEqual({ featureId: E2, kind: 'reordered' });
   }, 60_000);
 
-  it('failed / blocked: a pocket whose depth no longer evaluates blocks what waits on it', async () => {
+  it('failed / blocked: a pocket whose depth no longer evaluates blocks what needs it, no more', async () => {
     const doc = await baseline();
     const next = structuredClone(doc);
     const e2 = next.parts[0]?.features[3] as Extract<Feature, { type: 'extrude' }>;
     e2.end = { kind: 'blind', depth: 'pd_missing' };
     const r = await regen(next);
-    expect(states(r)).toEqual(['ok', 'ok', 'ok', 'error', 'blocked', 'blocked', 'blocked']);
+    expect(states(r)).toEqual(['ok', 'ok', 'ok', 'error', 'blocked', 'blocked', 'ok']);
     // The pocket's own edit broke it: no upstream cause.
     expect(statusOf(r, E2)?.cause).toBeUndefined();
-    // By reference (the floor edge's name) and by body (the plate fillet acts on the same body).
-    for (const id of [FI, SL, FP]) {
+    // What names the floor edge waits; the plate fillet on the same body doesn't need the pocket.
+    for (const id of [FI, SL]) {
       expect(statusOf(r, id)?.cause, id).toEqual({ featureId: E2, kind: 'failed' });
     }
+    expect(statusOf(r, FP)?.cause).toBeUndefined();
   }, 60_000);
 
   it('error: a fillet too big for the shortened plate names the extrude', async () => {

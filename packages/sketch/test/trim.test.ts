@@ -80,11 +80,22 @@ describe('trim', () => {
     expect(kinds).toContainEqual(
       expect.objectContaining({ kind: 'pointOn', point: 'h2', on: 'h' }),
     );
-    // The length no longer applies; the horizontal does.
-    expect(r.removedConstraints).toEqual(['len']);
-    expect(r.notes).toEqual(['Removed ‘Length (Line 1)’: Line 1 was trimmed']);
+    // Both ends of the line are still there: its length is now the distance between them.
+    expect(r.notes).toEqual([]);
+    expect(r.sketch.constraints).toContainEqual({
+      id: 'len',
+      kind: 'distance',
+      a: 'h1',
+      b: 'h2',
+      value: '30 mm',
+      driving: true,
+    });
     expect(r.sketch.constraints.some((c) => c.id === 'hz')).toBe(true);
-    const res = await solve(r.sketch);
+    expect(r.cut).toEqual([
+      [10, 0],
+      [20, 0],
+    ]);
+    const res = await solve(r.sketch, { len: 30 });
     expect(res.status).toBe('solved');
     unchanged(r.sketch, res, 1e-9);
   });
@@ -104,6 +115,34 @@ describe('trim', () => {
       /^Removed ‘Distance \(the origin, Point 1\)’: its end was trimmed away/,
     );
     expect((await solve(r.sketch)).status).toBe('solved');
+  });
+
+  it('a length goes when the end it measured to is gone, and stays when a corner is there', () => {
+    const len = { kind: 'length', line: 'h', value: '30 mm', driving: true } as const;
+    const gone = ok(trimEntity(crossed([{ id: 'len', ...len }]), 'h', [3, 0]));
+    expect(gone.removedConstraints).toEqual(['len']);
+    expect(gone.notes).toEqual(['Removed ‘Length (Line 1)’: Line 1 was trimmed']);
+    expect(gone.dropped).toEqual(['Length (Line 1)']);
+    // Another line starts at that end: once with the same point, once with one joined to it.
+    const s = crossed([{ id: 'len', ...len }]);
+    s.entities.push(P('up', 0, 9), L('corner', 'h1', 'up'));
+    expect(ok(trimEntity(s, 'h', [3, 0])).sketch.constraints).toContainEqual(
+      expect.objectContaining({ id: 'len', kind: 'distance', a: 'h1', b: 'h2' }),
+    );
+    const t = crossed([
+      { id: 'len', ...len },
+      { id: 'join', kind: 'coincident', a: 'h1', b: 'foot' },
+      { id: 'x', kind: 'vDistance', a: '@origin', b: 'h1', value: '0 mm', driving: true },
+    ]);
+    t.entities.push(P('foot', 0, 0), P('up', 0, 9), L('corner', 'foot', 'up'));
+    const r = ok(trimEntity(t, 'h', [3, 0]));
+    expect(r.removed).toEqual(['h1']);
+    expect(r.notes).toEqual([]);
+    expect(r.sketch.constraints).toContainEqual(
+      expect.objectContaining({ id: 'len', kind: 'distance', a: 'foot', b: 'h2' }),
+    );
+    expect(r.sketch.constraints).toContainEqual(expect.objectContaining({ id: 'x', b: 'foot' }));
+    expect(r.sketch.constraints.some((c) => c.id === 'join')).toBe(false);
   });
 
   it('a cut through another end point attaches with coincident', () => {
@@ -167,6 +206,123 @@ describe('trim', () => {
     };
     const no = trimEntity(once, 'k', [0, 10]);
     expect(!no.ok && no.reason).toMatch(/only one curve/);
+  });
+
+  /** A circle with a chord below its middle, and a line touching it on the left and the right. */
+  const lug = (): SketchData => ({
+    entities: [
+      P('c', 0, 0),
+      { id: 'k', kind: 'circle', construction: false, center: 'c', radius: 32 },
+      P('b1', -60, -20),
+      P('b2', 60, -20),
+      L('base', 'b1', 'b2'),
+      P('l1', -32, -20),
+      P('l2', -32, 0),
+      L('left', 'l1', 'l2'),
+      P('r1', 32, -20),
+      P('r2', 32, 0),
+      L('right', 'r1', 'r2'),
+    ],
+    constraints: [
+      { id: 'd', kind: 'diameter', curve: 'k', value: '64 mm', driving: true },
+      { id: 'tl', kind: 'tangent', a: 'left', b: 'k' },
+      { id: 'tr', kind: 'tangent', a: 'k', b: 'right' },
+      { id: 'ol', kind: 'pointOn', point: 'l2', on: 'k' },
+      { id: 'or', kind: 'pointOn', point: 'r2', on: 'k' },
+    ],
+  });
+  const pieces = {
+    left: [-31, -10],
+    right: [31, -10],
+    bottom: [0, -32],
+  } as const;
+
+  it.each([
+    ['left', 'right', 'bottom'],
+    ['right', 'left', 'bottom'],
+    ['bottom', 'left', 'right'],
+    ['left', 'bottom', 'right'],
+  ] as const)(
+    'a size and tangencies stay on what is left, trimmed %s, %s, %s',
+    async (...order) => {
+      let s = lug();
+      const next = ids();
+      for (const side of order) {
+        const at = pieces[side];
+        // Whatever piece of the circle is under the pointer.
+        const under = s.entities.filter((e) => {
+          if (e.kind === 'circle') return true;
+          if (e.kind !== 'arc') return false;
+          const g = arcOf(s, e.id);
+          const a = Math.atan2(at[1], at[0]);
+          const a0 = Math.atan2(g.start[1], g.start[0]);
+          const a1 = Math.atan2(g.end[1], g.end[0]);
+          const turn = (x: number) => (x + 4 * Math.PI) % (2 * Math.PI);
+          return turn(a - a0) < turn(a1 - a0);
+        });
+        expect(under).toHaveLength(1);
+        const r = ok(trimEntity(s, under[0]?.id as string, [at[0], at[1]], { id: next }));
+        expect(r.notes).toEqual([]);
+        s = r.sketch;
+      }
+      const arcs = s.entities.filter((e) => e.kind === 'arc');
+      expect(arcs).toHaveLength(1);
+      const arc = arcs[0]?.id as string;
+      close(arcOf(s, arc).start, [32, 0]);
+      close(arcOf(s, arc).end, [-32, 0]);
+      expect(s.constraints).toContainEqual(expect.objectContaining({ id: 'd', curve: arc }));
+      expect(s.constraints).toContainEqual(expect.objectContaining({ id: 'tl', b: arc }));
+      expect(s.constraints).toContainEqual(expect.objectContaining({ id: 'tr', a: arc }));
+      expect(s.constraints.some((c) => c.kind === 'equal')).toBe(false);
+      const res = await solve(s, { d: 64 });
+      expect(res.status).toBe('solved');
+      unchanged(s, res, 1e-7);
+    },
+  );
+
+  it('what is said about a line goes to its other piece when one is deleted', async () => {
+    const s = crossed([
+      { id: 'hz', kind: 'horizontal', line: 'h' },
+      { id: 'sq', kind: 'perpendicular', a: 'h', b: 'va' },
+      { id: 'len', kind: 'length', line: 'h', value: '30 mm', driving: true },
+    ]);
+    const next = ids();
+    const split = ok(trimEntity(s, 'h', [15, 0], { id: next }));
+    const piece = split.created.find((id) => ent(split.sketch, id).kind === 'line') as string;
+    const r = ok(trimEntity(split.sketch, 'h', [5, 0], { id: next }));
+    expect(r.description).toBe('Delete Line 1');
+    expect(r.sketch.constraints).toContainEqual({ id: 'hz', kind: 'horizontal', line: piece });
+    expect(r.sketch.constraints).toContainEqual({
+      id: 'sq',
+      kind: 'perpendicular',
+      a: piece,
+      b: 'va',
+    });
+    // The length went with the end point it measured from.
+    expect(r.dropped).toHaveLength(1);
+    expect(r.cut).toEqual([
+      [0, 0],
+      [10, 0],
+    ]);
+    expect(r.sketch.constraints.every((c) => !JSON.stringify(c).includes('"h"'))).toBe(true);
+    expect((await solve(r.sketch)).status).toBe('solved');
+  });
+
+  it('an ellipse keeps the dimension of either radius when something else is trimmed', () => {
+    const s = crossed([
+      { id: 'mi', kind: 'radius', curve: 'e', axis: 'minor', value: '3 mm', driving: true },
+    ]);
+    s.entities.push(P('ec', 90, 90), {
+      id: 'e',
+      kind: 'ellipse',
+      construction: false,
+      center: 'ec',
+      majorRadius: 5,
+      minorRadius: 3,
+      rotation: 0,
+    });
+    const r = ok(trimEntity(s, 'h', [15, 0]));
+    expect(r.sketch.constraints.some((c) => c.id === 'mi')).toBe(true);
   });
 
   it('an arc trimmed at one end keeps its centre and radius', () => {

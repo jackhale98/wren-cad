@@ -126,7 +126,7 @@ describe.skipIf(!built)(`regen golden: topology changes upstream${skipNote}`, ()
       'ok',
       'ok',
       'needsAttention',
-      'blocked',
+      'ok',
     ]);
     const u = r.features[4]?.unresolved ?? [];
     expect(u).toHaveLength(1);
@@ -137,8 +137,8 @@ describe.skipIf(!built)(`regen golden: topology changes upstream${skipNote}`, ()
       edgeName(`F${E1}:end#0`, side(E1, S1, 'L1')),
       edgeName(`F${E1}:end#1`, side(E1, S1, 'L1')),
     ]);
-    // The geometry before the failing feature is still output.
-    relClose(totalVolume(r.bodies), 80 * 50 * 10 - 10 * 50 * 3, 1e-9);
+    // The geometry before the failing feature is still output, with the chamfer after it.
+    relClose(totalVolume(r.bodies), 80 * 50 * 10 - 10 * 50 * 3 - 0.5 * 80, 1e-9);
   });
 
   it('an edge split unevenly follows the piece that clearly matches its fingerprint', async () => {
@@ -153,7 +153,7 @@ describe.skipIf(!built)(`regen golden: topology changes upstream${skipNote}`, ()
     relClose(totalVolume(r.bodies), 80 * 50 * 10 - 10 * 50 * 3 - (1 - PI / 4) * 4 * 55, 1e-9);
   });
 
-  it('a dimension change that removes the referenced edge: needs attention, downstream blocked', async () => {
+  it('a dimension change that removes the referenced edge: needs attention, the rest is made', async () => {
     const P = fid('TPK');
     const PS = fid('TPS');
     const pocket = new Sk();
@@ -188,7 +188,7 @@ describe.skipIf(!built)(`regen golden: topology changes upstream${skipNote}`, ()
       'ok',
       'ok',
       'needsAttention',
-      'blocked',
+      'ok',
     ]);
     expect(moved.features[3]?.warnings?.[0]?.message).toBe('The cut does not touch any body');
     const u = moved.features[4]?.unresolved?.[0];
@@ -203,11 +203,10 @@ describe.skipIf(!built)(`regen golden: topology changes upstream${skipNote}`, ()
       detail: 'horizontal distance 30 mm → 200 mm',
     });
     expect(moved.features[4]?.cause).toEqual(u?.cause);
-    expect(moved.features[5]?.cause).toEqual({ featureId: FI, kind: 'failed' });
-    // Earlier bodies are still output: the untouched plate.
+    expect(moved.features[5]?.cause).toBeUndefined();
+    // The plate is output without the corner fillet and with the chamfer after it (ADR-120).
     expect(moved.bodies.map((b) => b.id)).toEqual([`B${E1}`]);
-    relClose(totalVolume(moved.bodies), 40000, 1e-9);
-    // Last good geometry is offered as a ghost.
-    expect(moved.ghosts?.map((g) => g.id)).toEqual([`B${E1}`]);
+    relClose(totalVolume(moved.bodies), 40000 - 0.5 * 80, 1e-9);
+    expect(moved.ghosts).toBeUndefined();
   });
 });

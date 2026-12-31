@@ -56,6 +56,15 @@ export function describeStatus(
       sentence,
     };
   }
+  // The feature was made, but not as it was meant: the cut misses the body, the thread does not fit.
+  const [first, ...more] = s.state === 'ok' ? (s.warnings ?? []) : [];
+  if (first) {
+    return {
+      tone: 'warning',
+      message: more.length ? `${first.message} (and ${more.length} more)` : first.message,
+      hint: first.hint,
+    };
+  }
   // M3.8: a quiet note, never a warning: the feature rebuilt, but a reference now means more.
   if (s.state === 'ok' && s.grown?.length) {
     return {

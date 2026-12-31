@@ -310,7 +310,7 @@ function SketchSection({ tier }: { tier: Tier }) {
             construction={construction}
             onToggleConstruction={() => setConstruction((c) => !c)}
             onConstraint={() => {}}
-            enabledConstraints={['coincident', 'horizontal', 'parallel', 'equal']}
+            readyConstraints={['coincident', 'horizontal', 'parallel', 'equal']}
             onFinish={() => {}}
           />
         </div>

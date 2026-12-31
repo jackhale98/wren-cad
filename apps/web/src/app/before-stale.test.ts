@@ -46,7 +46,7 @@ function setup() {
     partIn: (d: WrenDoc) => d.parts[0] ?? null,
     partBuilt: () => {},
     pickAccepts: () => null,
-    treeStatuses: { set: () => calls.push('statuses') },
+    publishStatuses: () => calls.push('statuses'),
     regen: { set: () => calls.push('regen') },
     remapSelection: () => calls.push('remap'),
     syncViewport: () => calls.push('sync'),

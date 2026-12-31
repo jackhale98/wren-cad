@@ -5,6 +5,12 @@ import { indexEntities, sampleEntity } from '@wren-cad/sketch';
 import { type PlaneFrame, toWorld } from '../model/frames';
 
 /**
+ * Segments of a full circle at the least. The chord tolerance is in millimetres and says nothing
+ * about the zoom: a 4 mm hole that fills the view showed its corners.
+ */
+const ROUND = 96;
+
+/**
  * World-space curves and points of a sketch (display + picking). Points are also emitted as
  * one-point curves: that is how the viewport draws them as dots and picks them as `sketchPoint`
  * (it does not read `SketchResult.points`).
@@ -26,7 +32,7 @@ export function sketchCurves(
     }
     let poly: Vec2[];
     try {
-      poly = sampleEntity(index, e, { chordTolerance: 0.02 });
+      poly = sampleEntity(index, e, { chordTolerance: 0.02, minSegments: ROUND });
     } catch {
       continue; // dangling reference: nothing to draw
     }

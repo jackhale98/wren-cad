@@ -90,9 +90,12 @@ export class Namer {
   }
 }
 
+/** A diameter dimensioned across a centre line (stored as a distance to it). */
+const isAcross = (c: SketchConstraint): boolean => c.kind === 'distance' && c.across === true;
+
 export function formatDimensionValue(c: DimensionConstraint, value: number): string {
   if (c.kind === 'angle') return formatAngle(value);
-  if (c.kind === 'diameter') return `⌀${formatLength(value)}`;
+  if (c.kind === 'diameter' || isAcross(c)) return `⌀${formatLength(value)}`;
   if (c.kind === 'radius') return `R${formatLength(value)}`;
   return formatLength(value);
 }
@@ -129,7 +132,8 @@ export function constraintLabel(
   values: Record<Id, number>,
 ): string {
   const minor = (c.kind === 'radius' || c.kind === 'diameter') && c.axis === 'minor';
-  const base = minor ? `Minor ${CONSTRAINT_LABEL[c.kind].toLowerCase()}` : CONSTRAINT_LABEL[c.kind];
+  const kind = isAcross(c) ? 'diameter' : c.kind;
+  const base = minor ? `Minor ${CONSTRAINT_LABEL[kind].toLowerCase()}` : CONSTRAINT_LABEL[kind];
   if (c.kind === 'offset') {
     const v = values[c.id];
     return `${base}${v === undefined ? '' : ` ${formatLength(v)}`} (${offsetRefs(c, namer)})`;
@@ -230,6 +234,8 @@ export function describeFor(
       return v === undefined ? `a fixed ${what}` : `${what} ${formatLength(v)}`;
     }
     case 'distance':
+      if (c.across)
+        return `${v === undefined ? 'a set diameter' : `⌀${formatLength(v)}`} about ${namer.entity(c.b)}`;
       return `${v === undefined ? 'a set distance' : formatLength(v)} from ${other(c.a, c.b)}`;
     case 'hDistance':
       return `${v === undefined ? 'a set distance' : formatLength(Math.abs(v))} horizontally from ${other(c.a, c.b)}`;

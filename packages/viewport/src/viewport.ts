@@ -244,6 +244,8 @@ export class ViewportImpl implements ViewportEngine {
   maxPixelRatio: number;
   sceneBounds: Bounds = EMPTY_BOUNDS;
   sceneRadius = boundsRadius(EMPTY_BOUNDS);
+  /** Where the camera stood before there was anything to see; null once a body has arrived. */
+  homePose: CameraState | null = null;
   /** Canvas px covered by floating chrome: fits frame the model in the rest (`setFrameInsets`). */
   frameInsets: FrameInsets = NO_FRAME_INSETS;
 
@@ -455,6 +457,7 @@ export class ViewportImpl implements ViewportEngine {
     applyPalette(this);
     updateSceneBounds(this);
     this.fitAll(false);
+    this.homePose = getCameraState(this);
     attachInput(this);
     attachContextHandlers(this);
     this.resize();
@@ -531,6 +534,10 @@ export class ViewportImpl implements ViewportEngine {
 
   stats(): ViewportStats {
     return stats(this);
+  }
+
+  gridStep(): number {
+    return this.grid.step;
   }
 
   getRenderCount(): number {

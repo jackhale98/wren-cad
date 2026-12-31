@@ -7,6 +7,7 @@ import {
   cyclePreselection,
   eventBindingId,
   type KeymapOverrides,
+  keyHandled,
   type SketchToolId,
   sortCandidates,
 } from '@wren-cad/ui';
@@ -42,7 +43,7 @@ function candidateKind(h: PickHit): 'face' | 'edge' | 'vertex' | 'body' {
 }
 
 export function onKey(wb: Workbench, e: KeyboardEvent): void {
-  if (e.defaultPrevented) return;
+  if (keyHandled(e)) return;
   const id = eventBindingId(e);
   if (!id) return;
   const u = wb.ui.get();
@@ -63,6 +64,18 @@ export function onKey(wb: Workbench, e: KeyboardEvent): void {
     if (e.key === 'Enter' && !sketching && !typing && wb.ui.get().picking && !wb.tabHit) {
       e.preventDefault();
       wb.advancePicking();
+      return;
+    }
+    // Everything is picked: Enter is Done for the feature being made.
+    if (
+      e.key === 'Enter' &&
+      wb.making.id !== null &&
+      !typing &&
+      !wb.tabHit &&
+      !activatesOnSpace(e.target)
+    ) {
+      e.preventDefault();
+      wb.selectFeature(null);
       return;
     }
     // Enter takes Tab's preselection (the highlighted candidate) as the pick.

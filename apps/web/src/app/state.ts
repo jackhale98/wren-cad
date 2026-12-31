@@ -1,6 +1,7 @@
 /** UI state shapes shared by the workbench and the React chrome. */
 
 import type {
+  DimensionConstraint,
   EntityRef,
   Id,
   KernelStatus,
@@ -13,7 +14,13 @@ import type {
   Vec3,
   WrenDoc,
 } from '@wren-cad/contracts';
-import type { SheetSnap, SheetTabId, SketchEditToolId, SketchToolId } from '@wren-cad/ui';
+import type {
+  SheetSnap,
+  SheetTabId,
+  SketchEditToolId,
+  SketchRelation,
+  SketchToolId,
+} from '@wren-cad/ui';
 import type { FeatureTool, ModelTool } from '../features/factories';
 import type { SectionAxis } from '../model/faces';
 import type { PlaneFrame } from '../model/frames';
@@ -37,6 +44,12 @@ export interface SketchUi {
   draw: DrawState | null;
   /** Dimension tool picks so far (entity ids) and the cursor in sketch space. */
   dimPicks: Id[];
+  /** The dimension the next click leads to, drawn at the pointer. */
+  dimPreview: DimensionConstraint | null;
+  /** A constraint chosen before its picks: the next clicks make them (`selected`). */
+  constraining: SketchRelation | null;
+  /** The piece the trim tool would take at the pointer, as a polyline (sketch mm). */
+  cut: readonly Vec2[] | null;
   cursor: [number, number] | null;
   selected: Id[];
   selectedConstraint: Id | null;
@@ -60,6 +73,8 @@ export interface SketchUi {
   carrying?: readonly Id[];
   announced?: readonly Id[];
   conflictsDismissed: boolean;
+  /** The list of redundant constraints is open (from the status chip). */
+  showRedundant: boolean;
   /** Whether the sketch existed before this edit session (Finish removes new empty sketches). */
   isNew: boolean;
   /** A Pencil stroke in progress: its samples (sketch mm) and what it is recognised as so far. */
@@ -240,6 +255,8 @@ export interface UiState {
   hover: PickHit | null;
   /** Feature shown in the inspector (tree selection / edit). */
   featureId: Id | null;
+  /** The feature being made: new since its tool was chosen, until Done or Cancel (making.ts). */
+  making: Id | null;
   /** Inspector pick field being filled from the viewport. */
   picking: { featureId: Id; path: string } | null;
   /** Act-first tool waiting for a selection. */
@@ -299,6 +316,7 @@ export const initialUi: UiState = {
   selection: [],
   hover: null,
   featureId: null,
+  making: null,
   picking: null,
   prompt: null,
   chooser: null,

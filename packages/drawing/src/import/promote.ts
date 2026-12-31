@@ -144,6 +144,12 @@ function promoteSketch(
       };
     }
     case 'distance': {
+      if (c.across)
+        return {
+          featureId: f.id,
+          path: `/constraints/${c.id}`,
+          message: 'A diameter across a centre line is dimensioned on the drawing itself',
+        };
       const points = kindOf(c.a) === 'point' && kindOf(c.b) === 'point';
       return {
         key,

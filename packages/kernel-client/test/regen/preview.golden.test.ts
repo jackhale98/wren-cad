@@ -586,8 +586,14 @@ describe.skipIf(!built)(`regen golden: change preview${skipNote}`, () => {
       (suppressed.parts[0]?.features[3] as Feature).suppressed = true;
       expect((await run(suppressed, TE)).preview).toBeUndefined();
       const rolled = doc('4 mm');
-      (rolled.parts[0] as { rollbackIndex: number }).rollbackIndex = 3;
+      (rolled.parts[0] as { rollbackIndex: number }).rollbackIndex = 2;
       expect((await run(rolled, TE)).preview).toBeUndefined();
+      // Right after the bar it is a feature being picked: tried, not made (ADR-121).
+      (rolled.parts[0] as { rollbackIndex: number }).rollbackIndex = 3;
+      const tried = await run(rolled, TE);
+      expect(tried.features[3]?.state).toBe('rolledBack');
+      expect(tried.trial?.state).toBe('ok');
+      expect(tried.preview?.volume).toBeCloseTo(DISC * 4, 6);
       expect((await run(doc('4 mm'), fid('NOSUCH'))).preview).toBeUndefined();
       // A sketch and the block's own sketch-less kinds have none either.
       expect((await run(doc('4 mm'), TS)).preview).toBeUndefined();

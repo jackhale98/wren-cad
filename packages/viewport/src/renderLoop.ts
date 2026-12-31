@@ -196,6 +196,8 @@ export function scheduleRestWork(vp: ViewportImpl): void {
 export function renderOnce(vp: ViewportImpl): void {
   syncProjection(vp);
   applyProjectionUniforms(vp);
+  const eye = vp.camera.matrixWorld.elements;
+  vp.grid.face([eye[8] as number, eye[9] as number, eye[10] as number]);
   const p11 = pixelScaleP11(vp);
   const heightCss = vp.canvas.clientHeight;
   sizeDots(

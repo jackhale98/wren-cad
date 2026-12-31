@@ -28,29 +28,38 @@ import { evaluateFeatureValues, sketchSolveValues } from '@wren-cad/document';
 import {
   createSketchSolverClient,
   dragDimensionLabel,
+  entityPoints,
   newId,
   type SketchSolverClient,
 } from '@wren-cad/sketch';
 import { recognizeStroke, strokeFragment } from '@wren-cad/sketch/recognize';
-import type { GeometricConstraintKind, SketchToolId } from '@wren-cad/ui';
+import {
+  constraintLabels,
+  relationNeeds,
+  type SketchRelation,
+  type SketchToolId,
+} from '@wren-cad/ui';
 import { toWorld } from '../model/frames';
 import { partWithFeature } from '../model/parts';
 import { toleranceFor } from '../selection/pick';
 import { ToggleGuard } from '../selection/toggle-guard';
+import { fitRelation, readyRelations } from '../sketch/constrain';
 import {
   carryLabels,
-  convertRadiusDiameter,
   dimensionAt,
+  dimensionFor,
   drivingFromMeasured,
   exactExpr,
   initialExpr,
   makeDimension,
   measure,
   needsPositive,
+  otherWay,
   removeEntities,
 } from '../sketch/dimension';
 import {
   cancel as cancelDraw,
+  type DrawState,
   type DrawToolId,
   click as drawClick,
   finishShape as drawFinish,
@@ -65,13 +74,14 @@ import {
   withPending,
 } from '../sketch/draw';
 import { glyphNear } from '../sketch/glyph-hit';
+import { adoptModelEdges, freeModelEdges, isModelEdge, withAdopted } from '../sketch/model-edges';
 import { sketchCurves } from '../sketch/overlay';
 import {
   axisSpan,
   type Box2,
   boxOf,
-  entitiesWithReferences,
   isSketchReference,
+  pickedEntity,
   rankSketchHits,
   referenceOverlay,
   SKETCH_ORIGIN,
@@ -79,11 +89,13 @@ import {
 } from '../sketch/references';
 import { additiveSelect, nextSelection } from '../sketch/select';
 import { displayFeature, type ShownSketch } from '../sketch/shown';
+import { drawStep, type SizeKey, type TypedSizes } from '../sketch/sizes';
 import { MIN_CONFIDENCE, strokeEdit } from '../sketch/stroke';
 import { DragSteps } from './drag-steps';
 import { observable } from './observable';
 import { replayedPointerDowns } from './pointers';
 import { isEditTool, SketchEditTools, startEdit } from './sketch-edit';
+import { FaceEdges } from './sketch-face-edges';
 import { announceLinks, DragCarriers } from './sketch-links';
 import type { SketchUi } from './state';
 import type { Workbench } from './workbench';
@@ -142,99 +154,6 @@ interface DragState {
   carriers: DragCarriers;
 }
 
-/**
- * Which constraints the current entity selection can take. The selection may include the origin
- * and axes (ADR-017): they take relations to the user's geometry, but are never fixed, made
- * horizontal/vertical, equal, or used as a line with a midpoint, and two references alone take
- * nothing.
- */
-export function applicableConstraints(
-  entities: readonly SketchEntity[],
-  selected: readonly Id[],
-): GeometricConstraintKind[] {
-  const refs = selected.filter(isSketchReference);
-  if (refs.length === 0) return applicableTo(entities, selected);
-  if (refs.length === selected.length) return [];
-  const all = entitiesWithReferences(entities);
-  const userLines = selected.filter(
-    (id) => !isSketchReference(id) && entities.find((e) => e.id === id)?.kind === 'line',
-  ).length;
-  const refLine = refs.some((id) => id !== SKETCH_ORIGIN);
-  return applicableTo(all, selected).filter((k) => {
-    if (k === 'fix' || k === 'equal') return false;
-    if ((k === 'horizontal' || k === 'vertical') && userLines === 0) return false;
-    // Midpoint of an axis: no such thing (the origin at a line's midpoint is fine). Concentric
-    // needs centres.
-    if ((k === 'midpoint' || k === 'concentric') && refLine) return false;
-    return true;
-  });
-}
-
-function applicableTo(
-  entities: readonly SketchEntity[],
-  selected: readonly Id[],
-): GeometricConstraintKind[] {
-  const kinds = selected.map((id) => entities.find((e) => e.id === id)?.kind);
-  const n = (k: string) => kinds.filter((x) => x === k).length;
-  const curves = n('line') + n('circle') + n('arc');
-  const out: GeometricConstraintKind[] = [];
-  if (selected.length === 1) {
-    out.push('fix');
-    if (n('line') === 1) out.push('horizontal', 'vertical');
-  }
-  if (selected.length === 2) {
-    if (n('point') === 2) out.push('coincident', 'horizontalPoints', 'verticalPoints');
-    if (n('line') === 2) out.push('parallel', 'perpendicular', 'equal');
-    if (n('point') === 1 && n('line') === 1) out.push('midpoint', 'pointOn');
-    if (n('point') === 1 && (n('circle') === 1 || n('arc') === 1)) out.push('pointOn');
-    if (curves === 2 && (n('circle') > 0 || n('arc') > 0))
-      out.push('tangent', 'equal', 'concentric');
-  }
-  if (selected.length === 3 && n('point') === 2 && n('line') === 1) out.push('symmetric');
-  return out;
-}
-
-/** Builds a geometric constraint of `kind` from the selected entities (ordered by kind). */
-export function constraintFrom(
-  kind: GeometricConstraintKind,
-  entities: readonly SketchEntity[],
-  selected: readonly Id[],
-): GeometricConstraint | null {
-  const all = selected.some(isSketchReference) ? entitiesWithReferences(entities) : entities;
-  const sel = selected.map((id) => all.find((e) => e.id === id)).filter((e) => !!e);
-  const pts = sel.filter((e) => e.kind === 'point').map((e) => e.id);
-  const lines = sel.filter((e) => e.kind === 'line').map((e) => e.id);
-  const curves = sel.filter((e) => e.kind !== 'point').map((e) => e.id);
-  const [a, b] = sel.map((e) => e.id);
-  let c: GeometricConstraintDraft | null = null;
-  switch (kind) {
-    case 'horizontal':
-    case 'vertical':
-      if (lines[0]) c = { kind, line: lines[0] };
-      break;
-    case 'fix':
-      if (a) c = { kind, entity: a };
-      break;
-    case 'coincident':
-    case 'horizontalPoints':
-    case 'verticalPoints':
-      if (pts[0] && pts[1]) c = { kind, a: pts[0], b: pts[1] };
-      break;
-    case 'midpoint':
-      if (pts[0] && lines[0]) c = { kind, point: pts[0], line: lines[0] };
-      break;
-    case 'pointOn':
-      if (pts[0] && curves[0]) c = { kind, point: pts[0], on: curves[0] };
-      break;
-    case 'symmetric':
-      if (pts[0] && pts[1] && lines[0]) c = { kind, a: pts[0], b: pts[1], about: lines[0] };
-      break;
-    default:
-      if (a && b) c = { kind, a, b } as GeometricConstraintDraft;
-  }
-  return c ? ({ ...c, id: newId() } as GeometricConstraint) : null;
-}
-
 export class SketchSession {
   /** Bumped when the camera moves, so HTML overlays (glyphs, labels) re-project. */
   readonly camera = observable(0);
@@ -257,6 +176,9 @@ export class SketchSession {
     readonly featureId: Id,
     private readonly isNew: boolean,
   ) {
+    this.face = new FaceEdges(wb, () => {
+      if (!this.disposed) this.scheduleOverlay();
+    });
     this.edits = new SketchEditTools({
       wb,
       feature: () => this.feature(),
@@ -280,6 +202,19 @@ export class SketchSession {
   feature(): SketchFeature | null {
     const f = this.part()?.features.find((x) => x.id === this.featureId);
     return f?.type === 'sketch' ? f : null;
+  }
+
+  /** The outline of the face the sketch lies on. */
+  private readonly face: FaceEdges;
+
+  /**
+   * The sketch and what it can reach: the edges of its face that are not in it yet. For picking,
+   * measuring and fitting constraints; what is stored is `feature()`.
+   */
+  reach(): SketchFeature | null {
+    const f = this.feature();
+    const model = f ? freeModelEdges(this.face.entities, f.entities) : [];
+    return f && model.length ? { ...f, entities: [...f.entities, ...model] } : f;
   }
 
   private ui(): SketchUi | null {
@@ -307,6 +242,9 @@ export class SketchSession {
       construction: false,
       draw: startTool ? startDraw(startTool) : null,
       dimPicks: [],
+      dimPreview: null,
+      constraining: null,
+      cut: null,
       cursor: null,
       selected: [],
       selectedConstraint: null,
@@ -318,6 +256,7 @@ export class SketchSession {
       highlightEntities: null,
       dimDrag: null,
       conflictsDismissed: false,
+      showRedundant: false,
       isNew: this.isNew,
       stroke: null,
       lastStroke: null,
@@ -326,6 +265,7 @@ export class SketchSession {
     this.wb.patchUi({ sketch });
     this.tickCamera();
     if (frame) this.wb.viewport?.lookAtPlane(frame, true);
+    if (frame) void this.face.sync(f, frame);
     this.wb.refreshSketchVisibility();
     this.scheduleOverlay();
     // Solve for the values in force; a configuration that moves the geometry is drawn, not stored.
@@ -511,6 +451,8 @@ export class SketchSession {
       this.wb.viewport?.lookAtPlane(s.frame, true);
       this.wakeCamera();
     }
+    const f = this.feature();
+    if (s && f) void this.face.sync(f, s.frame);
     this.scheduleOverlay();
   }
 
@@ -529,7 +471,10 @@ export class SketchSession {
     const stored = this.feature();
     const f = stored ? displayFeature(stored, this.ui()?.shown) : stored;
     return f
-      ? { entities: f.entities, constraints: f.constraints }
+      ? {
+          entities: [...f.entities, ...freeModelEdges(this.face.entities, f.entities)],
+          constraints: f.constraints,
+        }
       : { entities: [], constraints: [] };
   }
 
@@ -689,9 +634,17 @@ export class SketchSession {
       const f = this.feature();
       const part = this.part();
       if (!f || !part) return;
-      const next = edit(f);
+      const edited = edit(f);
       // An edit that changed nothing (a refused operation) is not an undo step.
-      if (next.entities === f.entities && next.constraints === f.constraints) return;
+      if (edited.entities === f.entities && edited.constraints === f.constraints) return;
+      const { ids } = this.face;
+      const next = await adoptModelEdges(edited, this.face.entities, ids, newId, (r) =>
+        this.face.refOf(r),
+      );
+      if (!next) {
+        this.wb.toast('That edge can’t be followed, so nothing was linked to it.', 'info');
+        return;
+      }
       // A solver that failed or never answered (it is restarted) still lands the edit, unsolved:
       // the click is not lost and the queue moves on.
       const res = await this.solveData(next).catch(() => null);
@@ -699,6 +652,9 @@ export class SketchSession {
       // Placed labels follow the geometry the solve moved.
       const constraints = carryLabels(next, { entities, constraints: next.constraints });
       const feature: SketchFeature = { ...f, entities, constraints: [...constraints] };
+      const u = next === edited ? null : this.ui();
+      // A line chain that ends on a corner of the model goes on from the point it became.
+      if (u) this.patch({ draw: withAdopted(u.draw, ids), selected: withAdopted(u.selected, ids) });
       this.wb.apply(
         { kind: 'updateFeature', partId: part.id, featureId: f.id, feature },
         typeof label === 'function' ? label() : label,
@@ -745,6 +701,9 @@ export class SketchSession {
       draw,
       edit,
       dimPicks: [],
+      dimPreview: null,
+      constraining: null,
+      cut: null,
       selected: [],
       selectedConstraint: null,
     });
@@ -756,8 +715,9 @@ export class SketchSession {
     const u = this.ui();
     const f = this.feature();
     if (!u || !f) return;
-    if (u.selected.length > 0 && !u.draw) {
-      const set = new Set(u.selected);
+    const picked = u.selected.filter((id) => f.entities.some((e) => e.id === id));
+    if (picked.length > 0 && !u.draw) {
+      const set = new Set(picked);
       const on = !f.entities.some((e) => set.has(e.id) && e.construction);
       void this.commitEdit(
         (cur) => ({
@@ -774,25 +734,95 @@ export class SketchSession {
     this.patch({ construction, draw: u.draw ? { ...u.draw, construction } : null });
   }
 
-  constrain(kind: GeometricConstraintKind): void {
+  /**
+   * A constraint from the menu: put on the selection when that is what it takes; otherwise its
+   * picks are made next, starting from what is selected when that is part of it.
+   */
+  constrain(kind: SketchRelation): void {
     const u = this.ui();
-    const f = this.feature();
+    const f = this.reach();
     if (!u || !f) return;
-    const c = constraintFrom(kind, f.entities, u.selected);
-    if (!c) return;
+    const fit = fitRelation(kind, f, u.selected);
+    if (fit.state === 'ready') {
+      this.addConstraints(kind, fit.constraints);
+      return;
+    }
+    const start = fit.state === 'partial' ? u.selected : [];
+    this.setTool(null);
+    this.patch({ constraining: kind, selected: start });
+    this.pushHighlights();
+  }
+
+  private addConstraints(kind: SketchRelation, drafts: readonly GeometricConstraintDraft[]): void {
+    const same = (a: object, b: object) => {
+      const keys = (o: object) => Object.entries(o).filter(([k]) => k !== 'id');
+      return JSON.stringify(keys(a).sort()) === JSON.stringify(keys(b).sort());
+    };
+    const has = this.feature()?.constraints ?? [];
+    const added = drafts
+      .filter((d) => !has.some((c) => same(c, d)))
+      .map((d) => ({ ...d, id: newId() }) as GeometricConstraint);
+    if (added.length === 0) {
+      this.wb.toast(`Already there: ${constraintLabels[kind].toLowerCase()}.`, 'info');
+      return;
+    }
     void this.commitEdit(
-      (cur) => ({ entities: cur.entities, constraints: [...cur.constraints, c] }),
-      `Add ${kind}`,
+      (cur) => ({ entities: cur.entities, constraints: [...cur.constraints, ...added] }),
+      `Add ${constraintLabels[kind].toLowerCase()}`,
     );
   }
 
-  enabledConstraints(): GeometricConstraintKind[] {
+  /** A click while a constraint's picks are made; the constraint stays in hand for the next. */
+  private pickForConstraint(kind: SketchRelation, e: PointerEvent): void {
     const u = this.ui();
-    const f = this.feature();
-    return u && f ? applicableConstraints(f.entities, u.selected) : [];
+    const f = this.reach();
+    if (!u || !f) return;
+    const id = this.pickSketch(e, this.fitsConstraint(kind))?.entity;
+    if (!id) {
+      if (this.pickSketch(e))
+        this.wb.toast(`${constraintLabels[kind]} takes ${relationNeeds(kind)}.`, 'info');
+      return;
+    }
+    const picks = u.selected.includes(id)
+      ? u.selected.filter((x) => x !== id)
+      : [...u.selected, id];
+    const fit = fitRelation(kind, f, picks);
+    if (fit.state === 'ready') this.addConstraints(kind, fit.constraints);
+    this.patch({ selected: fit.state === 'ready' ? [] : picks });
+    this.pushHighlights();
   }
 
-  /** Esc with no tool: leave the sketch. */
+  /** What the constraint in hand can take next (or give back). */
+  private fitsConstraint(kind: SketchRelation): (id: Id) => boolean {
+    const picks = this.ui()?.selected ?? [];
+    const f = this.reach();
+    return (id) =>
+      picks.includes(id) || (!!f && fitRelation(kind, f, [...picks, id]).state !== 'none');
+  }
+
+  /** The constraints the selection makes as it is. */
+  readyConstraints(): SketchRelation[] {
+    const u = this.ui();
+    const f = this.reach();
+    return u && f ? readyRelations(f, u.selected) : [];
+  }
+
+  /**
+   * Esc with no tool: drops the constraint in hand, then the selection. It never leaves the sketch:
+   * Esc-Esc is how a tool is put down everywhere, and the sketch would be gone with it.
+   */
+  escape(): void {
+    const u = this.ui();
+    if (!u) return;
+    if (u.constraining) {
+      this.patch(u.selected.length ? { selected: [] } : { constraining: null });
+    } else if (u.selected.length || u.selectedConstraint) {
+      this.patch({ selected: [], selectedConstraint: null });
+    } else this.wb.toast('Still in the sketch. Finish leaves it.', 'info');
+    this.pushHighlights();
+  }
+
+  /** Finish: leave the sketch. */
   finish(): void {
     this.exit(true);
   }
@@ -806,7 +836,7 @@ export class SketchSession {
       return;
     }
     // The origin and axes can be selected but never deleted.
-    const ids = u.selected.filter((id) => !isSketchReference(id));
+    const ids = u.selected.filter((id) => !isSketchReference(id) && !isModelEdge(id));
     if (ids.length === 0) return;
     this.patch({ selected: [] });
     void this.commitEdit((cur) => removeEntities(cur, ids), 'Delete sketch geometry');
@@ -897,6 +927,18 @@ export class SketchSession {
     this.wb.commit();
   }
 
+  /** Shows or hides which constraints "2 redundant" means. */
+  showRedundant(open: boolean): void {
+    this.patch({ showRedundant: open });
+    if (!open) this.highlight(null);
+  }
+
+  /** Lights these constraints up in the sketch (a list row under the pointer); null clears. */
+  highlight(constraints: readonly Id[] | null): void {
+    this.patch({ highlightConstraints: constraints });
+    this.pushHighlights();
+  }
+
   applyFix(fix: SuggestedFix): void {
     const a = fix.action;
     const fixConstraints = (cs: readonly SketchConstraint[]): SketchConstraint[] => {
@@ -942,15 +984,7 @@ export class SketchSession {
     void this.commitEdit(
       (cur) => ({
         entities: cur.entities,
-        constraints: cur.constraints.map((c) =>
-          c.id === id && (c.kind === 'radius' || c.kind === 'diameter')
-            ? {
-                ...c,
-                kind: c.kind === 'radius' ? 'diameter' : 'radius',
-                value: convertRadiusDiameter(c.value, c.kind === 'radius'),
-              }
-            : c,
-        ),
+        constraints: cur.constraints.map((c) => (c.id === id ? otherWay(c) : c)),
       }),
       'Toggle radius / diameter',
     );
@@ -958,23 +992,100 @@ export class SketchSession {
 
   /** `aligned`: Shift held — no automatic horizontal/vertical distance. */
   private placeDimension(picks: Id[], at: Vec2, aligned = false): void {
-    const f = this.feature();
+    const f = this.reach();
     if (!f) return;
     const draft = dimensionAt(f, picks, at, { aligned });
     if (!draft) {
       this.wb.toast('Those can’t be dimensioned together.', 'info');
-      this.patch({ dimPicks: [] });
       return;
     }
     const value = measure(f, draft);
     if (value === null) return;
     const c = makeDimension(draft, initialExpr(draft.kind, value), at);
-    this.patch({ dimPicks: [], editDimension: c.id });
+    this.patch({ dimPicks: [], dimPreview: null, editDimension: c.id });
     void this.commitEdit(
       (cur) => ({ entities: cur.entities, constraints: [...cur.constraints, c] }),
       'Add dimension',
       `dim:${c.id}`,
     );
+  }
+
+  /**
+   * What a click with the dimension tool does here: takes a second thing to measure to, or puts the
+   * label down. With two picks it is always the label, whatever is under it; with one, a second
+   * pick has to make a dimension with the first. Null: nothing yet to measure.
+   */
+  private dimensionStep(e: PointerEvent): { picks: Id[]; place: boolean } | null {
+    const f = this.reach();
+    const picks = this.ui()?.dimPicks ?? [];
+    const first = picks[0];
+    if (!f) return null;
+    if (picks.length > 1) return { picks, place: true };
+    const hit = this.pickSketch(e)?.entity;
+    if (!first) return hit ? { picks: [hit], place: false } : null;
+    if (hit && hit !== first) {
+      const own = f.entities.find((x) => x.id === first);
+      const draft = own && entityPoints(own).includes(hit) ? null : dimensionFor(f, [first, hit]);
+      if (draft && (measure(f, draft) ?? 0) > 1e-9) return { picks: [first, hit], place: false };
+    }
+    return dimensionFor(f, [first]) ? { picks, place: true } : null;
+  }
+
+  private dimensionClick(e: PointerEvent): void {
+    const step = this.dimensionStep(e);
+    if (!step) {
+      const { x, y } = this.wb.local(e);
+      if (this.wb.pickAt(x, y, e.pointerType, ['edge']).length)
+        this.wb.toast('That edge belongs to the model. Convert brings it into the sketch.', 'info');
+      else if (this.ui()?.dimPicks.length) this.wb.toast('Pick what to measure to.', 'info');
+      return;
+    }
+    if (step.place) this.placeDimension(step.picks, this.toSketch(e) ?? [0, 0], e.shiftKey);
+    else this.patch({ dimPicks: step.picks });
+    this.pushHighlights();
+  }
+
+  /** The dimension that a click here would lead to, drawn at the pointer. */
+  private previewDimension(e: PointerEvent, at: Vec2 | null): void {
+    const f = this.reach();
+    const step = this.dimensionStep(e);
+    const draft = f && at && step ? dimensionAt(f, step.picks, at, { aligned: e.shiftKey }) : null;
+    const value = f && draft ? measure(f, draft) : null;
+    const next =
+      draft && at && value !== null
+        ? { ...makeDimension(draft, initialExpr(draft.kind, value), at), id: 'preview:dimension' }
+        : null;
+    if (next || this.ui()?.dimPreview) this.patch({ dimPreview: next });
+    this.setHover(step && !step.place ? (step.picks.at(-1) ?? null) : null);
+  }
+
+  // ------------------------------------------------------------------ typed sizes
+
+  /** A size of the shape in progress was typed (null: given back to the pointer). */
+  typeSize(step: string, key: SizeKey, size: TypedSizes[SizeKey] | null): void {
+    const draw = this.ui()?.draw;
+    // A field that goes with the shape before still reports its text: not the next shape's.
+    if (!draw || drawStep(draw) !== step) return;
+    const { [key]: _, ...rest } = draw.typed ?? {};
+    const typed: TypedSizes = size ? { ...rest, [key]: size } : rest;
+    this.redrawShape({ ...draw, typed });
+  }
+
+  /** Puts the next point of the shape where the typed sizes and the pointer say (Enter). */
+  placeSized(): void {
+    const u = this.ui();
+    if (!u?.draw?.cursor) return;
+    this.applyClick(u.draw, u.tool);
+    const next = this.ui()?.draw;
+    if (next) this.redrawShape(next);
+  }
+
+  /** The shape in progress as it is with the pointer where it was. */
+  private redrawShape(draw: DrawState): void {
+    const at = draw.raw ?? draw.cursor;
+    const next = at ? drawMove(draw, this.drawData(), at, draw.tolerance ?? 1) : draw;
+    this.patch({ draw: next, cursor: next.cursor });
+    this.scheduleOverlay();
   }
 
   // ------------------------------------------------------------------ pointer
@@ -1002,7 +1113,11 @@ export class SketchSession {
     return q ? Math.max(Math.hypot(q[0] - at[0], q[1] - at[1]), 1e-6) : 1;
   }
 
-  private pickSketch(e: PointerEvent | MouseEvent): PickHit | null {
+  /** The sketch geometry under the pointer; `want` leaves out what the tool has no use for. */
+  private pickSketch(
+    e: PointerEvent | MouseEvent,
+    want: (id: Id) => boolean = () => true,
+  ): PickHit | null {
     const v = this.wb.viewport;
     if (!v) return null;
     // Sketch picks are answered from the overlay's polylines. After a solve moved the geometry the
@@ -1013,9 +1128,20 @@ export class SketchSession {
     const tol = toleranceFor('pointerType' in e ? e.pointerType : 'mouse') + 2;
     const hits = v
       .pick(x, y, { kinds: ['sketchPoint', 'sketchCurve'], tolerancePx: tol, all: true })
-      .filter((h) => h.bodyId === this.featureId && h.entity && !h.entity.startsWith('preview:'));
-    // The user's geometry always wins over the origin and axes at the same spot.
+      .filter(
+        (h) =>
+          h.bodyId === this.featureId &&
+          h.entity &&
+          !h.entity.startsWith('preview:') &&
+          want(pickedEntity(h.entity)),
+      );
     return rankSketchHits(hits);
+  }
+
+  /** The same for the edit tool in hand: it works on the sketch, not on the model under it. */
+  private pickToEdit(e: PointerEvent): PickHit | null {
+    const takes = this.edits.takes();
+    return this.pickSketch(e, (id) => !isModelEdge(id) && takes(id));
   }
 
   setHover(entity: Id | null): void {
@@ -1299,8 +1425,22 @@ export class SketchSession {
       return;
     }
     if (at) this.patch({ cursor: at });
-    const hit = this.pickSketch(e);
-    this.setHover(hit?.entity ?? null);
+    if (u.tool === 'dimension') {
+      this.previewDimension(e, at);
+      return;
+    }
+    if (u.edit) {
+      const id = this.pickToEdit(e)?.entity ?? null;
+      const cut = id && at ? this.edits.cutAt(id, at) : null;
+      if (cut !== u.cut) {
+        this.patch({ cut });
+        this.scheduleOverlay();
+      }
+      this.setHover(cut ? null : id);
+      return;
+    }
+    const want = u.constraining ? this.fitsConstraint(u.constraining) : undefined;
+    this.setHover(this.pickSketch(e, want)?.entity ?? null);
   }
 
   onPointerDown(e: PointerEvent): void {
@@ -1312,9 +1452,10 @@ export class SketchSession {
       // dimension picks). With no tool it draws freehand strokes that are recognised (a stroke
       // may start on a corner and snap to it); a tap selects, and a press on *selected* geometry
       // drags it.
-      if (!u.draw && u.tool !== 'dimension') {
+      if (!u.draw && u.tool !== 'dimension' && !u.constraining) {
         const picked = this.pickSketch(e)?.entity;
-        const grabbable = picked && !isSketchReference(picked) ? picked : null;
+        const grabbable =
+          picked && !isSketchReference(picked) && !isModelEdge(picked) ? picked : null;
         const onSelected = grabbable !== null && u.selected.includes(grabbable);
         if (!onSelected) {
           e.stopPropagation();
@@ -1346,6 +1487,10 @@ export class SketchSession {
       if (u.edit.tool !== 'convert') withhold();
       return;
     }
+    if (u.constraining) {
+      if (this.pickSketch(e)) withhold();
+      return;
+    }
     if (u.draw || u.tool === 'dimension') {
       // Drawing owns the left button: no orbit.
       withhold();
@@ -1361,8 +1506,8 @@ export class SketchSession {
     const hit = this.pickSketch(e);
     const at = this.toSketch(e);
     if (!hit?.entity || !at) return; // empty space: the viewport navigates (touch) or nothing (left mouse)
-    // The origin and axes are selectable (on release) but never dragged.
-    if (isSketchReference(hit.entity)) return;
+    // The origin, the axes and the model are selectable (on release) but never dragged.
+    if (isSketchReference(hit.entity) || isModelEdge(hit.entity)) return;
     withhold();
     if (!this.feature()) return;
     (e.target as Element | null)?.setPointerCapture?.(e.pointerId);
@@ -1458,7 +1603,7 @@ export class SketchSession {
       e.stopPropagation();
       if (moved) return;
       const { x, y } = this.wb.local(e);
-      const hit = u.edit.tool === 'convert' ? null : this.pickSketch(e);
+      const hit = u.edit.tool === 'convert' ? null : this.pickToEdit(e);
       void this.wb.track(
         this.edits.click(hit, this.toSketch(e), { x, y, pointerType: e.pointerType }),
       );
@@ -1472,22 +1617,15 @@ export class SketchSession {
     }
     if (u.tool === 'dimension') {
       e.stopPropagation();
-      const hit = this.pickSketch(e);
-      const at = this.toSketch(e) ?? [0, 0];
-      if (hit?.entity) {
-        // Up to two entities; a click in empty space then places the label (and, for two points
-        // or an oblique line, its position picks horizontal / vertical / aligned).
-        const picks = [...u.dimPicks.filter((p) => p !== hit.entity), hit.entity].slice(-2);
-        this.patch({ dimPicks: picks });
-        this.pushHighlights();
-        return;
-      }
-      if (u.dimPicks.length === 0) return;
-      this.placeDimension(u.dimPicks, at, e.shiftKey);
-      this.pushHighlights();
+      this.dimensionClick(e);
       return;
     }
     if (moved) return;
+    if (u.constraining) {
+      e.stopPropagation();
+      this.pickForConstraint(u.constraining, e);
+      return;
+    }
     const hit = this.pickSketch(e);
     // A touch near a constraint glyph picks it, but never at the cost of a selection: with
     // entities selected, a tap that misses geometry clears them, as a tap on empty space does.
@@ -1522,9 +1660,14 @@ export class SketchSession {
       this.finishShape();
       return;
     }
-    const r = drawClick(state, base);
+    this.applyClick(state, u.tool);
+  }
+
+  /** A click of the drawing tool where its (snapped, sized) cursor is. */
+  private applyClick(state: DrawState, tool: SketchToolId | null): void {
+    const r = drawClick(state, this.drawData());
     this.patch({ draw: r.state, cursor: r.state.cursor });
-    this.commitDrawEdit(r.edit, u.tool);
+    this.commitDrawEdit(r.edit, tool);
     if (r.select) this.selectEntity(r.select, false, false); // the Point tool on an existing point
     this.scheduleOverlay();
   }
@@ -1623,7 +1766,7 @@ export class SketchSession {
       }
     }
     if (u.dimPicks.length) {
-      this.patch({ dimPicks: [] });
+      this.patch({ dimPicks: [], dimPreview: null });
       this.pushHighlights();
       return true;
     }
@@ -1648,14 +1791,19 @@ export class SketchSession {
     if (!v || !u || !stored || !u.frame) return;
     // What is drawn is the solve for the values in force (display only), else the stored sketch.
     const f = displayFeature(stored, u.shown);
-    const prev = u.draw ? preview(u.draw, f) : null;
+    const model = freeModelEdges(this.face.entities, stored.entities);
+    const reach = model.length ? { ...f, entities: [...f.entities, ...model] } : f;
+    const prev = u.draw ? preview(u.draw, reach) : null;
     const ink = u.stroke ? this.strokePreview(u.stroke) : [];
-    const entities = [...f.entities, ...(prev?.entities ?? []), ...ink];
+    const cut = u.cut ? this.polyline(u.cut, 'preview:cut') : [];
+    // The model first: everything else draws over it.
+    const entities = [...model, ...f.entities, ...(prev?.entities ?? []), ...ink, ...cut];
     const regen = this.wb.regen.get()?.result.sketches.find((s) => s.featureId === f.id);
     const dof: Record<string, 'free' | 'partial' | 'fixed'> = { ...(u.solve?.entityDof ?? {}) };
     for (const e of prev?.entities ?? []) dof[e.id] = 'free';
     for (const e of ink) dof[e.id] = 'free';
-    const conflicting = new Set<string>();
+    // What a trim takes away shows in the colour of what goes.
+    const conflicting = new Set<string>(cut.map((e) => e.id));
     for (const c of u.solve?.conflicts ?? [])
       for (const id of c.constraints) {
         const k = f.constraints.find((x) => x.id === id);
@@ -1685,6 +1833,7 @@ export class SketchSession {
       },
       dof,
       conflicting: [...conflicting],
+      ...(model.length ? { faint: model.map((e) => e.id) } : {}),
       active: true,
     });
     this.pushHighlights();
@@ -1696,17 +1845,12 @@ export class SketchSession {
    */
   private strokePreview(stroke: NonNullable<SketchUi['stroke']>): SketchEntity[] {
     const pts = stroke.points;
-    const out: SketchEntity[] = [];
     const step = Math.max(1, Math.ceil(pts.length / 200));
-    let prevId: Id | null = null;
-    for (let i = 0; i < pts.length; i += step) {
-      const p = pts[i] as Vec2;
-      const id = `preview:ink:${i}`;
-      out.push({ id, kind: 'point', construction: true, x: p[0], y: p[1] });
-      if (prevId)
-        out.push({ id: `${id}:l`, kind: 'line', construction: true, start: prevId, end: id });
-      prevId = id;
-    }
+    const out = this.polyline(
+      pts.filter((_, i) => i % step === 0),
+      'preview:ink',
+      true,
+    );
     if (stroke.shape && this.stroke) {
       const rec = recognizeStroke(this.stroke.samples, { tolerance: this.stroke.tolerance });
       let n = 0;
@@ -1716,10 +1860,23 @@ export class SketchSession {
     return out;
   }
 
+  /** A polyline as preview lines (never picked or saved); its points are not drawn as dots. */
+  private polyline(pts: readonly Vec2[], name: string, construction = false): SketchEntity[] {
+    return pts.flatMap((p, i): SketchEntity[] => {
+      const id = `${name}:${i}`;
+      const point: SketchEntity = { id, kind: 'point', construction: true, x: p[0], y: p[1] };
+      if (i === 0) return [point];
+      return [
+        point,
+        { id: `${id}:l`, kind: 'line', construction, start: `${name}:${i - 1}`, end: id },
+      ];
+    });
+  }
+
   pushHighlights(): void {
     const v = this.wb.viewport;
     const u = this.ui();
-    const f = this.feature();
+    const f = this.reach();
     if (!v || !u || !f) return;
     const item = (id: Id): HighlightItem | null => {
       if (isSketchReference(id))

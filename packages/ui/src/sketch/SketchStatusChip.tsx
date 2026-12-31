@@ -9,6 +9,8 @@ export interface SketchStatusChipProps {
   empty?: boolean;
   /** Count of redundant (consistent, unnecessary) constraints. */
   redundant?: number;
+  /** Opens the list of redundant constraints; the count is a button then. */
+  onRedundant?(): void;
   /** When provided and the sketch is conflicting, the chip is a button that opens the conflict list. */
   onClick?(): void;
   className?: string;
@@ -39,6 +41,7 @@ export function SketchStatusChip({
   dof,
   empty = false,
   redundant = 0,
+  onRedundant,
   onClick,
   className,
 }: SketchStatusChipProps) {
@@ -51,7 +54,18 @@ export function SketchStatusChip({
       {redundant > 0 ? (
         <>
           {' '}
-          <span className="tnum text-fg-muted">· {redundant} redundant</span>
+          {onRedundant && !(onClick && tone === 'over') ? (
+            <button
+              type="button"
+              onClick={onRedundant}
+              title="Show which constraints"
+              className="tnum -mr-1.5 rounded-full px-1.5 py-1 text-fg-muted underline decoration-dotted underline-offset-2 hover:bg-surface-2 hover:text-fg"
+            >
+              {redundant} redundant
+            </button>
+          ) : (
+            <span className="tnum text-fg-muted">· {redundant} redundant</span>
+          )}
         </>
       ) : null}
     </>

@@ -5,13 +5,16 @@
  */
 
 import type { Id, SketchFeature, WrenDoc } from '@wren-cad/contracts';
-import { Namer, SKETCH_X_AXIS, SKETCH_Y_AXIS } from '@wren-cad/sketch';
+import { constraintLabel, Namer, SKETCH_X_AXIS, SKETCH_Y_AXIS } from '@wren-cad/sketch';
 import {
   ConvertPanel,
+  constraintLabels,
   LinkedEntityPanel,
   type LinkedState,
   OffsetPanel,
   PromptChip,
+  RedundantPanel,
+  relationNeeds,
   SketchCornerPanel,
   SketchMirrorPanel,
   TrimExtendPanel,
@@ -44,19 +47,39 @@ function axisLabel(f: SketchFeature, id: Id | null): string | null {
   return new Namer(f.entities).entity(id);
 }
 
-export function SketchEditPanels({
-  wb,
-  session,
-  ui,
-  doc,
-  touch,
-}: {
+interface Props {
   wb: Workbench;
   session: SketchSession;
   ui: SketchUi;
   doc: WrenDoc;
   touch: boolean;
-}) {
+}
+
+export function SketchEditPanels(props: Props) {
+  const { session, ui, doc } = props;
+  const redundant = ui.showRedundant ? (ui.solve?.redundant ?? []) : [];
+  const f = redundant.length ? featureIn(doc, ui.featureId) : undefined;
+  return (
+    <>
+      <EditPanel {...props} />
+      {f?.type === 'sketch' ? (
+        <RedundantPanel
+          constraints={f.constraints
+            .filter((c) => redundant.includes(c.id))
+            .map((c) => ({
+              id: c.id,
+              name: constraintLabel(c, new Namer(f.entities), ui.solve?.driven ?? {}),
+            }))}
+          onRemove={(id) => session.deleteConstraint(id)}
+          onHighlight={(ids) => session.highlight(ids)}
+          onDismiss={() => session.showRedundant(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function EditPanel({ wb, session, ui, doc, touch }: Props) {
   useObservable(wb.treeStatuses);
   const f = featureIn(doc, ui.featureId);
   if (f?.type !== 'sketch') return null;
@@ -73,6 +96,13 @@ export function SketchEditPanels({
     size,
   } as const;
 
+  if (ui.constraining) {
+    return (
+      <PromptChip size={size} count={ui.selected.length} onCancel={() => session.setTool(null)}>
+        {`${constraintLabels[ui.constraining]}: pick ${relationNeeds(ui.constraining)}`}
+      </PromptChip>
+    );
+  }
   if (e?.relink) {
     return (
       <PromptChip size={size} onCancel={done}>

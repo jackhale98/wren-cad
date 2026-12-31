@@ -242,6 +242,25 @@ Press **X** to toggle construction geometry. Construction lines guide the sketch
 regions. While you draw, Wren snaps to horizontal, vertical, parallel, perpendicular and tangent
 directions, and to existing points.
 
+### Typing sizes while you draw
+
+While a shape is in progress, small fields at the pointer show the size the next click gives it: width and
+height, diameter, or length and angle. Start typing and the value goes into the first field. **Tab** goes to
+the next one, **Enter** places the shape. Expressions, units and parameter names work here too.
+
+Each size you type becomes a dimension. What you don't type stays under the pointer, so you can type a
+line's length and still choose its direction with the mouse. **Esc** drops what you typed, and the pointer
+decides again.
+
+### Drawing on a face of the part
+
+A sketch on a face shows the edges of that face as thin lines. Snap to their ends, middles and edges, dimension
+to them, or use them in a constraint, just like lines of the sketch. The edge you used then comes into the sketch
+as linked construction geometry (dashed) and follows the model: a hole 10 mm from an edge stays 10 mm from
+it when the part gets wider. Edges you don't use leave nothing behind.
+
+To draw with an edge, or to use edges of other faces, convert them first ([Editing sketches](#editing-sketches)).
+
 ### Implied constraints: what you see is what you get
 
 The small glyphs next to the cursor while you draw are the constraints the click will add. Nothing else
@@ -274,7 +293,7 @@ The line tool keeps chaining segments, and a spline keeps adding points, until y
   right click opens the radial menu as before, and dragging with the right button still navigates. Turn
   this off in **Settings → Navigation → Sketching** ("Right click finishes the current sketch tool").
 - **Keyboard:** **Enter** finishes too; **Esc** drops what is in progress, and a second **Esc** leaves the
-  tool. A **double-click** still works.
+  tool. A **double-click** still works. Esc never closes the sketch: use **Finish sketch** for that.
 - **Touch and Pencil:** a **Finish** button (✓) appears beside **Done** on the sketch toolbar while a
   chain or spline is in progress. A double-tap still works.
 - A shape that needs more clicks (a rectangle with one corner placed, say) cannot be finished early: a
@@ -332,10 +351,11 @@ edge by itself.
 
 ### Constraints
 
-Select one or more entities, then open the constraints menu on the toolbar. Only the constraints that
-fit the selection are enabled. The list includes coincident, horizontal, vertical, parallel,
-perpendicular, tangent, equal, midpoint, concentric, symmetric, fix, point on curve, and horizontal
-or vertical points.
+Open the constraints menu on the toolbar and choose a constraint: the prompt then asks for what it takes,
+such as two lines, and it stays for the next pair until you press **Esc**. Or select the entities first; the
+constraint is then applied to them at once. The list includes coincident, horizontal, vertical, parallel,
+perpendicular, tangent, equal, midpoint, concentric, symmetric, fix and point on curve. Horizontal and
+vertical take a line or two points.
 
 ### Dimensions
 
@@ -345,7 +365,13 @@ Choose **Dimension** (D), then:
 - click two points for their distance, or two lines for an angle;
 - click a point and a line, or two points, and move the mouse to place the label. Wren makes a
   horizontal or vertical distance depending on where you place the label. Hold **Shift** to keep the
-  dimension aligned instead.
+  dimension aligned instead;
+- click a circle and an edge, a point or another circle: the distance is to the centre;
+- for an **angle**, put the label into the corner you mean. You get the angle of that corner.
+
+**Turned parts.** Draw half of the profile and dimension a line or point to the centre line (a construction
+line or an axis). Put the label on the other side of the centre line and it becomes the **diameter**. The
+**→ Ø** button on a selected label switches between the two.
 
 Dimension values accept expressions and units, such as `25mm + 1/8in` or a parameter name. Click a
 dimension to select it. Click it again, double-click it, or press Enter to edit its value. Press
@@ -385,7 +411,8 @@ Each dimension label has small toggles:
 - Geometry that is partly constrained is a blend of the two.
 - **Red** geometry is part of a conflict.
 - The status chip at the top left shows the state: "N degrees of freedom" (blue), "Fully
-  constrained", "Over-constrained" (red), or "Solver failed".
+  constrained", "Over-constrained" (red), or "Solver failed". Press **N redundant** to see which
+  constraints say nothing that the others don't; you can remove them there, but they do no harm.
 
 ### Fixing conflicts
 
@@ -417,6 +444,16 @@ field in the inspector. On a phone or tablet, tap **Done** beside the prompt (**
 needs another pick after it). Where the inspector would lie over the model, it steps aside while you
 pick and comes back with the values. If you selected something that fits the first field before choosing the
 tool, it is used.
+
+**While you make a feature** you see what it does. Each pick and each value is tried on the model: a
+hole or a cut shows the material it takes, a fillet or chamfer its new faces. If it does not work, the
+inspector says why straight away, for example "Fillet radius is too large for this edge".
+
+- **Done**, or **Enter** when everything is picked, finishes it. From then on it is one undo step: ⌘Z
+  removes the whole feature.
+- **Esc** or **Cancel** drops it. Changed your mind? The message has **Bring it back**, and Redo does the
+  same.
+- **⌘Z** before that takes back the last pick or value only.
 
 Some references have no shape you can click: the origin planes and axes, and reference planes, axes
 and points. When a field takes one, chips such as **Top (XY)**, **Z axis** or **Plane 1** appear
@@ -476,12 +513,15 @@ part needs. **Reverse direction** flips that.
 ### Hole wizard and threads
 
 **Hole** (O): pick the flat face, then the hole centres (sketch points, or reference points from the
-chips), and press Enter. The default is an ISO M6 clearance hole through everything. Choose the
+chips), and press Enter. The points don't have to lie on the face: they are projected onto it, so a sketch on
+the back of a plate works too. The default is an ISO M6 clearance hole through everything. Choose the
 standard (ISO or ANSI), the type (simple, counterbore, countersink or tapped), the size and the fit;
 the dimensions come from the standard's table and are shown read-only. Switch on **Override
 diameter**, **Override counterbore** or **Override countersink** to type your own values. A size the
 standard doesn't cover is reported, never guessed. **Thread** (Shift+O) records a cosmetic thread on
-a cylindrical face; it doesn't change the geometry.
+a cylindrical face; it doesn't change the geometry. It takes the size that fits the shaft or bore
+you pick: a Ø5 shaft gets M5, a Ø5 bore gets M6. Choose a size that doesn't fit, and the inspector says
+which one would.
 
 ### Mirror and patterns
 
@@ -605,12 +645,13 @@ The **Features** tab lists your features in order, with an icon and a name for e
 - **Select** a feature to see its settings in the inspector.
 - **Rollback bar.** Drag the bar between features, or choose **Roll to here** from a feature's
   actions. Features below the bar are not evaluated. Drag the bar back to the end to restore them.
-- **Edit.** Choose **Edit** from a feature's actions. For a sketch, this opens the sketch again.
+- **Edit.** Double-click a feature, or choose **Edit** from its actions. For a sketch, this opens the
+  sketch again; so does double-clicking one of its lines in the 3D view.
 - **Suppress and unsuppress.** Choose **Suppress** from a feature's actions to leave it out of the
   model without deleting it.
 - **Reorder.** Drag a feature by its grip, or use **Alt+Up** and **Alt+Down**. Wren refuses a move
   that would put a feature before something it depends on.
-- **Rename.** Press Enter or F2 on a feature, or double-click its name.
+- **Rename.** Press Enter or F2 on a feature, or choose **Rename** from its actions.
 - **Delete.** Choose **Delete** from a feature's actions, or press Delete or Backspace on a selected
   row. Deleting takes effect at once, and you can undo it.
 
@@ -685,8 +726,8 @@ the tablet and desktop trees can.
   version, compare with the current model, mark a release.
 - A change that arrives while you work (a sync from another device) is applied as usual.
 
-A feature that fails is marked in the tree with a short explanation. Its last good geometry stays
-on screen as a ghost, so you can see what changed.
+A feature that fails is marked in the tree with a short explanation, as on the desktop
+([When a feature fails](#when-a-feature-fails)).
 
 ## Configurations
 
@@ -818,6 +859,18 @@ With nothing selected, the inspector shows the part: its name, material and mass
 
 The **Mass properties** section shows volume, surface area, mass and centre of mass. Without a
 material, you see the geometry and a prompt to assign one. Inertia is calculated but not shown yet.
+
+## When a feature fails
+
+A feature that cannot be made is red in the tree, with the reason under its name. The rest of the part
+is still there: later features are made on the body as it is. Only a feature that needs the failed one
+waits, for example a chamfer on an edge of a failed extrude, and it says which one it waits for.
+
+If the failed feature was the one that makes a body, there is nothing to show for it. You then see the
+faded shape of when it last worked, and a line over the view says so. **Open** goes to the feature.
+
+An orange note means that the feature was made, but perhaps not as you meant: "The cut does not touch the
+body", or "The shaft is 5 mm across; M6 needs 6 mm". The inspector shows the note in full.
 
 ## When a reference needs attention
 

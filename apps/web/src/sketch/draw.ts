@@ -40,6 +40,15 @@ import {
   splineControlTool,
   splineThroughTool,
 } from '@wren-cad/sketch';
+import { isModelEdge } from './model-edges';
+import {
+  isSized,
+  sizeDimensions,
+  sizedFrom,
+  sizedPoint,
+  squareAngle,
+  type TypedSizes,
+} from './sizes';
 
 export type DrawToolId =
   | 'line'
@@ -129,6 +138,10 @@ export interface DrawState {
   tolerance?: number;
   /** Alignment guides behind the snapped cursor that add no constraint (drawn dashed). */
   guides?: Guide[];
+  /** The pointer itself at the last cursor move, before any snap. */
+  raw?: Vec2;
+  /** Sizes typed for the shape in progress (sizes.ts): the cursor keeps to them. */
+  typed?: TypedSizes;
 }
 
 /** Clicks each tool variant needs (the line tool chains instead). */
@@ -259,9 +272,74 @@ export function move(
   raw: Vec2,
   tolerance: number,
 ): DrawState {
+  const free = snapMove(state, sketch, raw, tolerance);
+  return isSized(state) ? keepSizes(free, sketch) : free;
+}
+
+/**
+ * The same move with the typed sizes in force: the cursor goes where they put it, and of what it
+ * had snapped to only what still holds there is kept: a line's direction, and being level with a
+ * point in the direction that no typed size decides.
+ */
+function keepSizes(free: DrawState, sketch: SketchData): DrawState {
+  const typed = free.typed ?? {};
+  const from = sizedFrom(free);
+  const dir = free.hover?.dir;
+  const towards = free.cursor;
+  if (!from || !towards) return free;
+  const at = sizedPoint(free, towards);
+  const role = nextRole(free);
+  const hover: Anchor = { at, ...(role === 'point' ? {} : { role }) };
+  if (free.tool === 'line') {
+    const square = typed.angle && squareAngle(typed.angle.value);
+    const along: GeometricConstraintDraft | undefined = typed.angle
+      ? square
+        ? { kind: square, line: INFERENCE_DRAWING }
+        : undefined
+      : dir;
+    if (along && dirKept(free, sketch, hover, along)) hover.dir = along;
+  } else if (free.tool === 'rectangle' && free.variant !== 'threePoint') {
+    const level = free.hover?.align?.filter((c) =>
+      c.kind === 'horizontalPoints' ? !typed.height : !typed.width,
+    );
+    if (level?.length) hover.align = level;
+  }
+  const glyphs = [hover.dir, ...(hover.align ?? [])].flatMap((c) => (c ? [c.kind] : []));
+  return { ...free, cursor: at, hover, glyphs, guides: [] };
+}
+
+/**
+ * What the cursor can snap to. The face's own edges give points to land on and nothing else: being
+ * level with a corner of the model, or parallel to one of its edges, happens by chance too often.
+ */
+function candidatesAt(
+  sketch: SketchData,
+  raw: Vec2,
+  d: Parameters<typeof infer>[2],
+  tolerance: number,
+): InferenceCandidate[] {
+  const model = sketch.entities.filter((e) => isModelEdge(e.id));
+  if (model.length === 0) return infer(solveInput(sketch), raw, d, tolerance);
+  const own = {
+    entities: sketch.entities.filter((e) => !isModelEdge(e.id)),
+    constraints: sketch.constraints,
+  };
+  const onModel = infer(solveInput({ entities: model, constraints: [] }), raw, null, tolerance)
+    .filter((c) => POINT_KINDS.has(c.constraint.kind) && touches(c, isModelEdge))
+    // Just below the same snap on the sketch's own geometry, as the origin and axes are.
+    .map((c) => ({ ...c, score: c.score * 0.97 }));
+  return [...infer(solveInput(own), raw, d, tolerance), ...onModel].sort(
+    (a, b) => b.score - a.score,
+  );
+}
+
+const touches = (c: InferenceCandidate, is: (id: Id) => boolean): boolean =>
+  Object.values(c.constraint).some((v) => typeof v === 'string' && is(v));
+
+function snapMove(state: DrawState, sketch: SketchData, raw: Vec2, tolerance: number): DrawState {
   const role = nextRole(state);
   const d = drawing(state);
-  const candidates = infer(solveInput(sketch), raw, d, tolerance);
+  const candidates = candidatesAt(sketch, raw, d, tolerance);
   const done = (hover: Anchor, glyphs: DrawState['glyphs'], guides: Guide[] = []): DrawState => ({
     ...state,
     cursor: hover.at,
@@ -270,6 +348,7 @@ export function move(
     glyphs,
     guides,
     tolerance,
+    raw,
   });
   // A centre arc's end: projected onto the circle, so it can end on an existing point (or the
   // origin) that lies on that circle within the tolerance. Nothing else is committable there.
@@ -435,6 +514,8 @@ export interface SketchEdit {
   created: Id[];
   /** Existing points the clicks landed on and the new geometry now uses (no duplicates made). */
   reused?: Id[];
+  /** Those points themselves, to place the labels of typed sizes. */
+  known?: SketchEntity[];
 }
 
 function bind(c: GeometricConstraintDraft, ids: { cursorPoint?: Id; drawingEntity?: Id }) {
@@ -727,8 +808,27 @@ export function dropStale(state: DrawState, sketch: SketchData): DrawState {
   };
 }
 
-/** A click at the current (snapped) cursor. */
+/**
+ * A click at the current (snapped) cursor. Sizes that were typed become driving dimensions of the
+ * finished shape.
+ */
 export function click(state: DrawState, sketch: SketchData): ClickResult {
+  const r = place(state, sketch);
+  if (!r.edit || !state.typed) return r;
+  const { typed: _, ...rest } = r.state;
+  const known = sketch.entities.filter(
+    (e) => r.edit?.reused?.includes(e.id) || e.id === state.chainFrom?.pointId,
+  );
+  const gap = 3 * (state.tolerance ?? 1);
+  const sizes = sizeDimensions(state, { ...r.edit, known }, gap, newId);
+  return {
+    ...r,
+    state: rest,
+    edit: { ...r.edit, constraints: [...r.edit.constraints, ...sizes] },
+  };
+}
+
+function place(state: DrawState, sketch: SketchData): ClickResult {
   const hover = state.hover ?? (state.cursor ? { at: state.cursor } : null);
   if (!hover) return { state, edit: null };
 
@@ -908,7 +1008,8 @@ const newPreviewId = (seed: string): Id => `${PREVIEW_PREFIX}${seed}`;
 /** Esc: drop the shape in progress; returns null when there was nothing to drop (leave tool). */
 export function cancel(state: DrawState): DrawState | null {
   if (state.anchors.length === 0 && !state.chainFrom) return null;
-  return { ...state, anchors: [], chainFrom: null, candidates: [], glyphs: [], guides: [] };
+  const { typed: _, ...rest } = state;
+  return { ...rest, anchors: [], chainFrom: null, candidates: [], glyphs: [], guides: [] };
 }
 
 /** The cursor placeholder ids, re-exported for hosts that render candidate glyphs. */

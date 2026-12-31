@@ -14,8 +14,10 @@ import { featureIn } from '../model/parts';
 import { linkHosts } from '../sketch/links';
 import { entityAnchor } from '../sketch/overlay';
 import { displayFeature } from '../sketch/shown';
+import { sizedFrom } from '../sketch/sizes';
 
 const SketchDimensions = lazy(() => import('./SketchDimensions'));
+const SketchSizes = lazy(() => import('./SketchSizes'));
 
 function useCameraTick(session: SketchSession | null): number {
   const [, force] = useState(0);
@@ -110,6 +112,10 @@ export default function SketchLayer({
   const selectedGlyph = picking ? glyphs.find((g) => g.c.id === ui.selectedConstraint) : undefined;
 
   const cursor = ui.draw?.cursor ? screen(ui.draw.cursor) : null;
+  // The sizes go with the pointer, not with where a typed one puts the point ("14 m" on the way to
+  // "14 mm" is far outside the view). A finger covers the pointer: there they stay at the start.
+  const from = ui.draw && (touch ? sizedFrom(ui.draw) : ui.draw.raw);
+  const sizesAt = from ? screen(from) : null;
 
   return (
     <>
@@ -182,6 +188,11 @@ export default function SketchLayer({
           conflicting={conflicting}
         />
       </Suspense>
+      {ui.draw && sizesAt?.visible ? (
+        <Suspense fallback={null}>
+          <SketchSizes wb={wb} session={session} draw={ui.draw} at={sizesAt} touch={touch} />
+        </Suspense>
+      ) : null}
       {cursor?.visible && ui.draw?.glyphs.length ? (
         <div
           className="pointer-events-none absolute flex gap-1"

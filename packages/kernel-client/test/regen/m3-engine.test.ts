@@ -208,7 +208,7 @@ describe('M3 engine inputs: holes', () => {
     expect(lastCall(t.kernel, HOLE)?.inputs.values['/diameter']).toBeCloseTo(0.201 * 25.4, 9);
   });
 
-  it('a size outside the table is an error naming it; a point off the face is an error', async () => {
+  it('a size outside the table is an error naming it; a point off the face is projected onto it', async () => {
     const r = await t.regen([box(), holeSketch(), hole({ size: 'M7' })]);
     expect(stateOf(r, HOLE)).toMatchObject({
       state: 'error',
@@ -218,8 +218,10 @@ describe('M3 engine inputs: holes', () => {
     off.point('p1', 20, 10);
     const offSketch = off.feature(SK, 'origin:XY'); // z = 0, not on the top face
     const r2 = await t.regen([box(), offSketch, hole()]);
-    expect(stateOf(r2, HOLE)?.state).toBe('error');
-    expect(stateOf(r2, HOLE)?.error?.message).toMatch(/Hole point 1 is not on the hole’s face/);
+    expect(stateOf(r2, HOLE)?.state).toBe('ok');
+    const drilled = lastCall(t.kernel, HOLE)?.inputs.frames?.['hole:0'];
+    expect(drilled?.origin).toEqual([20, 10, 20]);
+    expect(drilled?.z).toEqual([0, 0, -1]);
   });
 
   it('a hole at a point feature; a lost point needs attention with its path', async () => {

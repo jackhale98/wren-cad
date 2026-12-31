@@ -50,6 +50,12 @@ export const MIGRATIONS: readonly Migration[] = [
     description: 'drawings can show an assembly (ADR-118)',
     migrate: (doc) => doc,
   },
+  {
+    from: 6,
+    to: 7,
+    description: 'sketch angles can be measured from either end of a line (ADR-122)',
+    migrate: (doc) => doc,
+  },
 ];
 
 export interface MigrateOptions {

@@ -34,7 +34,7 @@ import type {
   SweepFeature,
   ThreadFeature,
 } from '@wren-cad/contracts';
-import { ulid } from '@wren-cad/document';
+import { entityRefs, ulid } from '@wren-cad/document';
 
 const BASE_NAMES: Record<string, string> = {
   sketch: 'Sketch',
@@ -572,4 +572,74 @@ export function isSolidFeature(f: Feature): boolean {
     f.type === 'sweep' ||
     f.type === 'loft'
   );
+}
+
+/** What each kind of feature cannot be made without, in the order it is asked for. */
+const NEEDS: Partial<Record<Feature['type'], readonly (readonly [path: string, say: string])[]>> = {
+  extrude: [['/profile', 'a sketch region']],
+  revolve: [
+    ['/profile', 'a sketch region'],
+    ['/axis', 'the axis to turn around'],
+  ],
+  sweep: [
+    ['/profile', 'the profile region'],
+    ['/path', 'the path curves'],
+  ],
+  loft: [['/sections', 'the sections, at least two']],
+  fillet: [['/edges', 'the edges to round']],
+  chamfer: [['/edges', 'the edges to bevel']],
+  draft: [
+    ['/faces', 'the faces to taper'],
+    ['/neutral', 'the neutral plane or face'],
+  ],
+  hole: [
+    ['/face', 'the flat face to drill'],
+    ['/points', 'the points for the holes'],
+  ],
+  thread: [['/face', 'a cylindrical face']],
+  pushPull: [['/faces', 'the faces to move']],
+  boolean: [
+    ['/target', 'the body to change'],
+    ['/tools', 'the bodies to combine it with'],
+  ],
+  mirror: [
+    ['/source/features', 'the features to mirror'],
+    ['/source/bodies', 'the bodies to mirror'],
+    ['/plane', 'the mirror plane'],
+  ],
+  linearPattern: [
+    ['/source/features', 'the features to repeat'],
+    ['/source/bodies', 'the bodies to repeat'],
+    ['/direction', 'the direction'],
+  ],
+  circularPattern: [
+    ['/source/features', 'the features to repeat'],
+    ['/source/bodies', 'the bodies to repeat'],
+    ['/axis', 'the axis to repeat around'],
+  ],
+};
+
+/** A reference field that is there and still empty (a field of another variant is not there). */
+function unpicked(v: unknown): boolean {
+  if (Array.isArray(v)) return v.length === 0;
+  return typeof v === 'object' && v !== null && (v as { name?: unknown }).name === '';
+}
+
+/**
+ * What still has to be picked before the feature can be made ("Pick the axis to repeat around."),
+ * or null when nothing is missing. This is not a reference that was lost: there never was one.
+ */
+export function missingPick(f: Feature): string | null {
+  for (const [path, say] of NEEDS[f.type] ?? []) {
+    let v: unknown = f;
+    for (const key of path.split('/').slice(1))
+      v = typeof v === 'object' && v !== null ? (v as Record<string, unknown>)[key] : undefined;
+    if (unpicked(v)) return `Pick ${say}.`;
+  }
+  const empty = entityRefs(f).find((r) => r.name === '');
+  if (!empty) return null;
+  const noun = { face: 'a plane or face', edge: 'an edge or axis', vertex: 'a point' }[
+    empty.kind as 'face' | 'edge' | 'vertex'
+  ];
+  return `Pick ${noun ?? 'what it is made from'}.`;
 }

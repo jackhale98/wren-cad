@@ -4,6 +4,7 @@ import {
   app,
   boot,
   cameraStill,
+  done,
   palette,
   pressMod,
   toPage,
@@ -26,7 +27,7 @@ async function box(page: Page) {
   await addBox(page);
   await app(page).idle();
   // The box opens in the inspector; leave it so taps select geometry.
-  await page.keyboard.press('Escape');
+  await done(page);
   await cameraStill(page);
 }
 
@@ -212,11 +213,11 @@ test('measure: two faces give their distance and angle, with markers, label and 
   await expect(page.getByTestId('measure-label')).toHaveCount(0);
 });
 
-test('section: ⌘K Section view, axis, offset within the part, flip, off', async ({ page }) => {
+test('section: ⌘K Section, axis, offset within the part, flip, off', async ({ page }) => {
   test.slow();
   await box(page);
   const a = app(page);
-  await palette(page, 'Section view');
+  await palette(page, 'Section');
   const panel = page.getByTestId('section-panel');
   await expect(panel).toBeVisible();
   await panel.getByRole('switch', { name: 'Section view' }).click();
@@ -320,13 +321,16 @@ test('a selected vertex stays selected through a regen that does not move it (D6
   await addBox(page);
   const a = app(page);
   await a.idle();
+  // Done first: until then the box and its sizes are one undo step.
+  await done(page);
+  await page.getByTestId('feature-tree').getByRole('treeitem', { name: /^Box/ }).click();
   const inspector = page.getByTestId('feature-inspector');
   const height = inspector.getByRole('textbox', { name: 'Height (Z)' });
   await expect(height).toBeVisible();
   await height.fill('35 mm');
   await height.press('Enter');
   await a.idle();
-  await page.keyboard.press('Escape');
+  await done(page);
   await cameraStill(page);
   const b = (await a.regen())?.bodies[0]?.bbox;
   if (!b) throw new Error('no body');

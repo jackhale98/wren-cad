@@ -150,7 +150,7 @@ reused.
     "partNumber": "BR-001"                // optional
   },
   "parts": [{ "file": "parts/bracket.part.json", "id": "01J…", "name": "Bracket" }],
-  "schemaVersion": 4,                  // 5 or 6 when something needs it (§7)
+  "schemaVersion": 4,                  // 5 to 7 when something needs it (§7)
   "units": { "angle": "deg", "length": "mm" }
 }
 ```
@@ -586,7 +586,7 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
 
 ## 7. Versioning and migrations
 
-`schemaVersion` (manifest and in-memory document) is an integer, currently **6**.
+`schemaVersion` (manifest and in-memory document) is an integer, currently **7**.
 
 - Readers **must** reject a `schemaVersion` greater than they understand, with a message telling
   the user to update ("This file uses document version N, but this copy of Wren understands up
@@ -596,8 +596,9 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
 - From version 4 on, readers **must** migrate older versions forward in memory, one step at a time
   (`n → n+1`), then validate. Every bump ships with a migration function in
   `packages/document/src/migrations.ts` and a test with a fixture of the old shape.
-- Writers write the **lowest version that can hold the document**: 4 when `assemblies` is empty, 6 when a drawing
-  uses something of version 6, otherwise 5. A project that uses nothing new therefore keeps its bytes and still opens in a copy
+- Writers write the **lowest version that can hold the document**: 7 when a sketch
+  has an angle with `reversed` or a distance with `across`, otherwise 6 when a drawing uses something of version 6, otherwise 5 when `assemblies` is not
+  empty, otherwise 4. A project that uses nothing new therefore keeps its bytes and still opens in a copy
   of Wren that has not updated.
 - **Version history.**
   - **v1 to v3 (pre-release):** baseline, folders and sketch visibility (M3.6), configurations
@@ -610,6 +611,9 @@ returns `{ values, errors }` keyed by JSON pointer, in millimetres / radians.
     `mates`; nothing else changes.
   - **v6 (M6):** drawings of assemblies: the `assembly` subject, `explodedViewId` on views, `balloons`, `partsList` and
     the `partsList` table (§4.4). The migration changes nothing but the number.
+  - **v7 (M6):** two sketch dimensions gain a flag (`packages/contracts/src/sketch.ts`). `angle` with `reversed: true` is
+    measured to the opposite of line `b`'s direction. `distance` with `across: true` measures to the line `b` as a centre
+    line: the value is the diameter about it, twice the distance. The migration changes nothing but the number.
 - Within a version, readers ignore unknown *files* but treat unknown *properties* in the files
   above as invalid (the schemas set `additionalProperties: false`); additive changes therefore
   bump the version.

@@ -6,8 +6,9 @@
  * the message here names those edges in the user's own terms.
  */
 
-import type { Feature, FeatureStatus, Id, WrenDoc } from '@wren-cad/contracts';
+import type { Feature, FeatureStatus, Id, RegenResult, WrenDoc } from '@wren-cad/contracts';
 import { Namer } from '@wren-cad/sketch';
+import { missingPick } from '../features/factories';
 import { featureIn } from './parts';
 
 /** "fillet face of Fillet 1", "side of Arc 2 (Extrude 1)", "end face of Extrude 1". */
@@ -71,6 +72,19 @@ const isBlend = (f: Feature | undefined): f is Extract<Feature, { type: 'fillet'
 export function explainStatus(doc: WrenDoc, status: FeatureStatus): FeatureStatus {
   const e = status.error;
   if (!e) return status;
+  if (status.state === 'needsAttention' || status.state === 'error') {
+    const at = featureIn(doc, status.featureId);
+    const missing = at ? missingPick(at) : null;
+    if (missing !== null) {
+      // Never picked is not lost: no old place, no cause, nothing to pick again.
+      const { unresolved: _u, cause: _c, ...rest } = status;
+      return {
+        ...rest,
+        state: 'needsAttention',
+        error: { code: 'UNRESOLVED_REFERENCE', message: missing },
+      };
+    }
+  }
   if (e.code !== 'UNSUPPORTED_FEATURE') return status;
   const f = featureIn(doc, status.featureId);
   if (!isBlend(f) || f.propagate !== false) return status;
@@ -111,4 +125,18 @@ export function followBlockedCauses(statuses: readonly FeatureStatus[]): Feature
     }
     return cause === s.cause ? s : { ...s, cause };
   });
+}
+
+/**
+ * The feature to put right when the view shows the last good shape of a body (`RegenResult.ghosts`,
+ * ADR-120): the one that makes the body, or the one that waits for further up. Null without one.
+ */
+export function lastGoodFeature(result: Pick<RegenResult, 'features' | 'ghosts'>): Id | null {
+  const body = result.ghosts?.[0]?.id;
+  if (body === undefined) return null;
+  const owner = followBlockedCauses(result.features).find(
+    (s) => body === `B${s.featureId}` || body.startsWith(`B${s.featureId}#`),
+  );
+  if (!owner) return null;
+  return owner.state === 'blocked' && owner.cause ? owner.cause.featureId : owner.featureId;
 }

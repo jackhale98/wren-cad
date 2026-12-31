@@ -43,6 +43,8 @@ export interface ShellProps {
   commands?: readonly PaletteCommand[];
   documentName: string;
   kernelStatus: KernelStatus;
+  /** Millimetres between two lines of the viewport's grid, shown beside the units. */
+  gridStep?: number;
   /**
    * The viewport (typically a `<canvas>`). It is mounted inside `[data-testid="viewport-slot"]`,
    * a positioned element that fills the available area, so `width: 100%; height: 100%` works.

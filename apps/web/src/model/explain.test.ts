@@ -1,7 +1,13 @@
-import type { FeatureStatus, FilletFeature, SketchFeature, WrenDoc } from '@wren-cad/contracts';
+import type {
+  FeatureStatus,
+  FilletFeature,
+  RegenResult,
+  SketchFeature,
+  WrenDoc,
+} from '@wren-cad/contracts';
 import { newDoc } from '@wren-cad/document';
 import { describe, expect, it } from 'vitest';
-import { describeEdgeName, explainStatus, followBlockedCauses } from './explain';
+import { describeEdgeName, explainStatus, followBlockedCauses, lastGoodFeature } from './explain';
 
 const SK = '01SKETCH000000000000000000';
 const EX = '01EXTRUDE00000000000000000';
@@ -111,5 +117,30 @@ describe('followBlockedCauses (errors at the root cause)', () => {
       st('B', 'blocked', { featureId: 'A', kind: 'failed' }),
     ]);
     expect(out).toHaveLength(2);
+  });
+});
+
+describe('lastGoodFeature (what a faded shape is)', () => {
+  const st = (featureId: string, state: FeatureStatus['state'], cause?: FeatureStatus['cause']) =>
+    ({ featureId, state, cached: false, ms: 0, ...(cause ? { cause } : {}) }) as FeatureStatus;
+  const body = (id: string) => [{ id }] as NonNullable<RegenResult['ghosts']>;
+
+  it('names the feature that makes the body, also for one of several bodies', () => {
+    expect(lastGoodFeature({ features: [st('A', 'error')], ghosts: body('BA') })).toBe('A');
+    expect(lastGoodFeature({ features: [st('A', 'error')], ghosts: body('BA#1') })).toBe('A');
+  });
+
+  it('names the feature that one waits for, not the one that waits', () => {
+    const features = [
+      st('S', 'error'),
+      st('M', 'blocked', { featureId: 'S', kind: 'failed' }),
+      st('A', 'blocked', { featureId: 'M', kind: 'failed' }),
+    ];
+    expect(lastGoodFeature({ features, ghosts: body('BA') })).toBe('S');
+  });
+
+  it('is null without a faded shape', () => {
+    expect(lastGoodFeature({ features: [st('A', 'error')] })).toBeNull();
+    expect(lastGoodFeature({ features: [st('A', 'error')], ghosts: [] })).toBeNull();
   });
 });

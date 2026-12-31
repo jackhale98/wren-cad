@@ -91,15 +91,15 @@ function LabelActions({
       // Keep focus in the editor: these act on the dimension, they don't end the edit.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {onToggleKind && (kind === 'radius' || kind === 'diameter') ? (
+      {onToggleKind && (kind === 'radius' || kind === 'diameter' || kind === 'distance') ? (
         <button
           type="button"
           className={chip}
           data-testid="dimension-toggle-kind"
-          aria-label={kind === 'radius' ? 'Show as diameter' : 'Show as radius'}
+          aria-label={kind === 'diameter' ? 'Show as radius' : 'Show as diameter'}
           onClick={() => onToggleKind()}
         >
-          {kind === 'radius' ? 'R → Ø' : 'Ø → R'}
+          {kind === 'radius' ? 'R → Ø' : kind === 'distance' ? '→ Ø' : 'Ø → R'}
         </button>
       ) : null}
       {onToggleDriving ? (
@@ -233,13 +233,16 @@ export function DimensionLabel({
     : `${what}: ${prefix[kind] ?? ''}${text}${refs.length > 0 ? `, set by the parameters ${refs.join(', ')}` : ''}. ${hint}`;
 
   const pos = { left: x, top: y, transform: 'translate(-50%, -50%)' } as const;
+  // The field and the menu are wider than the label: near an edge they stay whole, inside what
+  // the panels leave free.
+  const left = `clamp(calc(var(--chrome-left, 0.75rem) + 5.5rem), ${x}px, calc(100% - 6.25rem))`;
 
   if (editing) {
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: Enter bubbling from the input
       <div
         className="pointer-events-auto absolute z-[2] w-44"
-        style={pos}
+        style={{ ...pos, left }}
         data-testid="dimension-editor"
         onKeyDown={(e) => {
           // Enter on an unchanged value (keep the measured one) also closes the editor.
@@ -391,10 +394,7 @@ export function DimensionLabel({
   return (
     <>
       {label}
-      <div
-        className="absolute z-[2]"
-        style={{ left: x, top: y + 14, transform: 'translateX(-50%)' }}
-      >
+      <div className="absolute z-[2]" style={{ left, top: y + 14, transform: 'translateX(-50%)' }}>
         <LabelActions
           kind={kind}
           driving={driving}

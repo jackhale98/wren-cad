@@ -1032,6 +1032,7 @@ export function FeatureTree({
       status?.state === 'error' ? 'error' : '',
       status?.state === 'needsAttention' ? 'needs attention' : '',
       status?.state === 'blocked' ? 'blocked' : '',
+      status?.state === 'ok' && status.warnings?.length ? 'warning' : '',
       status?.grown?.length
         ? 'check a reference'
         : status?.merged?.length
@@ -1134,6 +1135,7 @@ export function FeatureTree({
           suppressOverridden={suppressOverridden}
           renaming={renaming === row.key}
           rowKey={row.key}
+          onEdit={onEdit}
           onRename={onRename}
           setRenaming={setRenaming}
           refocus={refocus}

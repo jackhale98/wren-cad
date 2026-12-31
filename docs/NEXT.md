@@ -22,8 +22,14 @@ This file is the single state file: update it at every merge; a new session star
   **6.6** (ADR-118, on the session branch): drawings of assemblies, with exploded views, balloons and a parts list.
 - **Engineer review** (asked for by the owner, 2026-12-28): a bearing block, shaft, cap and screws, their assembly and both
   drawings, then a late change, through the UI only. 80 findings, 7 of them blockers:
-  `docs/ux-research/reports/2026-12-28-engineer-review.md`. **Nothing of it is fixed yet**; the owner decides whether it
-  goes before 6.7.
+  `docs/ux-research/reports/2026-12-28-engineer-review.md`. The owner asked for all of it to be fixed (2026-12-31), before
+  6.7. In batches, on the session branch:
+  - Failures, causes and undo (1, 2, 8, 12, 15 to 18, 26, 32, 41, 42): done, ADR-120 and ADR-121.
+  - Sketcher (13, 14, 19, 20, 31 to 39, 69, 70, 72, 79) and diameters across a centre line: done, ADR-122. File version 7.
+  - Drawings (3, 4, 5, 7, 10, 11, 21 to 25, 55 to 63, 75, 76, 80): in work.
+  - Assemblies and narrow screens (6, 9, 10, 27, 28, 30, 51 to 54, 65, 66, 77): in work.
+  - Features and 3D view (28, 29, 40, 43 to 50, 64, 67, 68, 71, 73, 74, 78): next.
+  Dragging in a sketch moved everything (owner's video, 2026-12-30): fixed, ADR-119.
 - Owner requests of 2026-12-26, on main: accepting picks by touch and
   "Normal to" (ADR-113), and signing in to GitHub with a GitHub App (ADR-114). The Worker
   is deployed (2026-12-26, without secrets): `https://wren-sync.fonur.workers.dev`. Sign-in stays hidden until the

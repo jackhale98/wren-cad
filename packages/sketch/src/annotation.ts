@@ -417,7 +417,9 @@ export function dimensionAnnotation(
       return linear(pair[0], pair[1], c.kind === 'hDistance' ? [1, 0] : [0, 1], L, o);
     }
     case 'distance':
-      return distanceAnnotation(index, c.a, c.b, L, o);
+      return c.across
+        ? acrossAxis(index, c.a, c.b, L, o)
+        : distanceAnnotation(index, c.a, c.b, L, o);
     case 'radius':
     case 'diameter': {
       const round = roundOf(index, c.curve);
@@ -439,7 +441,7 @@ export function dimensionAnnotation(
       const la = lineEnds(index, c.a);
       const lb = lineEnds(index, c.b);
       if (!la || !lb) return null;
-      return angular(la, lb, value, L, o);
+      return angular(la, c.reversed ? [lb[1], lb[0]] : lb, value, L, o);
     }
     case 'offset': {
       const s = c.sources[0];
@@ -496,6 +498,25 @@ function acrossLines(
     (to) => nearestOnLine(ia, la, to),
     (to) => nearestOnLine(ib, lb, to),
   );
+}
+
+/** A diameter about a centre line: from the geometry to where its mirror image is. */
+function acrossAxis(index: Index, a: Id, axis: Id, L: Vec2, o: Opts): DimensionAnnotation | null {
+  const line = lineEnds(index, a);
+  const about = lineEnds(index, axis);
+  if (!about) return null;
+  const A = line ? foot(line, L) : centreOf(index, a);
+  if (!A) return null;
+  const other = (p: Vec2): Vec2 => {
+    const f = foot(about, p);
+    return [2 * f[0] - p[0], 2 * f[1] - p[1]];
+  };
+  const B = other(A);
+  if (dist(A, B) < 1e-12) return null;
+  const d = normalize(sub(B, A));
+  if (!line) return linear(A, B, d, L, o);
+  const near = (to: Vec2) => nearestOnLine(a, line, to);
+  return linear(A, B, d, L, o, near, (to) => other(near(other(to))));
 }
 
 function distanceAnnotation(

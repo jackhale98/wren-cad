@@ -8,6 +8,7 @@ export interface Palette {
   gridMajor: string;
   axisX: string;
   axisY: string;
+  axisZ: string;
   /** Contact shadow darkness 0-1. */
   shadow: number;
   /** Environment light multiplier. */
@@ -24,6 +25,7 @@ export const PALETTES: Readonly<Record<'light' | 'dark', Palette>> = {
     gridMajor: '#7b8696',
     axisX: '#d9534f',
     axisY: '#3f9a63',
+    axisZ: '#4a7fd6',
     shadow: 0.42,
     envIntensity: 0.62,
     keyLight: 0.5,
@@ -36,6 +38,7 @@ export const PALETTES: Readonly<Record<'light' | 'dark', Palette>> = {
     gridMajor: '#8791a1',
     axisX: '#e0605c',
     axisY: '#52b27a',
+    axisZ: '#6d9bea',
     shadow: 0.6,
     envIntensity: 0.65,
     keyLight: 0.9,

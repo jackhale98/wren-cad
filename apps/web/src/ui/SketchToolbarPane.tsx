@@ -29,11 +29,12 @@ export default function SketchToolbarPane({
       construction={sk.construction}
       onToggleConstruction={() => session.toggleConstruction()}
       onConstraint={(k) => session.constrain(k)}
-      enabledConstraints={session.enabledConstraints()}
+      readyConstraints={session.readyConstraints()}
+      activeConstraint={sk.constraining}
       onFinish={() => session.finish()}
       shapeInProgress={finishable(sk.draw)}
       onFinishShape={() => session.finishTool()}
-      onEscape={() => session.finish()}
+      onEscape={() => session.escape()}
       matchShortcut={wb.sketchShortcut}
       density={touch ? 'touch' : 'compact'}
     />
